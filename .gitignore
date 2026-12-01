@@ -1,0 +1,30 @@
+# Secrets & env
+.env
+.env.*
+*.pem
+*.key
+
+# Python & notebooks
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# ML artifacts & caches
+checkpoints/
+outputs/
+wandb/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.gguf
+*.ckpt
+*.parquet
+
+# OS & editors
+.DS_Store
+Thumbs.db
