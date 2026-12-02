@@ -44,6 +44,30 @@ For 20–30 simple + cross-app tasks (using dummy contacts/events like "Alex Riv
   - Toggle a Settings switch (e.g., Low Power Mode / Do Not Disturb).
 - **Privacy rule:** Never commit real personal contacts, messages, phone numbers, or Apple ID emails.
 
+### 4. Priority: Dump ~50 More Distinct Screens (Dec 2–5)
+**Why:** more *distinct screens* beat more recorded tasks. Every new real screen goes into the simulator and becomes hundreds of synthetic training tasks. Right now the training set has only ~20 action patterns, and the simulator's **Messages and Mail screens are made up** (no real dumps yet). 50 new screens help the model more than 50 recorded traces.
+
+**How:** one screen per file, dummy data only (same privacy rule as above):
+```bash
+IPHONE_CONTROL_LANG=en python3 scripts/capture_ios_snapshots.py capture \
+  data/real_ios/snapshots/<app>_<screen>.txt --screen <app>_<screen>
+```
+Push in small batches (every ~10 screens) on a branch; don't wait until all 50 are done.
+
+**Already captured (skip):** calendar main/new event, clock ×4, contacts new, home, notes main, reminders main/new, settings main/battery/bluetooth/display/focus/general/notifications/wifi.
+
+**Capture list, in priority order:**
+1. **Messages (missing, top priority):** thread list (with unread), open thread with a code/time/address in it, compose new, contact picker while typing a name, thread with two similar codes (old + new), search results, long thread scrolled up.
+2. **Mail (missing, top priority):** inbox, open email, compose, reply, search results, email with an attachment/link, empty folder.
+3. **Contacts:** list, contact detail, search with 2+ matches for one first name (e.g. two "Alex"), edit contact, delete-contact confirmation.
+4. **Calendar:** event detail, edit event, delete-event confirmation, day view with several events, month view, search.
+5. **Notes / Reminders:** open note with a list, edit note, reminder detail, list with completed items, empty list.
+6. **Settings sub-pages:** Cellular, Sounds & Haptics, Privacy, a toggle-heavy page, any page with a search bar.
+7. **Odd states (very valuable):** permission popup, "Are you sure?" alerts, share sheet, keyboard open over a form, loading/empty states, notification banner on top of an app, Spotlight search.
+8. **One or two non-core apps:** e.g. Weather, Maps, App Store, Photos. Helps the model handle screens it has never seen.
+
+**Rule of thumb:** if a screen *looks different* from everything already captured (a new layout, a popup, an empty state), capture it. A second copy of a similar screen adds little.
+
 ---
 
 ## Phase 2: Live Benchmark & Videos (Dec 6–8)
@@ -62,5 +86,6 @@ Once our fine-tuned `Inkling-2-Mini` checkpoint is frozen (Dec 7):
 - [ ] `iphone-control` connected to iPhone 14 Pro with `IPHONE_CONTROL_LANG=en`
 - [ ] iOS version & screen point dimensions noted (e.g., `393x852`)
 - [ ] 25–30 sanitized `iphone_list_elements` snapshots pushed to `data/real_ios/snapshots/`
-- [ ] 20–30 real traces pushed to `data/real_ios/traces/`
+- [ ] ~50 more distinct screens pushed (Messages + Mail first), see Phase 1 step 4
+- [ ] 20–30 real traces pushed to `data/real_ios/traces/` (kept out of training: they are our real-phone test set)
 - [ ] Host RAM confirmed (whether your Mac/Linux box has 16 GB+ RAM to run the 8.45 GB Ora `2.6bpw` GGUF locally)
