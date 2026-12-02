@@ -185,7 +185,8 @@ class BenchIndex:
         self.grams: set[str] = set()
         for p in self.exact:
             self.grams |= _grams(p)
-        self.functions = {n.lower() for n in function_names}
+        # Raw BFCL names and the names the eval actually offers (`phoneref.bench.bfcl_tools` turns "a.b" into "a_b").
+        self.functions = {v for n in function_names for v in (n.lower(), re.sub(r"[^a-z0-9_-]", "_", n.lower()))}
 
     @classmethod
     def fetch(cls, cache: Path) -> "BenchIndex":

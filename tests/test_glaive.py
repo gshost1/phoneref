@@ -88,3 +88,9 @@ def test_text_then_call_is_one_assistant_turn():
     msgs = parse_glaive_row(row)[0]["messages"]
     assert [m["role"] for m in msgs] == ["system", "user", "assistant", "tool", "assistant"]
     assert msgs[2]["content"] == "Let me check." and msgs[2]["tool_calls"][0]["function"]["name"] == "get_rate"
+
+
+def test_dotted_bfcl_names_are_matched_in_eval_form():
+    idx = BenchIndex([], ["database.query"])
+    row = {"tools": [{"function": {"name": "database_query"}}], "messages": []}
+    assert idx.why_contaminated(row) == "shared_function_name"
