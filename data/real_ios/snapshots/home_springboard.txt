@@ -1,0 +1,20 @@
+Icon "Photos" @(60,124) 68x91
+Icon "Calendar" value="Tuesday, December 01" @(151,124) 72x91
+Icon "Messages" value="2 unread messages" @(245,118) 84x102
+Icon "Settings" @(333,124) 68x91
+Icon "Weather" @(60,222) 68x91
+Icon "Clock" value="20:37" @(151,222) 68x91
+Icon "App Store" @(242,222) 78x91
+Icon "ai folder" id="ai" value="10 apps" @(333,222) 68x91
+Icon "Wallet" @(60,320) 68x91
+Icon "X" @(151,320) 68x91
+Icon "Authenticator" @(242,320) 99x91
+Icon "T3 Code" @(332,320) 69x91
+Icon "Lock Screen" @(60,420) 91x91
+Icon "Chess" @(151,420) 68x91
+Icon "Gmail" value="3 new items" @(248,414) 79x102
+Icon "Google Maps" @(333,420) 96x91
+Slider "Search" id="spotlight-pill" value="Page 1 of 1" @(197,698) 78x30
+Icon "Phone" @(110,785) 68x68
+Icon "Chrome" @(197,785) 68x68
+Icon "Camera" @(283,785) 68x68

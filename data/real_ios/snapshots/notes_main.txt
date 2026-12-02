@@ -1,0 +1,8 @@
+Button "Back" id="BackButton" @(38,81) 44x44
+Button "Share" @(300,81) 39x36
+Button "More" id="TopOverflowBarButtonItem" @(354,81) 38x36
+Other "November 16, 2026 at 14:55" @(196,104) 393x17
+Button "Checklist" value="Off" @(56,800) 46x38
+Button "Attachments" @(114,800) 42x38
+Button "Handwriting" @(169,800) 42x38
+Button "New note" @(341,800) 38x38

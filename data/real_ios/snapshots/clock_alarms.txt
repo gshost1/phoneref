@@ -1,0 +1,15 @@
+StaticText "Alarms" @(196,82) 56x21
+Button "Edit" @(290,81) 54x36
+Button "Add" @(355,81) 36x36
+Switch "08:20, Alarm" value="0" @(196,152) 393x101
+Other "Other" @(196,134) 393x43
+Switch "08:30, Alarm" value="0" @(196,252) 393x101
+Switch "08:40, Alarm" value="0" @(196,352) 393x101
+Switch "08:50, Alarm" value="0" @(196,454) 393x101
+Switch "09:00, Alarm" value="0" @(196,554) 393x101
+Switch "09:05, Alarm" value="0" @(196,654) 393x101
+Switch "09:15, Alarm" value="0" @(196,756) 393x101
+Button "World Clock" value="0" @(75,800) 100x54
+Button "Alarms" value="1" @(156,800) 100x54
+Button "Stopwatch" value="0" @(237,800) 100x54
+Button "Timers" value="0" @(318,800) 100x54

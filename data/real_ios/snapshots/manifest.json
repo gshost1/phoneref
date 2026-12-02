@@ -1,0 +1,173 @@
+[
+  {
+    "file": "calendar_main.txt",
+    "bundle_id": "com.apple.mobilecal",
+    "screen": "calendar_main",
+    "element_count": 39,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "calendar_new_event.txt",
+    "bundle_id": "com.apple.mobilecal",
+    "screen": "calendar_new_event",
+    "element_count": 22,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "clock_alarms.txt",
+    "bundle_id": "com.apple.mobiletimer",
+    "screen": "clock_alarms",
+    "element_count": 15,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "clock_stopwatch.txt",
+    "bundle_id": "com.apple.mobiletimer",
+    "screen": "clock_stopwatch",
+    "element_count": 8,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "clock_timer.txt",
+    "bundle_id": "com.apple.mobiletimer",
+    "screen": "clock_timer",
+    "element_count": 16,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "clock_world.txt",
+    "bundle_id": "com.apple.mobiletimer",
+    "screen": "clock_world",
+    "element_count": 12,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "contacts_new.txt",
+    "bundle_id": "com.apple.MobileAddressBook",
+    "screen": "contacts_new",
+    "element_count": 10,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "home_springboard.txt",
+    "bundle_id": "com.apple.springboard",
+    "screen": "home_springboard",
+    "element_count": 20,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "notes_main.txt",
+    "bundle_id": "com.apple.mobilenotes",
+    "screen": "notes_main",
+    "element_count": 8,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "reminders_main.txt",
+    "bundle_id": "com.apple.reminders",
+    "screen": "reminders_main",
+    "element_count": 13,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "reminders_new.txt",
+    "bundle_id": "com.apple.reminders",
+    "screen": "reminders_new",
+    "element_count": 21,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "settings_battery.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_battery",
+    "element_count": 14,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "settings_bluetooth.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_bluetooth",
+    "element_count": 15,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "settings_display.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_display",
+    "element_count": 12,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "settings_focus.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_focus",
+    "element_count": 12,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "settings_general.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_general",
+    "element_count": 10,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "settings_main.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_main",
+    "element_count": 13,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "settings_notifications.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_notifications",
+    "element_count": 16,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  },
+  {
+    "file": "settings_wifi.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_wifi",
+    "element_count": 13,
+    "captured_at": "2026-12-02T04:37:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852"
+  }
+]

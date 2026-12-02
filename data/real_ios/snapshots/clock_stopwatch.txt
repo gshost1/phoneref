@@ -1,0 +1,8 @@
+StaticText "0 seconds" id="stopwatch-time" @(196,206) 393x105
+Button "Lap" @(56,431) 80x80
+Button "Start" @(337,431) 80x80
+PageIndicator "page 1 of 2, Digital stopwatch" value="page 1 of 2, Digital stopwatch" @(196,434) 53x30
+Button "World Clock" value="0" @(75,800) 100x54
+Button "Alarms" value="0" @(156,800) 100x54
+Button "Stopwatch" value="1" @(237,800) 100x54
+Button "Timers" value="0" @(318,800) 100x54

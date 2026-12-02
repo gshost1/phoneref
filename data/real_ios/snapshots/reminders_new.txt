@@ -1,0 +1,21 @@
+Button "Cancel" @(38,97) 36x36
+StaticText "New Reminder" @(196,98) 116x21
+Button "Done" @(355,97) 36x36
+TextView "Title" id="Quick Entry Title Field" @(196,170) 321x33
+Button "Notes & URL" id="Detail View Notes And URL Combined Row" @(196,223) 361x36
+Other "Date & Time" @(196,276) 361x39
+Other "Date" value="Off, Collapsed" @(196,322) 361x50
+Other "Time" value="Off, Collapsed" @(196,372) 361x50
+Other "Urgent" value="Off" @(196,422) 361x50
+StaticText "Mark this reminder as urgent to set an alarm." @(163,463) 254x14
+Button "Date & Time" @(42,492) 43x38
+Button "Location" @(119,492) 42x38
+Button "Tag" @(196,492) 41x38
+Button "Flag" @(270,492) 41x38
+Button "Photos" @(348,492) 48x38
+Button "I" @(56,546) 111x44
+Button "The" @(166,546) 111x44
+Button "I’m" @(278,546) 111x44
+Button "Dictate with Hex" @(364,546) 59x44
+Button "Next keyboard" value="English (US)" @(42,818) 68x69
+Button "Dictate" id="dictation" @(350,818) 68x69
