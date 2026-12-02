@@ -305,6 +305,7 @@ class PhonerefMCPServer:
         max_sessions: int | None = None,
         confirm_destructive: bool | None = None,
         allowed_origins: list[str] | None = None,
+        access_log: bool = False,
     ) -> None:
         self.host = host
         self._requested_port = port
@@ -325,6 +326,7 @@ class PhonerefMCPServer:
         self.confirm_destructive = confirm_destructive
         self.allowed_origins = [o.rstrip("/").lower() for o in (
             allowed_origins if allowed_origins is not None else _default_allowed_origins())]
+        self.access_log = access_log
         self.sessions: dict[str, _Session] = {}
         self._sessions_lock = threading.Lock()
         self._cancelled: set[str] = set()
@@ -340,6 +342,24 @@ class PhonerefMCPServer:
 
             def log_message(self, format, *args):  # noqa: A002
                 pass
+
+            def do_OPTIONS(self):
+                # No CORS: browser pages are not supported clients. Answer cleanly instead of 501.
+                if self._read_body() is None:
+                    return
+                self._send_json(405, {"error": "method not allowed"}, {"Allow": "GET, POST, DELETE"})
+
+            def log_request(self, code="-", size="-"):  # noqa: ANN001
+                # One line per request so a first remote connection can be debugged. Never logs
+                # Authorization or any body; Origin and User-Agent only.
+                if not server_self.access_log:
+                    return
+                import sys
+
+                origin = self.headers.get("Origin", "-") if self.headers else "-"
+                ua = (self.headers.get("User-Agent", "-") if self.headers else "-")[:80]
+                print(f"{time.strftime('%H:%M:%S')} {self.command} {self.path.split('?', 1)[0]} {code} "
+                      f"origin={origin} ua={ua!r}", file=sys.stderr, flush=True)
 
             # -- helpers -------------------------------------------------
             def _send(self, status: int, body: bytes = b"", content_type: str = "", headers: dict[str, str] | None = None) -> None:
@@ -396,8 +416,54 @@ class PhonerefMCPServer:
                     return False
                 return True
 
+            def _read_body(self) -> bytes | None:
+                """Read the whole request body before answering anything.
+
+                An early 401/403/404 that leaves the body unread corrupts the next request on a
+                keep-alive connection (cloudflared pools origin connections across clients), so every
+                route drains first. Returns None after answering 400/413 and closing the connection.
+                """
+                if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+                    chunks, total = [], 0
+                    try:
+                        while True:
+                            size = int(self.rfile.readline(64).split(b";", 1)[0].strip() or b"0", 16)
+                            if size == 0:
+                                while self.rfile.readline(1024) not in (b"\r\n", b"\n", b""):
+                                    pass  # trailers
+                                break
+                            total += size
+                            if total > MAX_BODY_BYTES:
+                                raise OverflowError
+                            chunks.append(self.rfile.read(size))
+                            self.rfile.readline(8)
+                    except OverflowError:
+                        self.close_connection = True
+                        self._send_json(413, _err(None, -32600, "payload too large"), {"Connection": "close"})
+                        return None
+                    except ValueError:
+                        self.close_connection = True
+                        self._send_json(400, _err(None, -32600, "bad chunked body"), {"Connection": "close"})
+                        return None
+                    return b"".join(chunks)
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = -1
+                if length < 0:
+                    self.close_connection = True
+                    self._send_json(400, _err(None, -32600, "invalid Content-Length"), {"Connection": "close"})
+                    return None
+                if length > MAX_BODY_BYTES:
+                    self.close_connection = True
+                    self._send_json(413, _err(None, -32600, "payload too large"), {"Connection": "close"})
+                    return None
+                return self.rfile.read(length) if length else b""
+
             # -- routes --------------------------------------------------
             def do_GET(self):
+                if self._read_body() is None:
+                    return
                 path = self._path()
                 if path == "/health":
                     self._send_json(200, {"status": "ok"})
@@ -411,6 +477,8 @@ class PhonerefMCPServer:
                 self._send_json(404, {"error": "not found"})
 
             def do_DELETE(self):
+                if self._read_body() is None:
+                    return
                 if self._path() != "/mcp":
                     self._send_json(404, {"error": "not found"})
                     return
@@ -428,6 +496,9 @@ class PhonerefMCPServer:
                 self._send(200)
 
             def do_POST(self):
+                raw = self._read_body()
+                if raw is None:
+                    return
                 path = self._path()
                 if path == "/health":
                     self._send_json(200, {"status": "ok"})
@@ -445,17 +516,6 @@ class PhonerefMCPServer:
                 if accept and not any(a in accept for a in ("application/json", "text/event-stream", "*/*")):
                     self._send_json(406, _err(None, -32600, "Accept must include application/json or text/event-stream"))
                     return
-                try:
-                    length = int(self.headers.get("Content-Length") or 0)
-                except ValueError:
-                    length = -1
-                if length < 0:
-                    self._send_json(400, _err(None, -32600, "invalid Content-Length"))
-                    return
-                if length > MAX_BODY_BYTES:
-                    self._send_json(413, _err(None, -32600, "payload too large"))
-                    return
-                raw = self.rfile.read(length) if length else b""
                 try:
                     payload = json.loads(raw.decode("utf-8"))
                 except Exception:

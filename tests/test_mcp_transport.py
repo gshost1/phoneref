@@ -137,6 +137,52 @@ class TestTransportSpec(_Base):
         self.assertEqual(_req("POST", self.url, raw=b"x", headers={"Content-Type": "text/plain"})[0], 415)
 
 
+class TestKeepAlive(_Base):
+    """Rejected requests must not leave their body on a reused connection (cloudflared pools them)."""
+
+    def _conn_requests(self, reqs):
+        import http.client
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        out = []
+        try:
+            for headers, body in reqs:
+                conn.request("POST", "/mcp", body=body, headers={"Content-Type": "application/json", **headers})
+                resp = conn.getresponse()
+                out.append((resp.status, resp.read()))
+        finally:
+            conn.close()
+        return out
+
+    def test_body_drained_after_rejection(self):
+        ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        good = {"Authorization": f"Bearer {TOKEN}"}
+        statuses = [s for s, _ in self._conn_requests([
+            ({}, ping),                                        # 401, body must be drained
+            ({**good, "Origin": "https://evil.example"}, ping),  # 403
+            (good, ping),                                      # 200 on the same connection
+        ])]
+        self.assertEqual(statuses, [401, 403, 200])
+
+    def test_chunked_body(self):
+        import http.client
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        body = json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"}).encode()
+        conn.request("POST", "/mcp", body=iter([body[:10], body[10:]]), encode_chunked=True,
+                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {TOKEN}",
+                              "Transfer-Encoding": "chunked"})
+        resp = conn.getresponse()
+        self.assertEqual((resp.status, json.loads(resp.read())["id"]), (200, 7))
+        conn.request("POST", "/mcp", body=body, headers={"Content-Type": "application/json",
+                                                        "Authorization": f"Bearer {TOKEN}"})
+        self.assertEqual(conn.getresponse().status, 200)
+        conn.close()
+
+    def test_options_is_not_501(self):
+        self.assertEqual(_req("OPTIONS", self.url)[0], 405)
+
+
 class _SlowSwipes:
     def __init__(self, n, delay):
         self.n, self.delay, self.calls = n, delay, 0

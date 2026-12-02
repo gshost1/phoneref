@@ -237,6 +237,7 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
         port=args.port,
         token=token if token else None,
         backend_factory=backend_factory,
+        access_log=True,
         **kwargs,
     )
     print(f"phoneref mcp listening on http://{server.host}:{server.port}/mcp", flush=True)
