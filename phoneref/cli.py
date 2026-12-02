@@ -234,6 +234,41 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_generate(args: argparse.Namespace) -> int:
+    from phoneref.generator import generate_and_save
+
+    stats = generate_and_save(
+        args.out,
+        train_count=args.train_count,
+        eval_count=args.eval_count,
+        seed=args.seed,
+        fresh_seed=args.fresh_seed,
+    )
+    print(json.dumps(stats, indent=2, ensure_ascii=False))
+    return 0
+
+
+def _cmd_eval(args: argparse.Namespace) -> int:
+    from phoneref.eval_runner import main as eval_main
+
+    return eval_main(args.eval_args)
+
+
+def _cmd_enrich(args: argparse.Namespace) -> int:
+    from phoneref.enrich import enrich_jsonl
+
+    stats = enrich_jsonl(
+        args.input_path,
+        args.output_path,
+        provider=args.provider,
+        model=args.model,
+        dry_run=args.dry_run,
+        limit=args.limit,
+    )
+    print(json.dumps(stats, indent=2, ensure_ascii=False))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="phoneref", description="Compact @eN-ref iPhone control")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -269,12 +304,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp.add_argument("--token-env", default="PHONEREF_MCP_TOKEN")
     p_mcp.set_defaults(func=_cmd_mcp)
 
+    p_gen = sub.add_parser("generate", help="Generate balanced train/eval tasks & verified SFT trajectories")
+    p_gen.add_argument("--out", required=True, help="Output directory for JSONL dataset and stats.json")
+    p_gen.add_argument("--train-count", type=int, default=4500)
+    p_gen.add_argument("--eval-count", type=int, default=200)
+    p_gen.add_argument("--seed", type=int, default=42)
+    p_gen.add_argument("--fresh-seed", type=int, default=None)
+    p_gen.set_defaults(func=_cmd_generate)
+
+    p_eval = sub.add_parser("eval", help="Run 1-command 3-seed eval runner (forwards flags to eval_runner)")
+    p_eval.add_argument("eval_args", nargs=argparse.REMAINDER)
+    p_eval.set_defaults(func=_cmd_eval)
+
+    p_enrich = sub.add_parser("enrich", help="Enrich task phrasing via Nebius/OpenRouter (or --dry-run)")
+    p_enrich.add_argument("--in", dest="input_path", required=True)
+    p_enrich.add_argument("--out", dest="output_path", required=True)
+    p_enrich.add_argument("--provider", choices=["nebius", "openrouter"], default="nebius")
+    p_enrich.add_argument("--model", default="Qwen/Qwen3-32B")
+    p_enrich.add_argument("--dry-run", action="store_true")
+    p_enrich.add_argument("--limit", type=int, default=None)
+    p_enrich.set_defaults(func=_cmd_enrich)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "eval":
+        from phoneref.eval_runner import main as eval_main
+
+        return int(eval_main(raw_argv[1:]) or 0)
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
     return int(args.func(args) or 0)
 
 
