@@ -8,6 +8,7 @@ Shared by:
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -137,8 +138,8 @@ def parse_raw_inkling_call(text: str, names: Any = TOOL_NAMES) -> tuple[str, dic
     one of `names` (our phone tools by default), or None (plain text such as `{"name": "Alice"}` is not a call).
     """
     decoder = json.JSONDecoder()
-    idx = text.find('{"name"')
-    while idx != -1:
+    starts = [m.start() for m in re.finditer(r'\{\s*"name"', text)]
+    for idx in starts:
         try:
             obj, _ = decoder.raw_decode(text, idx)
         except ValueError:
@@ -152,44 +153,75 @@ def parse_raw_inkling_call(text: str, names: Any = TOOL_NAMES) -> tuple[str, dic
                     args = None
             if isinstance(args, dict):
                 return obj["name"].strip(), args
-        idx = text.find('{"name"', idx + 1)
     return None
 
 
 _EOS = "<|content_model_end_sampling|>"
-_MARKER = re.compile(r"(<\|[a-z_]+\|>)")
+# Inkling 2's special tokens (tokenizer all_special_tokens). Only these split output, so prose that happens to
+# contain a "<|placeholder|>" is left alone.
+_SPECIAL = ("<|content_model_end_sampling|>", "<|endoftext|>", "<|message_user|>", "<|message_model|>",
+            "<|message_system|>", "<|message_tool|>", "<|content_text|>", "<|content_image|>",
+            "<|content_thinking|>", "<|end_message|>", "<|content_tool_error|>", "<|content_xml|>",
+            "<|begin_of_text|>", "<|content_invoke_tool_json|>", "<|content_invoke_tool_text|>")
+_MARKER = re.compile("(" + "|".join(re.escape(t) for t in _SPECIAL) + ")")
 
 
-def inkling_segments(raw: str) -> dict[str, str]:
-    """Split Inkling output by marker: text after `<|content_text|>`, `<|content_thinking|>`,
-    `<|content_invoke_tool_json|>`, ... up to the next marker. Text before any content marker (e.g. the tool
-    name after `<|message_model|>`) is "other". Returns the concatenated text per kind."""
-    out: dict[str, str] = {}
+def has_inkling_markers(raw: str) -> bool:
+    return bool(_MARKER.search(raw))
+
+
+def inkling_parts(raw: str) -> list[tuple[str, str]]:
+    """Inkling output as ordered (kind, text) parts: kind is the content marker before the text
+    (`content_text`, `content_thinking`, `content_invoke_tool_json`, ...) or "other" (e.g. the tool name
+    between `<|message_model|>` and `<|content_invoke_tool_json|>`)."""
+    parts: list[tuple[str, str]] = []
     kind = "other"
-    for part in _MARKER.split(raw):
-        if _MARKER.fullmatch(part):
-            kind = part[2:-2] if part.startswith("<|content_") and part != _EOS else "other"
+    for piece in _MARKER.split(raw):
+        if _MARKER.fullmatch(piece):
+            kind = piece[2:-2] if piece.startswith("<|content_") and piece != _EOS else "other"
             continue
-        out[kind] = out.get(kind, "") + part
-    return out
+        if piece:
+            parts.append((kind, piece))
+    return parts
 
 
 def visible_inkling_text(raw: str) -> str:
     """Only the reply's text segments. With no marker at all the raw text is the reply; thinking never leaks."""
-    if not _MARKER.search(raw):
+    if not has_inkling_markers(raw):
         return raw.strip()
-    return inkling_segments(raw).get("content_text", "").strip()
+    return "".join(t for k, t in inkling_parts(raw) if k == "content_text").strip()
 
 
-def find_inkling_call(raw: str, names: set[str]):
-    """A tool call only from the `<|content_invoke_tool_json|>` segment, never from thinking or text."""
-    if not names:
-        return None
-    if _MARKER.search(raw):
-        body = inkling_segments(raw).get("content_invoke_tool_json", "")
-        return parse_raw_inkling_call(body, names) if body else None
-    return parse_raw_inkling_call(raw, names)
+def inkling_tool_calls(raw: str) -> list[tuple[str, Any]]:
+    """Every call in `<|content_invoke_tool_json|>` segments (never from thinking or text), in order.
 
+    Calls are returned whatever their name, so a call to a tool that was not offered still counts as a call.
+    Arguments are a dict when they parse, otherwise the raw segment text (a malformed call, still a call).
+    """
+    calls: list[tuple[str, Any]] = []
+    prev_other = ""
+    for kind, text in inkling_parts(raw):
+        if kind == "other":
+            prev_other = text.strip()
+            continue
+        if kind != "content_invoke_tool_json":
+            continue
+        body = text.strip()
+        try:
+            obj = json.loads(body)
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict) and isinstance(obj.get("name"), str):
+            args = obj.get("args", obj.get("arguments", {}))
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args) if args.strip() else {}
+                except ValueError:
+                    pass
+            calls.append((obj["name"].strip(), args if isinstance(args, dict) else body))
+        else:
+            calls.append((prev_other, body))
+    return calls
 
 
 def parse_tool_call_response(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -213,6 +245,15 @@ def parse_tool_call_response(payload: dict[str, Any]) -> tuple[str, dict[str, An
             args = {}
         return name, validate_tool_call(name, args)
     content = str(msg.get("content") or "").strip()
+    if content and has_inkling_markers(content):
+        # Raw Inkling output: calls come only from tool segments, text only from text segments.
+        calls = inkling_tool_calls(content)
+        if calls:
+            name, args = calls[0]
+            if not isinstance(args, dict):
+                raise ValueError(f"Malformed tool call arguments for {name!r}")
+            return name, validate_tool_call(name, args)
+        content = visible_inkling_text(content)
     raw = parse_raw_inkling_call(content) if content else None
     if raw is not None:
         return raw[0], validate_tool_call(raw[0], raw[1])
@@ -233,13 +274,19 @@ def post_json(url: str, body: dict[str, Any], headers: dict[str, str], *, timeou
         req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-                return json.loads(resp.read().decode("utf-8"))
+                payload = json.loads(resp.read().decode("utf-8"))
+            if isinstance(payload, dict) and payload.get("choices") and not payload.get("error"):
+                return payload
+            # Some gateways (OpenRouter) report upstream failures as HTTP 200 with an "error" body.
+            err = payload.get("error") if isinstance(payload, dict) else None
+            last = RuntimeError(f"error payload: {json.dumps(err)[:300] if err else 'no choices'}")
         except urllib.error.HTTPError as exc:
             last = exc
             if exc.code not in (408, 429, 500, 502, 503, 504):
                 detail = exc.read().decode(errors="replace")[:300]
                 raise PolicyTransportError(f"HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as exc:
+        except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
+            # OSError covers URLError, timeouts, resets and ssl.SSLError; HTTPException covers IncompleteRead.
             last = exc
         if attempt < retries:
             time.sleep(min(30, 2 ** attempt))

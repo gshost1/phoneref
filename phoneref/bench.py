@@ -27,7 +27,8 @@ import sys
 from typing import Any, Callable
 import urllib.request
 
-from phoneref.chat import merge_extra_body, parse_extra_body, parse_raw_inkling_call, post_json
+from phoneref.chat import (has_inkling_markers, inkling_tool_calls, merge_extra_body, parse_extra_body,
+                           parse_raw_inkling_call, post_json)
 
 BFCL_REPO = "gorilla-llm/Berkeley-Function-Calling-Leaderboard"
 BFCL_REV = "61fc0608cfd831fcfbbaa676ebdfef0ed963eeda"
@@ -153,8 +154,12 @@ def extract_calls(msg: dict[str, Any], names: set[str]) -> list[tuple[str, dict[
         except ValueError:
             args = {"__unparseable__": raw}
         calls.append((str(fn.get("name", "")).strip(), args if isinstance(args, dict) else {}))
-    if not calls:
-        raw_call = parse_raw_inkling_call(str(msg.get("content") or ""), names)
+    content = str(msg.get("content") or "")
+    if not calls and has_inkling_markers(content):
+        # Raw Inkling output: every tool segment is a call, offered or not, parseable or not.
+        calls = [(n, a if isinstance(a, dict) else {"__unparseable__": a}) for n, a in inkling_tool_calls(content)]
+    elif not calls:
+        raw_call = parse_raw_inkling_call(content, names)
         if raw_call:
             calls.append(raw_call)
     return calls

@@ -10,7 +10,7 @@ Unknown model names, and "sft" with no adapter loaded, are refused (400) so a ba
 Auth: every request needs `Authorization: Bearer $PHONEREF_SERVE_TOKEN` (the server refuses to start without it).
 A missing `chat_template_kwargs.reasoning_effort` defaults to the SFT rows' level, not the template's 0.9.
 `content` is the model's text with Inkling's special tokens removed (thinking dropped), so text benchmarks
-(IFEval) see plain prose; a tool call naming one of the request's tools is returned in `tool_calls`.
+(IFEval) see plain prose; every `<|content_invoke_tool_json|>` segment is returned in `tool_calls`.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import torch
 from transformers import AutoTokenizer
 
 sys.path.insert(0, os.environ.get("PHONEREF_SRC", "/phoneref_src"))
-from phoneref.chat import REASONING_EFFORT, find_inkling_call, visible_inkling_text  # noqa: E402  (fail loudly at startup)
+from phoneref.chat import REASONING_EFFORT, inkling_tool_calls, visible_inkling_text  # noqa: E402  (fail loudly at startup)
 
 EOS = "<|content_model_end_sampling|>"
 def tool_names(tools) -> set[str]:
@@ -98,7 +98,7 @@ class BadRequest(ValueError):
 
 def generate(body: dict) -> dict:
     tok, model = State.tok, State.model
-    names = tool_names(body.get("tools"))
+    tool_names(body.get("tools"))  # 400 on malformed tools
     want = body.get("model", "base")
     if want not in ("base", "sft"):
         raise BadRequest(f"unknown model {want!r}; use 'base' or 'sft'")
@@ -122,11 +122,14 @@ def generate(body: dict) -> dict:
     eos_id = tok.convert_tokens_to_ids(EOS)
     finish = "stop" if (new.shape[0] < max_new or int(new[-1]) == eos_id) else "length"
     raw = tok.decode(new, skip_special_tokens=False)
-    call = find_inkling_call(raw, names)
-    msg = {"role": "assistant", "content": visible_inkling_text(raw) if not call else ""}
-    if call:
+    # Every tool segment is returned, even a call to an unoffered tool or with malformed arguments: dropping
+    # them would score a wrong call as "no call" (a pass on BFCL irrelevance) and hide extra parallel calls.
+    calls = inkling_tool_calls(raw)
+    msg = {"role": "assistant", "content": visible_inkling_text(raw)}
+    if calls:
         msg["tool_calls"] = [{"id": f"call_{uuid.uuid4().hex[:8]}", "type": "function",
-                              "function": {"name": call[0], "arguments": json.dumps(call[1])}}]
+                              "function": {"name": n, "arguments": json.dumps(a) if isinstance(a, dict) else a}}
+                             for n, a in calls]
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
