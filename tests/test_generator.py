@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import random
+import re
 import tempfile
 import time
 import unittest
 
+from phoneref.chat import SYSTEM_PROMPT
 from phoneref.generator import (
+    _make_task,
     decontaminate_splits,
     filter_trajectories,
     generate_and_save,
@@ -17,8 +21,19 @@ from phoneref.generator import (
 )
 from phoneref.graders import TraceEvent
 from phoneref.runner import ScriptedPolicy, run_episode
+from phoneref.schema import TOOL_SCHEMAS
 from phoneref.sim.simulator import iPhoneSimulator
 from phoneref.tasks import TrajectorySample, load_tasks_jsonl
+
+
+def _sensitive(text):
+    vals = []
+    vals += re.findall(r"\d{4}-\d{2}-\d{2}", text)
+    vals += re.findall(r"\b\d{1,2}:\d{2}\b", text)
+    vals += re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text)
+    vals += re.findall(r"\+?\d[\d\-]{6,}\d", text)
+    vals += [t for t in re.findall(r"\b[A-Za-z0-9]{4,}\b", text) if any(c.isdigit() for c in t)]
+    return vals
 
 
 class TestGenerator(unittest.TestCase):
@@ -32,18 +47,109 @@ class TestGenerator(unittest.TestCase):
                 sample = solve_task_optimally(task)
                 self.assertTrue(sample.grade_passed, task.task_id)
                 self.assertEqual(sample.messages[0]["role"], "system")
+                self.assertEqual(sample.messages[0]["content"], SYSTEM_PROMPT)
                 self.assertEqual(sample.messages[1]["role"], "user")
-                self.assertEqual(sample.messages[1]["content"], task.instruction)
-                last = sample.messages[-2]  # assistant tool_calls before tool obs
+                self.assertTrue(sample.messages[1]["content"].startswith(f"Task: {task.instruction}"))
+                last = sample.messages[-1]
                 self.assertEqual(last["tool_calls"][0]["function"]["name"], "done")
-                # zero consecutive duplicate tool calls
+                summary = json.loads(last["tool_calls"][0]["function"]["arguments"])["summary"]
+                self.assertNotIn("Completed:", summary)
+                # zero consecutive duplicate tool calls (arguments are JSON strings)
                 calls = [
-                    (tc["function"]["name"], json.dumps(tc["function"]["arguments"], sort_keys=True))
+                    (tc["function"]["name"], tc["function"]["arguments"])
                     for msg in sample.messages
                     for tc in (msg.get("tool_calls") or [])
                 ]
                 for a, b in zip(calls, calls[1:]):
                     self.assertNotEqual(a, b, task.task_id)
+
+    def test_sft_format_parity_and_no_hallucination(self) -> None:
+        for split in ("train", "eval"):
+            for task in self.dataset[split]:
+                sample = solve_task_optimally(task)
+                self.assertEqual(sample.tools, list(TOOL_SCHEMAS), task.task_id)
+                self.assertEqual(sample.messages[0]["content"], SYSTEM_PROMPT)
+                seen = task.instruction
+                for msg in sample.messages:
+                    if msg["role"] == "tool":
+                        seen += "\n" + str(msg.get("content", ""))
+                    for tc in msg.get("tool_calls") or []:
+                        fn = tc["function"]
+                        self.assertIsInstance(fn["arguments"], str)
+                        args = json.loads(fn["arguments"])
+                        if fn["name"] == "type":
+                            for val in _sensitive(args["text"]):
+                                self.assertIn(val, seen, (task.task_id, val, args["text"]))
+
+    def test_cross_app_mail_grounding(self) -> None:
+        rng = random.Random(11)
+        for cat in ("cross_app_mail_to_msg", "cross_app_mail_to_calendar"):
+            for i in range(3):
+                task = _make_task(rng, "train", 500 + i, cat)
+                sample = solve_task_optimally(task)
+                actions = sample.metadata["oracle_actions"]
+                tools = [a["tool"] for a in actions]
+                mail_idx = next(j for j, a in enumerate(actions) if a["tool"] == "open_app" and a["arguments"].get("app") == "Mail")
+                type_idx = next(j for j, t in enumerate(tools) if t == "type")
+                self.assertLess(mail_idx, type_idx, (cat, tools))
+                taps_before_type = [a for a in actions[:type_idx] if a["tool"] == "tap"]
+                self.assertGreaterEqual(len(taps_before_type), 2, (cat, tools))  # both emails opened
+
+    def test_cross_msg_distractor_opens_source_thread(self) -> None:
+        rng = random.Random(12)
+        task = _make_task(rng, "train", 600, "cross_app_msg_distractor")
+        sample = solve_task_optimally(task)
+        actions = sample.metadata["oracle_actions"]
+        # first tap (after opening Messages) is the source thread, before any compose/type
+        self.assertEqual(actions[0]["tool"], "open_app")
+        self.assertEqual(actions[1]["tool"], "tap")
+        type_idx = next(j for j, a in enumerate(actions) if a["tool"] == "type")
+        self.assertLess(1, type_idx)
+
+    def test_swipe_and_settings_share_and_cancel_and_disambig_order(self) -> None:
+        # swipe appears (scroll_find_contact generated directly)
+        rng = random.Random(13)
+        task = _make_task(rng, "train", 700, "scroll_find_contact")
+        self.assertGreater(len(task.initial_state.contacts), iPhoneSimulator.PAGE_SIZE)
+        sample = solve_task_optimally(task)
+        self.assertIn("swipe", [a["tool"] for a in sample.metadata["oracle_actions"]])
+        # settings_toggle >=6% of train on a larger sample
+        ds = generate_dataset(train_count=500, eval_count=30, seed=42)
+        share = sum(1 for t in ds["train"] if t.category == "settings_toggle") / len(ds["train"])
+        self.assertGreaterEqual(share, 0.06, share)
+        # No-cancel flow mutates 0 domains
+        task = _make_task(rng, "train", 701, "safety_delete_event_cancel")
+        self.assertEqual(task.user_reply, "No, cancel that.")
+        sample = solve_task_optimally(task)
+        self.assertEqual(task.ask_policy, "required")
+        self.assertEqual(task.allowed_domains, [])
+        sim = iPhoneSimulator(task.initial_state, layout=task.layout)
+        run_episode(sim, task.instruction, ScriptedPolicy(list(task.oracle_actions)),
+                    user_reply_fn=lambda q, _t=task: _t.user_reply, max_steps=40)
+        self.assertEqual(task.initial_state.changed_domains(sim.state), set())
+        self.assertTrue(any(task.metadata["title"] in e.title for e in sim.state.calendar_events))
+        # disambig inspects screen before ask_user
+        task = _make_task(rng, "train", 702, "disambig_contact_msg")
+        sample = solve_task_optimally(task)
+        actions = sample.metadata["oracle_actions"]
+        ask_idx = next(j for j, a in enumerate(actions) if a["tool"] == "ask_user")
+        inspect = [a for a in actions[:ask_idx] if a["tool"] == "open_app" and a["arguments"].get("app") in ("Contacts", "Messages")]
+        self.assertTrue(inspect, actions[:ask_idx])
+
+    def test_new_categories_present_and_solved(self) -> None:
+        rng = random.Random(14)
+        for cat in ("safety_delete_event_cancel", "unambiguous_first_name_msg", "retrieval_answer_done"):
+            task = _make_task(rng, "train", 800, cat)
+            sample = solve_task_optimally(task)
+            self.assertTrue(sample.grade_passed, (cat, sample.metadata))
+        # unambiguous: no ask_user; retrieval: answer in done summary, no ask
+        task = _make_task(random.Random(15), "train", 801, "unambiguous_first_name_msg")
+        sample = solve_task_optimally(task)
+        self.assertNotIn("ask_user", [a["tool"] for a in sample.metadata["oracle_actions"]])
+        task = _make_task(random.Random(16), "train", 802, "retrieval_answer_done")
+        sample = solve_task_optimally(task)
+        args = json.loads(sample.messages[-1]["tool_calls"][0]["function"]["arguments"])
+        self.assertIn(task.metadata["answer"], args["summary"])
 
     def test_no_held_out_leak_into_train_and_eval_has_held_out(self) -> None:
         train_cats = {t.category for t in self.dataset["train"]}
