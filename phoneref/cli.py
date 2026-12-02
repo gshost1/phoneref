@@ -280,6 +280,7 @@ def _cmd_export_halo(args: argparse.Namespace) -> int:
         max_per_instruction=args.max_per_instruction,
         max_category_frac=args.max_category_frac,
         limit=args.limit,
+        extra_rows=Path(args.extra_rows) if args.extra_rows else None,
     )
     print(json.dumps(manifest, indent=2, ensure_ascii=False))
     return 0
@@ -352,6 +353,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("eval_args", nargs=argparse.REMAINDER)
     p_eval.set_defaults(func=_cmd_eval)
 
+    p_gl = sub.add_parser("glaive-slice", help="General tool-use slice from Glaive v2, decontaminated vs BFCL/IFEval")
+    p_gl.add_argument("glaive_args", nargs=argparse.REMAINDER)
+    p_gl.set_defaults(func=lambda a: __import__("phoneref.glaive", fromlist=["main"]).main(a.glaive_args))
+
     p_bench = sub.add_parser("bench", help="BFCL / IFEval regression benchmarks (forwards flags to phoneref.bench)")
     p_bench.add_argument("bench_args", nargs=argparse.REMAINDER)
     p_bench.set_defaults(func=lambda a: __import__("phoneref.bench", fromlist=["main"]).main(a.bench_args))
@@ -374,6 +379,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_halo.add_argument("--max-per-instruction", type=int, default=2)
     p_halo.add_argument("--max-category-frac", type=float, default=0.10)
     p_halo.add_argument("--limit", type=int, default=None, help="stratified subset size (e.g. 500)")
+    p_halo.add_argument("--extra-rows", default=None, help="ready Halo rows to mix in (e.g. `phoneref glaive-slice` output)")
     p_halo.set_defaults(func=_cmd_export_halo)
 
     return parser
@@ -385,6 +391,10 @@ def main(argv: list[str] | None = None) -> int:
         from phoneref.eval_runner import main as eval_main
 
         return int(eval_main(raw_argv[1:]) or 0)
+    if raw_argv and raw_argv[0] == "glaive-slice":
+        from phoneref.glaive import main as glaive_main
+
+        return int(glaive_main(raw_argv[1:]) or 0)
     if raw_argv and raw_argv[0] == "bench":
         from phoneref.bench import main as bench_main
 
