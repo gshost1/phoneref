@@ -223,12 +223,15 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     kwargs: dict[str, Any] = {}
     policy_name = getattr(args, "policy", "dummy") or "dummy"
     if policy_name == "openai":
-        from phoneref.chat import OpenAICompatPolicy
+        from phoneref.chat import REASONING_EFFORT, OpenAICompatPolicy
 
         base_url = getattr(args, "base_url", None) or os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
         model = getattr(args, "model", None) or os.environ.get("OPENAI_MODEL", "")
         api_key_env = getattr(args, "api_key_env", None) or "OPENAI_API_KEY"
-        kwargs["policy_factory"] = lambda _task, _b=base_url, _m=model, _k=api_key_env: OpenAICompatPolicy(_b, _m, api_key_env=_k)
+        effort = os.environ.get("PHONEREF_REASONING_EFFORT", REASONING_EFFORT) or None
+        kwargs["policy_factory"] = lambda _task, _b=base_url, _m=model, _k=api_key_env, _e=effort: OpenAICompatPolicy(
+            _b, _m, api_key_env=_k, reasoning_effort=_e
+        )
     server = PhonerefMCPServer(
         host=args.host,
         port=args.port,

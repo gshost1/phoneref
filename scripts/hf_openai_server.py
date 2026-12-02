@@ -6,6 +6,9 @@ serving Inkling-2-Mini adapters on vLLM; it renders prompts with the release's o
 served prompt is byte-identical to the SFT rows (checked by scripts/check_sft_render.py).
 
 Models: "base" always; "sft" when PHONEREF_ADAPTER names a run under --adapter-root (its latest checkpoint).
+Unknown model names, and "sft" with no adapter loaded, are refused (400) so a base answer is never labeled "sft".
+Auth: every request needs `Authorization: Bearer $PHONEREF_SERVE_TOKEN` (the server refuses to start without it).
+A missing `chat_template_kwargs.reasoning_effort` defaults to the SFT rows' level, not the template's 0.9.
 Responses carry the raw tool call in `content` (special tokens kept); `phoneref.chat.parse_raw_inkling_call`
 reads it, and `tool_calls` is filled too when it parses.
 """
@@ -13,6 +16,7 @@ reads it, and `tool_calls` is filled too when it parses.
 from __future__ import annotations
 
 import argparse
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -21,8 +25,13 @@ import threading
 import time
 import uuid
 
+import sys
+
 import torch
 from transformers import AutoTokenizer
+
+sys.path.insert(0, os.environ.get("PHONEREF_SRC", "/phoneref_src"))
+from phoneref.chat import REASONING_EFFORT, parse_raw_inkling_call  # noqa: E402  (fail loudly at startup)
 
 EOS = "<|content_model_end_sampling|>"
 
@@ -72,16 +81,26 @@ class State:
     tok = None
     model = None
     has_adapter = False
+    token = ""
+
+
+class BadRequest(ValueError):
+    pass
 
 
 def generate(body: dict) -> dict:
     tok, model = State.tok, State.model
     want = body.get("model", "base")
+    if want not in ("base", "sft"):
+        raise BadRequest(f"unknown model {want!r}; use 'base' or 'sft'")
+    if want == "sft" and not State.has_adapter:
+        raise BadRequest("model 'sft' requested but no adapter is loaded (set PHONEREF_ADAPTER)")
     kwargs = dict(body.get("chat_template_kwargs") or {})
+    kwargs.setdefault("reasoning_effort", REASONING_EFFORT)
     prompt = tok.apply_chat_template(_parse_args(body["messages"]), tools=body.get("tools"),
                                      tokenize=False, **kwargs)
     ids = tok(prompt, return_tensors="pt", add_special_tokens=False).to("cuda")
-    max_new = int(body.get("max_tokens") or 256)
+    max_new = int(body.get("max_tokens") or 1024)
     with State.lock, torch.inference_mode():
         if State.has_adapter:
             ctx = model.disable_adapter() if want != "sft" else _nullctx()
@@ -91,26 +110,20 @@ def generate(body: dict) -> dict:
             out = model.generate(**ids, max_new_tokens=max_new, do_sample=False,
                                  eos_token_id=tok.convert_tokens_to_ids(EOS), pad_token_id=tok.pad_token_id)
     new = out[0, ids["input_ids"].shape[1]:]
+    eos_id = tok.convert_tokens_to_ids(EOS)
+    finish = "stop" if (new.shape[0] < max_new or int(new[-1]) == eos_id) else "length"
     text = tok.decode(new, skip_special_tokens=False)
     msg = {"role": "assistant", "content": text}
-    try:
-        import sys
-
-        sys.path.insert(0, os.environ.get("PHONEREF_SRC", "/phoneref_src"))
-        from phoneref.chat import parse_raw_inkling_call
-
-        call = parse_raw_inkling_call(text)
-        if call:
-            msg["tool_calls"] = [{"id": f"call_{uuid.uuid4().hex[:8]}", "type": "function",
-                                  "function": {"name": call[0], "arguments": json.dumps(call[1])}}]
-    except Exception:  # noqa: BLE001
-        pass
+    call = parse_raw_inkling_call(text)
+    if call:
+        msg["tool_calls"] = [{"id": f"call_{uuid.uuid4().hex[:8]}", "type": "function",
+                              "function": {"name": call[0], "arguments": json.dumps(call[1])}}]
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
         "created": int(time.time()),
         "model": want,
-        "choices": [{"index": 0, "message": msg, "finish_reason": "stop"}],
+        "choices": [{"index": 0, "message": msg, "finish_reason": finish}],
         "usage": {"prompt_tokens": int(ids["input_ids"].shape[1]), "completion_tokens": int(new.shape[0])},
     }
 
@@ -132,18 +145,31 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _authorized(self) -> bool:
+        got = self.headers.get("Authorization", "")
+        ok = hmac.compare_digest(got.encode(), f"Bearer {State.token}".encode())
+        if not ok:
+            self._send(401, {"error": {"message": "unauthorized"}})
+        return ok
+
     def do_GET(self):  # noqa: N802
+        if not self._authorized():
+            return None
         if self.path.rstrip("/").endswith("/models"):
             ids = ["base"] + (["sft"] if State.has_adapter else [])
             return self._send(200, {"object": "list", "data": [{"id": i, "object": "model"} for i in ids]})
         return self._send(200, {"ok": True})
 
     def do_POST(self):  # noqa: N802
+        if not self._authorized():
+            return None
         if not self.path.rstrip("/").endswith("/chat/completions"):
             return self._send(404, {"error": "not found"})
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
             return self._send(200, generate(body))
+        except BadRequest as exc:
+            return self._send(400, {"error": {"message": str(exc)}})
         except Exception as exc:  # noqa: BLE001
             return self._send(500, {"error": {"message": f"{type(exc).__name__}: {exc}"}})
 
@@ -154,6 +180,9 @@ def main() -> None:
     ap.add_argument("--adapter-root", default="/runs/ckpt")
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args()
+    State.token = os.environ.get("PHONEREF_SERVE_TOKEN", "")
+    if len(State.token) < 16:
+        raise SystemExit("PHONEREF_SERVE_TOKEN (16+ chars) is required; the endpoint is public otherwise")
     State.tok = AutoTokenizer.from_pretrained(args.model)
     model = _load_model(args.model)
     run = os.environ.get("PHONEREF_ADAPTER", "")

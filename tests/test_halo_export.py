@@ -46,3 +46,16 @@ def test_export_writes_halo_rows_and_manifest(tmp_path):
     assert set(row) == {"messages", "tools", "reasoning_effort"}
     assert row["reasoning_effort"] == "none"
     assert len(m["train_sha256"]) == 64
+
+
+def test_cap_and_limit_keep_contrast_pairs_together():
+    rows = []
+    for i in range(40):
+        rows.append(_row(2 * i, f"p{i}", f"c{i % 4}"))
+        rows.append(_row(2 * i + 1, f"p{i}", f"c{i % 4}", ask="required"))
+    for kwargs in ({"max_category_frac": 0.2}, {"max_category_frac": 1.0, "limit": 20}):
+        out, _ = curate(rows, seed=3, **kwargs)
+        by = {}
+        for r in out:
+            by.setdefault(r["instruction"], set()).add(r["ask_policy"])
+        assert all(v == {"forbidden", "required"} for v in by.values()), kwargs

@@ -11,9 +11,9 @@ and every run's data is reproducible from the repo commit.
     modal run scripts/modal_halo.py::list_runs        # list runs / adapters on the volume
     modal serve scripts/modal_halo.py                 # HF+PEFT OpenAI-compatible endpoint (base or adapter)
 
-Then score from the Mac against the printed URL:
-    python3 -m phoneref.cli eval --policy openai --base-url https://<url>/v1 --model base \
-        --reasoning-effort none --api-key-env NONE --eval-count 50 --out eval/base.json
+Then score from the Mac against the printed URL (token from scripts/new_serve_token.sh, run once):
+    PHONEREF_SERVE_TOKEN="$(cat ~/.config/phoneref/serve_token)" python3 -m phoneref.cli eval --policy openai \
+        --base-url https://<url>/v1 --model base --api-key-env PHONEREF_SERVE_TOKEN --eval-count 50 --out eval/base.json
 
 Set PHONEREF_ADAPTER=<run name under /runs/ckpt> before `modal serve` to serve a trained adapter as model "sft".
 Costs: H200 time only (Modal workspace credits). The smoke test is ~15 min including the first weight download.
@@ -21,6 +21,7 @@ Costs: H200 time only (Modal workspace credits). The smoke test is ~15 min inclu
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -38,20 +39,26 @@ hf_cache = modal.Volume.from_name("phoneref-hf-cache", create_if_missing=True)
 runs = modal.Volume.from_name("phoneref-runs", create_if_missing=True)
 VOLUMES = {"/hf": hf_cache, "/runs": runs}
 
-image = (
-    modal.Image.from_registry(HALO_IMAGE)
-    .env(
-        {
-            "HF_HOME": "/hf",
-            "HF_HUB_ENABLE_HF_TRANSFER": "0",
-            "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-            "PYTHONPATH": SRC,
-        }
-    )
-    .add_local_dir(REPO / "phoneref", f"{SRC}/phoneref")
-    .add_local_dir(REPO / "recipes", f"{SRC}/recipes")
-    .add_local_dir(REPO / "scripts", f"{SRC}/scripts")
+base_image = modal.Image.from_registry(HALO_IMAGE).env(
+    {
+        "HF_HOME": "/hf",
+        "HF_HUB_ENABLE_HF_TRANSFER": "0",
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+        "PYTHONPATH": SRC,
+    }
 )
+
+
+def _with_src(img: modal.Image) -> modal.Image:
+    # Modal requires local-file layers last, so every image variant adds the repo sources at the end.
+    return (
+        img.add_local_dir(REPO / "phoneref", f"{SRC}/phoneref")
+        .add_local_dir(REPO / "recipes", f"{SRC}/recipes")
+        .add_local_dir(REPO / "scripts", f"{SRC}/scripts")
+    )
+
+
+image = _with_src(base_image)
 
 
 def _sh(cmd: list[str] | str, log: Path | None = None, cwd: str | None = None) -> None:
@@ -85,10 +92,23 @@ def _halo_root() -> str:
     return str(Path(found).parents[2])
 
 
+def _source_hash() -> str:
+    """Hash of the generator/export code, so the cached dataset is rebuilt whenever that code changes."""
+    h = hashlib.sha256()
+    for p in sorted(Path(SRC, "phoneref").rglob("*.py")):
+        h.update(str(p.relative_to(SRC)).encode())
+        h.update(p.read_bytes())
+    return h.hexdigest()[:16]
+
+
 def _prepare_data(halo_root: str) -> Path:
-    """Generate (seed 42) and export both the full and the 500-row Halo datasets, then link them into Halo."""
-    out = Path("/runs/data")
+    """Generate (seed 42) and export both the full and the 500-row Halo datasets, then link them into Halo.
+
+    Cached per source hash under /runs/data/<hash>/, so a code change always regenerates the data.
+    """
+    out = Path("/runs/data") / _source_hash()
     raw, halo = out / "raw", out / "halo"
+    print(f"dataset dir {halo}", flush=True)
     if not (halo / "manifest-full.json").exists():
         _sh(["python", "-m", "phoneref.cli", "generate", "--out", str(raw), "--seed", "42"])
         _sh(["python", "-m", "phoneref.cli", "export-halo", "--train", str(raw / "train_sft.jsonl"),
@@ -103,8 +123,9 @@ def _prepare_data(halo_root: str) -> Path:
         runs.commit()
     link = Path(halo_root, "data/phoneref")
     link.parent.mkdir(parents=True, exist_ok=True)
-    if not link.exists():
-        link.symlink_to(halo)
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    link.symlink_to(halo)
     return halo
 
 
@@ -135,7 +156,8 @@ def train(recipe: str = "phoneref-sft-500", max_steps: int = 0, tag: str = "") -
         cmd += [f"--max_steps={max_steps}", f"--save_steps={max_steps}", "--eval_strategy=no"]
     env_line = "CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True"
     log.parent.mkdir(parents=True, exist_ok=True)
-    log.write_text(f"# image {HALO_IMAGE}\n# halo root {halo_root}\n# {env_line} {' '.join(cmd)}\n")
+    data_dir = Path(halo_root, "data/phoneref").resolve()
+    log.write_text(f"# image {HALO_IMAGE}\n# halo root {halo_root}\n# data {data_dir}\n# {env_line} {' '.join(cmd)}\n")
     try:
         _sh(cmd, log=log, cwd=halo_root)
     finally:
@@ -166,17 +188,21 @@ def runs_list() -> str:
 # --- OpenAI-compatible endpoint (transformers + PEFT): works for the base model and for a Halo adapter -------------
 # Halo notes no engine has served Inkling-2-Mini adapters yet, so this path does not depend on vLLM.
 
-SERVE_ADAPTER = os.environ.get("PHONEREF_ADAPTER", "")
+# The adapter name is read on the Mac at `modal serve` time and baked into the serve image's env, because Modal
+# re-imports this module inside the container, where the local shell's environment does not exist.
+serve_image = _with_src(base_image.env({"PHONEREF_ADAPTER": os.environ.get("PHONEREF_ADAPTER", "")}))
+# Bearer token for the public endpoint: `modal secret create phoneref-serve PHONEREF_SERVE_TOKEN=<random>`
+# (scripts/new_serve_token.sh does this and keeps the token in ~/.config/phoneref/serve_token, never printed).
+serve_secret = modal.Secret.from_name("phoneref-serve")
 
 
-@app.function(image=image, volumes=VOLUMES, gpu="H200", cpu=8, memory=131072, timeout=6 * 3600,
-              scaledown_window=900, max_containers=1)
+@app.function(image=serve_image, volumes=VOLUMES, secrets=[serve_secret], gpu="H200", cpu=8, memory=131072,
+              timeout=6 * 3600, scaledown_window=600, max_containers=1)
 @modal.concurrent(max_inputs=1)
 @modal.web_server(port=8000, startup_timeout=1800)
 def serve() -> None:
-    env = dict(os.environ, PHONEREF_ADAPTER=SERVE_ADAPTER)
     subprocess.Popen(["python", f"{SRC}/scripts/hf_openai_server.py", "--model", MODEL_ID,
-                      "--adapter-root", "/runs/ckpt", "--port", "8000"], env=env)
+                      "--adapter-root", "/runs/ckpt", "--port", "8000"])
 
 
 @app.local_entrypoint()

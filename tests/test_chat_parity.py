@@ -127,5 +127,29 @@ def test_parse_raw_inkling_call_from_content():
 def test_reasoning_effort_sent_as_chat_template_kwargs():
     from phoneref.chat import OpenAICompatPolicy
 
-    policy = OpenAICompatPolicy("http://x/v1", "m", reasoning_effort="none")
-    assert policy.reasoning_effort == "none"
+    from phoneref.tree import Snapshot
+
+    snap = Snapshot(bundle_id="com.apple.springboard", screen="home", elements=[], text="app: Home")
+    body = OpenAICompatPolicy("http://x/v1", "m", reasoning_effort="none").build_request_body("t", snap, [])
+    assert body["chat_template_kwargs"] == {"reasoning_effort": "none"}
+    body = OpenAICompatPolicy("http://x/v1", "m").build_request_body("t", snap, [])
+    assert "chat_template_kwargs" not in body
+
+
+def test_raw_parser_ignores_non_tool_json_and_bad_args():
+    from phoneref.chat import parse_raw_inkling_call, parse_tool_call_response
+
+    assert parse_raw_inkling_call('Contact found: {"name": "Alice", "phone": "555"}') is None
+    assert parse_raw_inkling_call('tap{"name":"tap","args":"{bad"}') is None
+    payload = {"choices": [{"message": {"content": 'Contact found: {"name": "Alice"}'}}]}
+    assert parse_tool_call_response(payload)[0] == "done"
+
+
+def test_truncated_output_is_an_error_not_done():
+    import pytest
+
+    from phoneref.chat import parse_tool_call_response
+
+    payload = {"choices": [{"finish_reason": "length", "message": {"content": 'type{"name":"type","args":{"te'}}]}
+    with pytest.raises(ValueError):
+        parse_tool_call_response(payload)

@@ -12,6 +12,7 @@ Curation is deterministic (seeded) and light:
   ask / don't-ask pair sharing one instruction is always kept;
 - at most ``max_category_frac`` of the kept rows per category;
 - optional stratified ``limit`` (e.g. the 500-row first SFT run).
+The cap and the limit move whole instruction groups, so a contrast pair is kept or dropped together.
 
 Writes ``<out>/train.jsonl`` (+ ``eval.jsonl`` if given) and ``manifest.json``
 with counts and SHA-256 hashes so a run can name the exact data it used.
@@ -45,24 +46,38 @@ def to_halo_row(row: dict[str, Any], reasoning_effort: str = REASONING_EFFORT) -
     return {"messages": msgs, "tools": row["tools"], "reasoning_effort": reasoning_effort}
 
 
-def _stratified(rows: list[dict[str, Any]], n: int, rng: random.Random) -> list[dict[str, Any]]:
-    by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
+def _groups(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Rows sharing an instruction travel together (keeps ask / don't-ask contrast pairs intact)."""
+    by_instr: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
-        by_cat[r["category"]].append(r)
-    total = len(rows)
+        by_instr.setdefault(r["instruction"], []).append(r)
+    return list(by_instr.values())
+
+
+def _stratified(groups: list[list[dict[str, Any]]], n: int, rng: random.Random) -> list[dict[str, Any]]:
+    """Take ~n rows, proportional per category, drawing whole instruction groups."""
+    by_cat: dict[str, list[list[dict[str, Any]]]] = defaultdict(list)
+    for g in groups:
+        by_cat[g[0]["category"]].append(g)
+    total = sum(len(g) for g in groups)
+    sizes = {c: sum(len(g) for g in gs) for c, gs in by_cat.items()}
+    shares = {c: n * sizes[c] / total for c in by_cat}
+    quotas = {c: int(shares[c]) for c in by_cat}
+    for c in sorted(by_cat, key=lambda c: (shares[c] - quotas[c], c), reverse=True)[: n - sum(quotas.values())]:
+        quotas[c] += 1  # largest remainders, so quotas sum to exactly n
     picked: list[dict[str, Any]] = []
-    # proportional share per category, largest remainders fill the rest
-    shares = {c: n * len(v) / total for c, v in by_cat.items()}
-    base = {c: min(len(by_cat[c]), int(s)) for c, s in shares.items()}
-    left = n - sum(base.values())
-    for c in sorted(shares, key=lambda c: (shares[c] - int(shares[c])), reverse=True):
-        if left <= 0:
-            break
-        if base[c] < len(by_cat[c]):
-            base[c] += 1
-            left -= 1
     for c in sorted(by_cat):
-        picked.extend(rng.sample(by_cat[c], base[c]))
+        quota = quotas[c]
+        pool = list(by_cat[c])
+        rng.shuffle(pool)
+        taken = 0
+        for g in pool:
+            if taken >= quota:
+                break
+            if taken + len(g) > quota and taken > 0:
+                continue
+            picked.extend(g)
+            taken += len(g)
     return picked
 
 
@@ -91,14 +106,17 @@ def curate(
 
     cap = max(1, math.floor(max_category_frac * len(deduped)))
     per_cat: Counter[str] = Counter()
-    capped = []
-    for r in deduped:
-        if per_cat[r["category"]] >= cap:
+    capped: list[dict[str, Any]] = []
+    kept_groups: list[list[dict[str, Any]]] = []
+    for g in _groups(deduped):
+        cat = g[0]["category"]
+        if per_cat[cat] + len(g) > cap:
             continue
-        per_cat[r["category"]] += 1
-        capped.append(r)
+        per_cat[cat] += len(g)
+        capped.extend(g)
+        kept_groups.append(g)
 
-    final = _stratified(capped, limit, rng) if limit and limit < len(capped) else capped
+    final = _stratified(kept_groups, limit, rng) if limit and limit < len(capped) else list(capped)
     rng.shuffle(final)
     stats = {
         "input_rows": len(rows),

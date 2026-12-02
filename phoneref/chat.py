@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 
 from phoneref.runner import StepRecord
-from phoneref.schema import TOOL_SCHEMAS, validate_tool_call
+from phoneref.schema import TOOL_NAMES, TOOL_SCHEMAS, validate_tool_call
 from phoneref.tree import Snapshot
 
 SYSTEM_PROMPT = (
@@ -107,7 +107,8 @@ def parse_raw_inkling_call(text: str) -> tuple[str, dict[str, Any]] | None:
     """Parse a tool call left in `content` by a server without an Inkling tool parser.
 
     Inkling 2 writes `<|message_model|>NAME<|content_invoke_tool_json|>{"name":NAME,"args":{...}}<|end_message|>`;
-    with special tokens skipped it arrives as `NAME{"name":NAME,"args":{...}}`. Returns the first call, or None.
+    with special tokens skipped it arrives as `NAME{"name":NAME,"args":{...}}`. Returns the first call naming
+    one of our tools, or None (plain text such as `{"name": "Alice"}` is not a call).
     """
     decoder = json.JSONDecoder()
     idx = text.find('{"name"')
@@ -116,10 +117,13 @@ def parse_raw_inkling_call(text: str) -> tuple[str, dict[str, Any]] | None:
             obj, _ = decoder.raw_decode(text, idx)
         except ValueError:
             obj = None
-        if isinstance(obj, dict) and isinstance(obj.get("name"), str):
+        if isinstance(obj, dict) and isinstance(obj.get("name"), str) and obj["name"].strip() in TOOL_NAMES:
             args = obj.get("args", obj.get("arguments", {}))
             if isinstance(args, str):
-                args = json.loads(args) if args.strip() else {}
+                try:
+                    args = json.loads(args) if args.strip() else {}
+                except ValueError:
+                    args = None
             if isinstance(args, dict):
                 return obj["name"].strip(), args
         idx = text.find('{"name"', idx + 1)
@@ -131,6 +135,8 @@ def parse_tool_call_response(payload: dict[str, Any]) -> tuple[str, dict[str, An
     choices = payload.get("choices") or []
     if not choices:
         raise ValueError("Empty choices in chat completion response")
+    if choices[0].get("finish_reason") == "length":
+        raise ValueError("Model output hit the token limit before finishing a tool call")
     msg = choices[0].get("message") or {}
     tool_calls = msg.get("tool_calls") or []
     if tool_calls:

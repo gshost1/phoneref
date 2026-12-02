@@ -25,7 +25,7 @@ import statistics
 import sys
 from typing import Any, Callable, Sequence
 
-from phoneref.chat import OpenAICompatPolicy
+from phoneref.chat import REASONING_EFFORT, OpenAICompatPolicy
 from phoneref.graders import TraceEvent
 from phoneref.runner import PolicyFn, ScriptedPolicy, run_episode
 from phoneref.sim.simulator import iPhoneSimulator
@@ -579,8 +579,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--model", default=os.environ.get("OPENAI_MODEL", ""))
     parser.add_argument("--api-key-env", default="OPENAI_API_KEY")
     parser.add_argument("--temperature", type=float, default=0.0)
-    parser.add_argument("--reasoning-effort", default="",
-                        help="send chat_template_kwargs.reasoning_effort (use 'none' for Inkling-2 to match SFT rows)")
+    parser.add_argument("--reasoning-effort", default=REASONING_EFFORT,
+                        help="chat_template_kwargs.reasoning_effort sent to the server (default matches the SFT rows; "
+                             "pass '' to send none, e.g. for hosted APIs)")
     parser.add_argument("--max-steps", type=int, default=25)
     parser.add_argument("--android-control", default=None, help="AndroidControl test JSONL")
     parser.add_argument("--bfcl", default=None)
@@ -632,7 +633,12 @@ def _android_policy_fn(args: argparse.Namespace) -> Callable[[str, Snapshot, lis
             return ("done", {"summary": "no elements"})
 
         return _oracle
-    policy = OpenAICompatPolicy(args.base_url, args.model, api_key_env=args.api_key_env)
+    policy = OpenAICompatPolicy(
+        args.base_url,
+        args.model,
+        api_key_env=args.api_key_env,
+        reasoning_effort=getattr(args, "reasoning_effort", REASONING_EFFORT) or None,
+    )
     return policy
 
 
