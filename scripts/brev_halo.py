@@ -57,6 +57,7 @@ DEFAULT_MIN_DISK_GB = 200
 DEFAULT_CREATE_TIMEOUT = 600
 DEFAULT_INSTANCE_POLL_INTERVAL = 5.0
 DEFAULT_CONTAINER_POLL_INTERVAL = 15.0
+DEFAULT_SERVE_POLL_INTERVAL = 5.0
 DEFAULT_MAX_SSH_FAILURES = 10
 READY_INSTANCE_STATUSES = frozenset({"RUNNING", "READY"})
 TERMINAL_FAILED_STATUSES = frozenset({"FAILED", "ERROR", "DELETED", "TERMINATED"})
@@ -1523,6 +1524,117 @@ def run_pull(args: argparse.Namespace, paths: dict[str, str]) -> None:
         _finalize_instance(args, instance_exists=instance_exists, body_failed=body_failed)
 
 
+def build_serve_ready_check_script(container_name: str, remote_port: int) -> str:
+    """Build remote shell snippet checking serve container state and `/v1/models` readiness.
+
+    Reads PHONEREF_SERVE_TOKEN from the remote shell env (populated over SSH stdin) so the
+    bearer token never appears in argv or process listings.
+    """
+    q = shlex.quote(container_name)
+    probe_py = (
+        "import os, urllib.request, urllib.error\n"
+        f"url = 'http://127.0.0.1:{int(remote_port)}/v1/models'\n"
+        "req = urllib.request.Request(\n"
+        "    url, headers={'Authorization': 'Bearer ' + os.environ.get('PHONEREF_SERVE_TOKEN', '')}\n"
+        ")\n"
+        "try:\n"
+        "    with urllib.request.urlopen(req, timeout=5) as r:\n"
+        "        print('READY:' + str(r.status) + ' ' + r.read(200).decode('utf-8', 'replace'))\n"
+        "except urllib.error.HTTPError as e:\n"
+        "    print('HTTP_ERROR:' + str(e.code))\n"
+        "except Exception as e:\n"
+        "    print('LOADING:' + type(e).__name__ + ': ' + str(e))\n"
+    )
+    return (
+        'DOCKER="docker"; if ! $DOCKER info >/dev/null 2>&1; then DOCKER="sudo docker"; fi; '
+        f'STATE=$($DOCKER inspect --format "{{{{.State.Status}}}} {{{{.State.ExitCode}}}}" {q} 2>/dev/null || echo "missing -1"); '
+        'echo "STATE:$STATE"; '
+        f'if [ "${{STATE%% *}}" = "running" ]; then python3 -c {shlex.quote(probe_py)} < /dev/null; fi'
+    )
+
+
+def wait_for_serve_ready(
+    instance: str,
+    remote_port: int,
+    *,
+    container_name: str = SERVE_CONTAINER_NAME,
+    secret_payload: str | None = None,
+    timeout: float = DEFAULT_CREATE_TIMEOUT,
+    poll_interval: float = DEFAULT_SERVE_POLL_INTERVAL,
+    max_ssh_failures: int = DEFAULT_MAX_SSH_FAILURES,
+) -> None:
+    """Poll serve container state and remote `/v1/models` until ready; print docker logs and abort if exited."""
+    check_shell = build_serve_ready_check_script(container_name, remote_port)
+    remote_script = build_remote_env_wrapper(check_shell, has_secrets=bool(secret_payload))
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    consecutive_ssh_failures = 0
+
+    while True:
+        try:
+            out = _run_host(
+                ssh_cmd(instance, remote_script),
+                dry_run=False,
+                capture=True,
+                stdin_text=secret_payload or None,
+                note=f"poll serve container {container_name!r} and /v1/models",
+            )
+            consecutive_ssh_failures = 0
+        except subprocess.CalledProcessError as exc:
+            consecutive_ssh_failures += 1
+            print(
+                f"warning: transient SSH error polling serve readiness "
+                f"({consecutive_ssh_failures}/{max_ssh_failures}): {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
+            remaining = deadline - time.monotonic()
+            if consecutive_ssh_failures >= max_ssh_failures or remaining <= 0:
+                raise ConnectionError(
+                    f"lost SSH connection while waiting for serve container {container_name!r} to become ready"
+                ) from exc
+            time.sleep(min(poll_interval, remaining))
+            continue
+
+        status, exit_code, rest_lines = parse_container_inspect_output(out)
+        if status not in ("running", "created", "restarting"):
+            logs = fetch_remote_container_logs(instance, container_name, tail=200)
+            if logs.strip():
+                print(f"--- docker logs ({container_name}) ---\n{logs}", file=sys.stderr, flush=True)
+            raise RuntimeError(
+                f"serve container {container_name!r} exited before becoming ready "
+                f"(status={status!r}, exit_code={exit_code})"
+            )
+
+        ready_line = next((ln for ln in rest_lines if ln.startswith("READY:")), None)
+        if ready_line is not None:
+            print(f"serve endpoint ready on remote 127.0.0.1:{remote_port}/v1/models ({ready_line})", flush=True)
+            return
+
+        http_err_line = next((ln for ln in rest_lines if ln.startswith("HTTP_ERROR:")), None)
+        if http_err_line is not None:
+            code_str = http_err_line[len("HTTP_ERROR:") :].strip()
+            if code_str in ("401", "403"):
+                logs = fetch_remote_container_logs(instance, container_name, tail=200)
+                if logs.strip():
+                    print(f"--- docker logs ({container_name}) ---\n{logs}", file=sys.stderr, flush=True)
+                raise RuntimeError(
+                    f"serve /v1/models returned HTTP {code_str} (check PHONEREF_SERVE_TOKEN)"
+                )
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            logs = fetch_remote_container_logs(instance, container_name, tail=200)
+            if logs.strip():
+                print(f"--- docker logs ({container_name}) ---\n{logs}", file=sys.stderr, flush=True)
+            raise TimeoutError(
+                f"timed out after {timeout:.0f}s waiting for serve container {container_name!r} "
+                f"/v1/models on port {remote_port}"
+            )
+        detail = rest_lines[-1] if rest_lines else f"status={status}"
+        print(f"waiting for serve container {container_name!r} ({detail})...", flush=True)
+        time.sleep(min(poll_interval, remaining))
+
+
 def run_serve(args: argparse.Namespace, paths: dict[str, str]) -> None:
     """Start scripts/hf_openai_server.py on the Brev instance and port-forward to localhost."""
     adapter = args.adapter or os.environ.get("PHONEREF_ADAPTER", "")
@@ -1561,6 +1673,7 @@ def run_serve(args: argparse.Namespace, paths: dict[str, str]) -> None:
         if os.environ.get("HF_TOKEN"):
             secret_names.append("HF_TOKEN")
         secret_payload = "" if args.dry_run else build_secret_stdin_payload(secret_names, os.environ)
+        serve_probe_payload = "" if args.dry_run else build_secret_stdin_payload(["PHONEREF_SERVE_TOKEN"], os.environ)
         extra_env = {"PHONEREF_ADAPTER": adapter} if adapter else {}
 
         docker_shell = build_docker_run_shell(
@@ -1583,29 +1696,49 @@ def run_serve(args: argparse.Namespace, paths: dict[str, str]) -> None:
         )
 
         if args.dry_run:
+            check_shell = build_serve_ready_check_script(SERVE_CONTAINER_NAME, args.remote_port)
+            _print_cmd(
+                ssh_cmd(args.instance, build_remote_env_wrapper(check_shell, has_secrets=True)),
+                note="poll serve container & /v1/models until ready (prints docker logs and aborts if exited)",
+            )
             print("# inner container command:", flush=True)
             for c in describe_inner_commands("serve", source_hash(REPO), remote_port=args.remote_port):
                 print(f"#   {c}", flush=True)
 
         model_flag = "sft" if adapter else "base"
-        print(
-            f"\n# Once port-forward is active, score locally against http://127.0.0.1:{args.port}/v1:\n"
-            f"#   PHONEREF_SERVE_TOKEN=\"$(cat ~/.config/phoneref/serve_token)\" python3 -m phoneref.cli eval "
-            f"--policy openai --base-url http://127.0.0.1:{args.port}/v1 --model {model_flag} "
-            f"--api-key-env PHONEREF_SERVE_TOKEN --eval-count 50 --out eval/{model_flag}.json\n"
-            f"# Alternative SSH tunnel (https://docs.nvidia.com/brev/latest/cli/connectivity):\n"
-            f"#   ssh -N -L {args.port}:127.0.0.1:{args.remote_port} {shlex.quote(args.instance)}\n",
-            flush=True,
-        )
-
         pf_cmd = brev_port_forward_cmd(args.instance, args.port, args.remote_port)
         if args.dry_run:
+            print(
+                f"\n# Once port-forward is active, score locally against http://127.0.0.1:{args.port}/v1:\n"
+                f"#   PHONEREF_SERVE_TOKEN=\"$(cat ~/.config/phoneref/serve_token)\" python3 -m phoneref.cli eval "
+                f"--policy openai --base-url http://127.0.0.1:{args.port}/v1 --model {model_flag} "
+                f"--api-key-env PHONEREF_SERVE_TOKEN --eval-count 50 --out eval/{model_flag}.json\n"
+                f"# Alternative SSH tunnel (https://docs.nvidia.com/brev/latest/cli/connectivity):\n"
+                f"#   ssh -N -L {args.port}:127.0.0.1:{args.remote_port} {shlex.quote(args.instance)}\n",
+                flush=True,
+            )
             _print_cmd(pf_cmd, note="forward remote server port to localhost (Ctrl-C to stop)")
         else:
             try:
+                wait_for_serve_ready(
+                    args.instance,
+                    args.remote_port,
+                    container_name=SERVE_CONTAINER_NAME,
+                    secret_payload=serve_probe_payload or None,
+                    timeout=args.timeout,
+                )
+                print(
+                    f"\n# Once port-forward is active, score locally against http://127.0.0.1:{args.port}/v1:\n"
+                    f"#   PHONEREF_SERVE_TOKEN=\"$(cat ~/.config/phoneref/serve_token)\" python3 -m phoneref.cli eval "
+                    f"--policy openai --base-url http://127.0.0.1:{args.port}/v1 --model {model_flag} "
+                    f"--api-key-env PHONEREF_SERVE_TOKEN --eval-count 50 --out eval/{model_flag}.json\n"
+                    f"# Alternative SSH tunnel (https://docs.nvidia.com/brev/latest/cli/connectivity):\n"
+                    f"#   ssh -N -L {args.port}:127.0.0.1:{args.remote_port} {shlex.quote(args.instance)}\n",
+                    flush=True,
+                )
                 _run_host(pf_cmd, dry_run=False, note="port-forward eval endpoint (Ctrl-C to stop)")
             except KeyboardInterrupt:
-                print("\nport-forward interrupted; stopping remote serve container...", flush=True)
+                print("\nserve interrupted; stopping remote serve container...", flush=True)
             finally:
                 try:
                     _run_host(ssh_cmd(args.instance, cleanup_cmd), dry_run=False, note="stop remote serve container")
