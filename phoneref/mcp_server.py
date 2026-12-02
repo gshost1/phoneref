@@ -147,7 +147,13 @@ class PhonerefMCPServer:
                 return hmac.compare_digest(auth, expected)
 
             def _reject_unauth(self) -> None:
-                self._send_json(401, {"error": "unauthorized"})
+                body = json.dumps({"error": "unauthorized"}).encode("utf-8")
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", "Bearer")
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
             # -- routes --------------------------------------------------
             def do_GET(self):
@@ -170,7 +176,17 @@ class PhonerefMCPServer:
                 if not self._auth_ok():
                     self._reject_unauth()
                     return
-                length = int(self.headers.get("Content-Length") or 0)
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    self._send_json(400, {"error": "invalid content-length"})
+                    return
+                if length < 0:
+                    self._send_json(400, {"error": "invalid content-length"})
+                    return
+                if length > 1_048_576:
+                    self._send_json(413, {"error": "payload too large"})
+                    return
                 raw = self.rfile.read(length) if length else b""
                 try:
                     payload = json.loads(raw.decode("utf-8") or "{}")

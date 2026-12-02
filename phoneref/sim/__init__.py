@@ -1,5 +1,6 @@
 """Stateful Python iPhone simulator package."""
 
+from phoneref.sim.simulator import iPhoneSimulator
 from phoneref.sim.state import (
     Alarm,
     CalendarEvent,
@@ -28,4 +29,5 @@ __all__ = [
     "SettingsState",
     "TimerState",
     "default_phone_state",
+    "iPhoneSimulator",
 ]

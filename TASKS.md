@@ -19,7 +19,7 @@
 - [x] Lock data & eval strategy: generator-authored balanced optimal trajectories + Nebius/OpenRouter open-weight phrasing enrichment; judge-proof eval (sim + held-out app/layout + `--fresh-seed` + 20–30 real-trace replays + `AndroidControl` external eval + BFCL/IFEval)
 
 ## Day 2–4: Simulator, Dataset & Halo Smoke Test (Dec 2–4)
-- [ ] Build Python `iphone-control` accessibility-tree simulator (compact tree format) + strict state-diff code graders (with near-miss grader unit tests)
+- [x] Build Python `iphone-control` accessibility-tree simulator (compact `@eN`-ref schema, 7 core apps + held-out `Clock` app & `compact_alt` layout), strict state-diff code graders (with near-miss grader unit tests), and `phoneref` CLI + Streamable HTTP MCP server (Issue #6)
 - [ ] Replay 20–30 recorded real iPhone 14 Pro traces through the simulator and log fidelity match rate
 - [ ] Build parametric task generator (~4,500 balanced train tasks + 200 eval tasks with held-out app/layout + `--fresh-seed` flag) emitting ground-truth optimal trajectories (balanced must-ask vs don't-ask + outdated distractors + destructive safety gates)
 - [ ] Enrich prompts, message/email text, and reasoning traces via **Nebius Token Factory / OpenRouter** open-weight models; filter for 100% grader pass, zero tool-repeat loops, and decontamination
