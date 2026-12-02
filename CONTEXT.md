@@ -47,7 +47,8 @@
 5. Interactive writeup on Lovable (or HF Space) + real iPhone 14 Pro videos + X post draft
 6. Push `competition/submission.yaml` and `SUBMISSION.md` to public Halo competition fork
 
-## Team & Credits (as of Dec 1, 2026)
+## Team & Credits (as of Dec 2, 2026)
+- **Dec 2:** all partner credits received except **Modal** (still waiting; Modal is slow). Lines below are the Dec 1 snapshot.
 - **Teams:** 2 people (credits poolable; Modal workspace `gshost1`).
 - **In:** OpenRouter ($15), Firecrawl (11,000 credits), Meta (100), OpenAI (100).
 - **Redeem soon:** Mistral $100 + 2 months Vibe (**redeem by Dec 3**).
