@@ -272,6 +272,18 @@ def _default_allowed_origins() -> list[str]:
     return [o.strip().rstrip("/").lower() for o in raw.split(",") if o.strip()]
 
 
+class _QuietHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):  # noqa: ANN001
+        import sys
+
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, TimeoutError)):
+            return  # client closed a keep-alive connection: normal for remote MCP clients
+        super().handle_error(request, client_address)
+
+
 class PhonerefMCPServer:
     """ThreadingHTTPServer-based MCP server; bind port 0 for ephemeral tests."""
 
@@ -486,8 +498,7 @@ class PhonerefMCPServer:
                     return
                 self._send_rpc(result, extra_headers)
 
-        self._httpd = ThreadingHTTPServer((host, port), Handler)
-        self._httpd.daemon_threads = True
+        self._httpd = _QuietHTTPServer((host, port), Handler)
         self._thread: threading.Thread | None = None
         # Expose actual bound address.
         self.port = self._httpd.server_address[1]
