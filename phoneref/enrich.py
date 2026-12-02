@@ -207,7 +207,7 @@ class UsageMeter:
 
 USAGE = UsageMeter()
 
-_RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+_RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 _MAX_ATTEMPTS = 5
 # Some reasoning models (GLM) spend completion tokens on hidden thinking; ask the server to skip it.
 # Dropped automatically (once, process-wide) if the endpoint rejects the field with a 400.
