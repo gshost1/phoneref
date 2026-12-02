@@ -75,16 +75,31 @@ def _strings(value: Any) -> list[str]:
 
 
 def required_entities(task: TaskSpec) -> list[str]:
-    """All required value-carrying strings from ``task.checks_spec``."""
+    """Required value-carrying strings from ``task.checks_spec``.
+
+    Only entities that ALREADY appear (case-insensitively) in
+    ``task.instruction`` are preserved. Hidden target values (e.g. a
+    disambiguated contact name, hidden email date/room) that are not in
+    the instruction must never leak into the rewriter prompt or the
+    enriched instruction.
+    """
+    instruction = (task.instruction or "").lower()
     entities: list[str] = []
     for spec in task.checks_spec or []:
         if not isinstance(spec, dict):
             continue
         for key in _REQUIRED_KEYS.get(str(spec.get("type", "")), ()):
             for s in _strings(spec.get(key)):
+                if s.lower() not in instruction:
+                    continue
                 if s not in entities:
                     entities.append(s)
     return entities
+
+
+# Back-compat aliases (review brief used this name).
+_extract_required_entities = required_entities
+extract_required_entities = required_entities
 
 
 def forbidden_tokens(task: TaskSpec) -> list[str]:
@@ -259,11 +274,15 @@ def enrich_jsonl(
     dry_run: bool = False,
     limit: int | None = None,
     rewrite_fn: Callable[[TaskSpec], str] | None = None,
+    sft_out_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Enrich every task in *in_path* (optionally capped at *limit*).
 
     Writes the results to *out_path* and returns counts:
-    ``{"total", "enriched", "fallback_kept"}``.
+    ``{"total", "enriched", "fallback_kept"}``. When *sft_out_path* is
+    provided, enriched tasks are lazily re-solved with
+    ``phoneref.generator.solve_task_optimally`` and written as SFT
+    trajectories via ``phoneref.tasks.write_trajectories_jsonl``.
     """
     tasks = load_tasks_jsonl(in_path)
     if limit is not None:
@@ -279,4 +298,18 @@ def enrich_jsonl(
         1 for t in enriched_tasks if (t.metadata.get("enrichment") or {}).get("enriched")
     )
     total = len(enriched_tasks)
-    return {"total": total, "enriched": enriched_count, "fallback_kept": total - enriched_count}
+    result: dict[str, Any] = {"total": total, "enriched": enriched_count, "fallback_kept": total - enriched_count}
+    if sft_out_path is not None:
+        from phoneref.generator import solve_task_optimally  # lazy by design
+        from phoneref.tasks import write_trajectories_jsonl  # lazy by design
+
+        samples = []
+        for t in enriched_tasks:
+            try:
+                samples.append(solve_task_optimally(t))
+            except Exception:
+                continue
+        write_trajectories_jsonl(samples, sft_out_path)
+        result["sft_written"] = len(samples)
+        result["sft_out_path"] = str(sft_out_path)
+    return result

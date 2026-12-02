@@ -22,6 +22,7 @@ from phoneref.eval_runner import (
     make_oracle_policy,
     run_multi_seed_eval,
 )
+from phoneref.chat import OpenAICompatPolicy as ChatOpenAICompatPolicy
 from phoneref.sim.state import default_phone_state
 from phoneref.tasks import TaskSpec, load_tasks_jsonl, write_tasks_jsonl
 
@@ -202,6 +203,28 @@ class TestEvaluateTasks(unittest.TestCase):
         self.assertEqual(scorecard["std"]["pass_rate"], 0.0)
         self.assertIn("101", scorecard["per_seed"])
 
+    def test_openai_compat_policy_is_chat_policy(self) -> None:
+        self.assertIs(OpenAICompatPolicy, ChatOpenAICompatPolicy)
+
+    def test_done_called_required_for_pass(self) -> None:
+        # Policy mutates settings correctly but never calls done (exhausts steps).
+        def builder(_task):
+            state = {"n": 0}
+
+            def policy(_t, _snap, _hist):
+                state["n"] += 1
+                if state["n"] == 1:
+                    return ("open_app", {"app": "Settings"})
+                return ("tap", {"ref": "@e1"}) if state["n"] % 2 == 0 else ("snapshot", {})
+
+            return policy
+
+        score = evaluate_tasks(_tasks()[:1], builder, seed=101, max_steps=6)
+        rec = score["results"][0]
+        self.assertFalse(rec["completed"])
+        self.assertFalse(rec["passed"])
+        self.assertIn("done_called", rec["failed_checks"])
+
     def test_openai_compat_policy_construction(self) -> None:
         policy = OpenAICompatPolicy("https://example.invalid/v1", "some-model", seed=7)
         self.assertEqual(policy.seed, 7)
@@ -243,6 +266,49 @@ class TestAndroidControl(unittest.TestCase):
         self.assertEqual(out["tool_accuracy"], 1.0)
         self.assertEqual(out["step_accuracy"], 0.5)
         self.assertEqual(len(out["results"]), 2)
+
+    def test_android_per_step_nodes(self) -> None:
+        nodes_a = [{"class_name": "android.widget.Button", "text": "Alpha", "bounds": [0, 0, 100, 50], "is_clickable": True}]
+        nodes_b = [{"class_name": "android.widget.Button", "text": "Beta", "bounds": [0, 0, 100, 50], "is_clickable": True}]
+        episode = {
+            "instruction": "tap beta",
+            "nodes": nodes_a,
+            "steps": [
+                {"nodes": nodes_a, "action": {"tool": "tap", "arguments": {"ref": "@e1"}}},
+                {"nodes": nodes_b, "action": {"tool": "tap", "arguments": {"target_text": "Beta"}}},
+            ],
+        }
+        seen_labels = []
+
+        def policy(_instruction, snap, _history):
+            seen_labels.append(snap.refs["@e1"].label if "@e1" in snap.refs else "?")
+            return ("tap", {"ref": "@e1"})
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "ac.jsonl"
+            path.write_text(json.dumps(episode) + "\n", encoding="utf-8")
+            out = evaluate_android_control(path, policy)
+        self.assertEqual(seen_labels, ["Alpha", "Beta"])
+        self.assertEqual(out["step_accuracy"], 1.0)
+
+    def test_android_no_target_tap_no_step_credit(self) -> None:
+        rows = [{"instruction": "tap something", "nodes": self.NODES, "action": {"tool": "tap", "arguments": {}}}]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "ac.jsonl"
+            path.write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
+            out = evaluate_android_control(path, lambda _i, _s, _h: ("tap", {"ref": "@e1"}))
+        self.assertEqual(out["tool_accuracy"], 1.0)
+        self.assertEqual(out["step_accuracy"], 0.0)
+
+    def test_android_swipe_direction_required(self) -> None:
+        rows = [{"instruction": "scroll up", "nodes": self.NODES, "action": {"tool": "swipe", "arguments": {"direction": "up"}}}]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "ac.jsonl"
+            path.write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
+            down = evaluate_android_control(path, lambda _i, _s, _h: ("swipe", {"direction": "down"}))
+            up = evaluate_android_control(path, lambda _i, _s, _h: ("swipe", {"direction": "up"}))
+        self.assertEqual(down["step_accuracy"], 0.0)
+        self.assertEqual(up["step_accuracy"], 1.0)
 
 
 class TestRegressionSummary(unittest.TestCase):
@@ -301,6 +367,37 @@ class TestEnrich(unittest.TestCase):
         out = enrich_task_instruction(task, dry_run=False, rewrite_fn=lambda t: "Please: " + t.instruction)
         self.assertTrue(out.metadata["enrichment"]["enriched"])
         self.assertNotEqual(out.instruction, task.instruction)
+
+    def test_hidden_entities_not_leaked(self) -> None:
+        # 4829 is a hidden target value NOT in the instruction.
+        task = TaskSpec(
+            task_id="hidden", split="eval", category="messages",
+            instruction="Message Maya Lin about the gate.",
+            initial_state=default_phone_state(), ask_policy="required",
+            allowed_domains=["messages"],
+            checks_spec=[{"type": "message_sent", "recipient": "Maya Lin", "must_contain": ["4829"]}],
+        )
+        self.assertNotIn("4829", required_entities(task))
+        self.assertIn("Maya Lin", required_entities(task))
+        # Enrichment must not inject the hidden code.
+        out = enrich_task_instruction(task, dry_run=True)
+        self.assertNotIn("4829", out.instruction)
+
+    def test_enrich_jsonl_sft_out_path(self) -> None:
+        from unittest import mock
+        from phoneref.tasks import TrajectorySample
+        tasks = _tasks()[:1]
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "tasks.jsonl"
+            dst = Path(td) / "enriched.jsonl"
+            sft = Path(td) / "sft.jsonl"
+            write_tasks_jsonl(tasks, src)
+            fake = TrajectorySample(task_id="x", split="eval", category="c", instruction="i", messages=[], num_steps=1, ask_policy="forbidden", grade_passed=True)
+            with mock.patch("phoneref.generator.solve_task_optimally", return_value=fake):
+                counts = enrich_jsonl(src, dst, dry_run=True, sft_out_path=sft)
+            self.assertTrue(sft.exists())
+            self.assertEqual(counts["sft_written"], 1)
+            self.assertIn("x", sft.read_text())
 
 
 if __name__ == "__main__":

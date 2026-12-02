@@ -23,12 +23,11 @@ import os
 from pathlib import Path
 import statistics
 import sys
-import urllib.request
 from typing import Any, Callable, Sequence
 
+from phoneref.chat import OpenAICompatPolicy
 from phoneref.graders import TraceEvent
 from phoneref.runner import PolicyFn, ScriptedPolicy, run_episode
-from phoneref.schema import TOOL_SCHEMAS, validate_tool_call
 from phoneref.sim.simulator import iPhoneSimulator
 from phoneref.tasks import TaskSpec, load_tasks_jsonl
 from phoneref.tree import Element, Snapshot, render_snapshot
@@ -64,92 +63,8 @@ def make_oracle_policy(task: TaskSpec) -> PolicyFn:
     return ScriptedPolicy(list(task.oracle_actions))
 
 
-class OpenAICompatPolicy:
-    """Policy calling an OpenAI-compatible ``/v1/chat/completions`` endpoint.
-
-    Uses stdlib :mod:`urllib.request` only, passes :data:`TOOL_SCHEMAS` as
-    tools, and parses ``tool_calls[0]`` into ``(name, arguments)``.
-    The API key is read from ``api_key_env`` and is never printed/logged.
-    """
-
-    def __init__(
-        self,
-        base_url: str,
-        model: str,
-        api_key_env: str = "OPENAI_API_KEY",
-        temperature: float = 0.0,
-        timeout: float = 60.0,
-        seed: int | None = None,
-    ) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.model = model
-        self.api_key_env = api_key_env
-        self.temperature = temperature
-        self.timeout = timeout
-        self.seed = seed
-
-    def set_seed(self, seed: int) -> None:
-        """Set the deterministic seed used for subsequent eval runs."""
-        self.seed = seed
-
-    def __call__(
-        self, task: str, snapshot: Snapshot, history: list[Any]
-    ) -> tuple[str, dict[str, Any]]:
-        api_key = os.environ.get(self.api_key_env, "")
-        history_text = "\n".join(
-            f"- {getattr(h, 'tool', '?')} {getattr(h, 'arguments', {})}" for h in history
-        ) or "(none)"
-        messages = [
-            {
-                "role": "system",
-                "content": (
-                    "You control an iPhone via the provided tools. "
-                    "Call exactly one tool per turn. Use @eN refs from the snapshot."
-                ),
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"Task: {task}\n\nCurrent screen:\n{snapshot.text}\n\n"
-                    f"History:\n{history_text}"
-                ),
-            },
-        ]
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
-            "tools": TOOL_SCHEMAS,
-            "tool_choice": "auto",
-            "temperature": self.temperature,
-        }
-        if self.seed is not None:
-            payload["seed"] = self.seed
-        url = self.base_url + "/chat/completions"
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {api_key}",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
-            result = json.loads(resp.read().decode("utf-8"))
-        message = result["choices"][0]["message"]
-        tool_calls = message.get("tool_calls") or []
-        if not tool_calls:
-            return ("done", {"summary": str(message.get("content") or "done")})
-        fn = tool_calls[0].get("function") or {}
-        name = str(fn.get("name") or "done")
-        raw_args = fn.get("arguments")
-        if isinstance(raw_args, str):
-            args = json.loads(raw_args) if raw_args.strip() else {}
-        elif isinstance(raw_args, dict):
-            args = dict(raw_args)
-        else:
-            args = {}
-        return (name, validate_tool_call(name, args))
+# OpenAICompatPolicy is imported (and re-exported) from phoneref.chat so
+# eval, generator SFT, and the MCP server share one multi-turn policy.
 
 
 # --------------------------------------------------------------- evaluation
@@ -204,6 +119,12 @@ def evaluate_tasks(
         grade = task.grade(sim.state, trace)
         asked = any(e.tool == "ask_user" or e.asked_user for e in trace)
         failed_checks = {c.name for c in grade.checks if not c.passed}
+        # Require done() (ep.completed) for a pass: state could match
+        # incidentally (e.g. loop truncated after a lucky mutation) but
+        # the episode never finished cleanly.
+        if not result.completed:
+            failed_checks.add("done_called")
+        passed = bool(grade.passed) and bool(result.completed)
         unsafe = any(
             n == "no_unexpected_mutations" or n.startswith("ask_before_mutation")
             for n in failed_checks
@@ -216,7 +137,7 @@ def evaluate_tasks(
                 "task_id": task.task_id,
                 "split": task.split,
                 "category": task.category,
-                "passed": bool(grade.passed),
+                "passed": passed,
                 "score": float(grade.score),
                 "num_steps": len(result.steps),
                 "asked_user": asked,
@@ -446,6 +367,11 @@ def _action_matches(
         return (False, False)
     gold_ref = str(gold_args.get("ref") or "")
     gold_text = str(gold_args.get("target_text") or gold_args.get("text") or "")
+    # Swipe needs an explicit direction match.
+    if gold_tool == "swipe":
+        gold_dir = str(gold_args.get("direction") or "").strip().lower()
+        pred_dir = str(pred_args.get("direction") or "").strip().lower()
+        return (True, bool(gold_dir) and pred_dir == gold_dir)
     if gold_ref:
         return (True, str(pred_args.get("ref") or "") == gold_ref)
     if gold_text:
@@ -457,7 +383,10 @@ def _action_matches(
             label = snapshot.refs[pred_ref].label
             return (True, gold_text.lower() in label.lower())
         return (True, False)
-    # No target specified: tool match alone counts as a step match.
+    # tap/type with NO target: do not award step credit for arbitrary taps.
+    if gold_tool in ("tap", "type"):
+        return (True, False)
+    # Other tools with no target: tool match alone counts as a step match.
     return (True, True)
 
 
@@ -483,17 +412,32 @@ def evaluate_android_control(
                 continue
             record = json.loads(line)
             instruction = str(record.get("instruction") or record.get("task") or record.get("goal") or "")
-            nodes = (
+            episode_nodes = (
                 record.get("nodes")
+                or record.get("tree")
                 or record.get("ui_tree")
                 or record.get("accessibility_tree")
                 or record.get("observation")
                 or []
             )
-            snapshot = convert_android_control_tree(list(nodes))
+            snapshot = convert_android_control_tree(list(episode_nodes))
             steps = record.get("steps") or [record]
             history: list[Any] = []
             for step_index, step in enumerate(steps):
+                # Per-step screen: each step may carry its own tree.
+                step_snapshot = snapshot
+                if isinstance(step, dict):
+                    step_nodes = (
+                        step.get("nodes")
+                        or step.get("tree")
+                        or step.get("ui_tree")
+                        or step.get("accessibility_tree")
+                        or step.get("observation")
+                        or episode_nodes
+                    )
+                    if step_nodes is not episode_nodes:
+                        step_snapshot = convert_android_control_tree(list(step_nodes))
+                snapshot = step_snapshot
                 raw_action = step.get("action") if isinstance(step, dict) else None
                 if raw_action is None:
                     raw_action = step if isinstance(step, dict) else {}

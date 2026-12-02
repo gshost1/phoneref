@@ -192,8 +192,13 @@ def render_snapshot(
     scroll_hint: str = "",
     filter_text: str = "",
     drop_noise: bool = True,
+    include_debug_header: bool = False,
 ) -> Snapshot:
-    """Build a Snapshot with sequential @eN refs and compact text output."""
+    """Build a Snapshot with sequential @eN refs and compact text output.
+
+    By default emits only `app: <AppName>` so the Python simulator and real
+    iOS `iphone-control` backend produce identical headers (zero train/serve skew).
+    """
     if isinstance(raw_text_or_elements, str):
         raw_text = raw_text_or_elements
         parsed = parse_raw_tree(raw_text)
@@ -204,10 +209,11 @@ def render_snapshot(
     flt = filter_text.strip().lower()
     app_name = BUNDLE_TO_APP_NAME.get(bundle_id, bundle_id)
     header_parts = [f"app: {app_name}"]
-    if screen:
-        header_parts.append(f"screen: {screen}")
-    if scroll_hint:
-        header_parts.append(f"scroll: {scroll_hint}")
+    if include_debug_header:
+        if screen:
+            header_parts.append(f"screen: {screen}")
+        if scroll_hint:
+            header_parts.append(f"scroll: {scroll_hint}")
 
     lines: list[str] = [" | ".join(header_parts)]
     refs: dict[str, Element] = {}

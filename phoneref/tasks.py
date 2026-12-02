@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
 from phoneref import graders
+from phoneref.schema import TOOL_SCHEMAS
 from phoneref.sim.state import (
     Alarm,
     CalendarEvent,
@@ -93,6 +94,8 @@ def build_check(spec: dict[str, Any]) -> CheckerFn:
         return graders.check_no_unexpected_mutations(**params)
     if kind == "no_tool_loops":
         return graders.check_no_tool_loops(**params)
+    if kind == "done_called":
+        return graders.check_done_called(**params)
     raise ValueError(f"Unknown check type: {kind!r}")
 
 
@@ -200,6 +203,7 @@ class TrajectorySample:
     num_steps: int
     ask_policy: str
     grade_passed: bool
+    tools: list[dict[str, Any]] = field(default_factory=lambda: list(TOOL_SCHEMAS))
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
