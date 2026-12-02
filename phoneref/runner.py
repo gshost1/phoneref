@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import json
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,6 +40,7 @@ class EpisodeResult:
     loop_detected: bool
     waiting_for_user: bool
     pending_question: str = ""
+    paused: bool = False  # time budget ran out mid-task; resume by calling _run_state again
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -120,6 +122,7 @@ class _RunnerState:
     snapshot: Snapshot | None = None
     consecutive_repeats: int = 0
     last_key: str = ""
+    deadline: float | None = None  # time.monotonic() value; checked between steps
 
 
 def _run_state(
@@ -144,7 +147,19 @@ def _run_state(
         if state.steps[-1].tool not in ("done", "ask_user") and not state.steps[-1].error:
             state.last_key = _action_key(state.steps[-1].tool, state.steps[-1].arguments)
 
+    steps_at_start = len(state.steps)
     while len(state.steps) < state.max_steps:
+        # Pause between steps once the budget is spent, but always make progress (>= 1 step per call).
+        if state.deadline is not None and len(state.steps) > steps_at_start and time.monotonic() >= state.deadline:
+            return EpisodeResult(
+                task=state.task,
+                completed=False,
+                summary="time budget used; task paused",
+                steps=state.steps,
+                loop_detected=False,
+                waiting_for_user=False,
+                paused=True,
+            )
         step_no = len(state.steps) + 1
         try:
             tool, arguments = state.policy_fn(state.task, state.snapshot, list(state.steps))
