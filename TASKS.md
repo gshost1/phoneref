@@ -4,7 +4,7 @@
 **Plan:** See `PLAN.md`
 
 ## Day 1–2: Unblock Halo, Credits & Real iPhone Capture (Dec 1–2)
-- [ ] **(George)** Redeem Mistral $100 + 2 months Vibe before **Dec 3**
+- [x] **(George)** Redeem Mistral $100 + 2 months Vibe before **Dec 3** (done Dec 1)
 - [ ] **(George)** Pool Modal ($200 × 2) into workspace `gshost1`; track Nebius (Dec 2), NVIDIA Brev (Dec 3), Baseten, White Circle ($500 Discord ticket), and Lovable EUR fix
 - [x] **(George)** Create shared GitHub repo (`gshost1/phoneref`, issues `#1–#8`)
 - [ ] **(George)** Run Halo `competition/setup.sh` (creates private `halo-private` + public fork, installs the competition GitHub app: needs you in the browser)
