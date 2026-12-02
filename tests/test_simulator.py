@@ -72,7 +72,7 @@ class TestiPhoneSimulator(unittest.TestCase):
             state.contacts.append(Contact(id=f"extra-{i}", first_name=f"User{i}", last_name="Test"))
         sim = iPhoneSimulator(state)
         snap = sim.open_app("Contacts")
-        self.assertIn("scroll:", snap.text)
+        self.assertTrue(snap.scroll_hint)
         snap2 = sim.swipe("up")
         self.assertNotEqual(snap.text, snap2.text)
 

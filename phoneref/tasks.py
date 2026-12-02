@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
 from phoneref import graders
+from phoneref.schema import TOOL_SCHEMAS
 from phoneref.sim.state import (
     Alarm,
     CalendarEvent,
@@ -200,6 +201,7 @@ class TrajectorySample:
     num_steps: int
     ask_policy: str
     grade_passed: bool
+    tools: list[dict[str, Any]] = field(default_factory=lambda: list(TOOL_SCHEMAS))
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
