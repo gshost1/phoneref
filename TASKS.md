@@ -21,9 +21,9 @@
 ## Day 2–4: Simulator, Dataset & Halo Smoke Test (Dec 2–4)
 - [x] Build Python `iphone-control` accessibility-tree simulator (compact `@eN`-ref schema, 7 core apps + held-out `Clock` app & `compact_alt` layout), strict state-diff code graders (with near-miss grader unit tests), and `phoneref` CLI + Streamable HTTP MCP server (Issue #6)
 - [ ] Replay 20–30 recorded real iPhone 14 Pro traces through the simulator and log fidelity match rate
-- [ ] Build parametric task generator (~4,500 balanced train tasks + 200 eval tasks with held-out app/layout + `--fresh-seed` flag) emitting ground-truth optimal trajectories (balanced must-ask vs don't-ask + outdated distractors + destructive safety gates)
-- [ ] Enrich prompts, message/email text, and reasoning traces via **Nebius Token Factory / OpenRouter** open-weight models; filter for 100% grader pass, zero tool-repeat loops, and decontamination
-- [ ] Wire **`AndroidControl` test split** (accessibility-tree text) into the one-command eval runner as an external zero-shot eval
+- [x] Build parametric task generator (~4,500 balanced train tasks + 200 eval tasks with held-out `Clock` app & `compact_alt` layout + `--fresh-seed` flag) emitting 100% grader-verified optimal trajectories (`phoneref/generator.py`, `phoneref generate`)
+- [x] Build Nebius Token Factory / OpenRouter enrichment helper (`phoneref/enrich.py`, `phoneref enrich`) with entity-preservation fallback, anti-loop, and decontamination filters (remaining: run live API pass once Nebius credits land)
+- [x] Wire 1-command 3-seed eval runner (`phoneref/eval_runner.py`, `phoneref eval`) with `--fresh-seed`, `AndroidControl` test-split adapter, and BFCL/IFEval regression hooks (remaining: run live base `Inkling-2-Mini` baseline once H200 credits land)
 - [ ] Run **10-minute Halo smoke test** on 1× H200 (Modal/Brev) with `Inkling-2-Mini` LoRA + fixed seed (by **Dec 3**)
 - [ ] Run baseline 3-seed eval on **base `Inkling-2-Mini`** (simulator splits, held-out app, `AndroidControl`, BFCL + IFEval)
 

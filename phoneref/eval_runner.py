@@ -575,6 +575,8 @@ def load_eval_tasks(
     *,
     fresh_seed: int | None = None,
     split: str = "eval",
+    eval_count: int = 50,
+    solve_oracle: bool = False,
 ) -> list[TaskSpec]:
     """Load eval tasks from JSONL, or lazily generate fresh-seed items.
 
@@ -584,16 +586,19 @@ def load_eval_tasks(
     if tasks_path is not None:
         return load_tasks_jsonl(tasks_path)
     if fresh_seed is not None:
-        from phoneref.generator import generate_dataset  # lazy by design
+        from phoneref.generator import generate_dataset, solve_task_optimally  # lazy by design
 
-        try:
-            generated = generate_dataset(seed=fresh_seed, split=split)
-        except TypeError:
-            try:
-                generated = generate_dataset(fresh_seed, split)
-            except TypeError:
-                generated = generate_dataset(fresh_seed)
-        return [t if isinstance(t, TaskSpec) else TaskSpec.from_dict(dict(t)) for t in generated]
+        generated = generate_dataset(train_count=0, eval_count=eval_count, fresh_seed=fresh_seed)
+        if isinstance(generated, dict):
+            raw_list = generated.get("fresh") or generated.get(split) or generated.get("eval") or []
+        else:
+            raw_list = list(generated)
+        tasks = [t if isinstance(t, TaskSpec) else TaskSpec.from_dict(dict(t)) for t in raw_list]
+        if solve_oracle:
+            for t in tasks:
+                if not t.oracle_actions:
+                    solve_task_optimally(t)
+        return tasks
     raise ValueError("provide tasks_path or fresh_seed")
 
 
@@ -622,6 +627,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--seeds", default="101,202,303", help="comma-separated seeds")
     parser.add_argument("--fresh-seed", type=int, default=None,
                         help="generate unseen eval items with this seed (via phoneref.generator)")
+    parser.add_argument("--eval-count", type=int, default=50,
+                        help="number of fresh-seed eval tasks to generate when --fresh-seed is set")
     parser.add_argument("--policy", choices=("oracle", "openai"), default="oracle")
     parser.add_argument("--base-url", default=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"))
     parser.add_argument("--model", default=os.environ.get("OPENAI_MODEL", ""))
@@ -636,7 +643,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     seeds = [int(s) for s in str(args.seeds).split(",") if s.strip()]
     if args.fresh_seed is not None:
-        tasks_by_seed = {s: load_eval_tasks(fresh_seed=args.fresh_seed + s) for s in seeds}
+        tasks_by_seed = {
+            s: load_eval_tasks(
+                fresh_seed=args.fresh_seed + s,
+                eval_count=args.eval_count,
+                solve_oracle=(args.policy == "oracle"),
+            )
+            for s in seeds
+        }
     elif args.tasks:
         base_tasks = load_tasks_jsonl(args.tasks)
         tasks_by_seed = {s: base_tasks for s in seeds}
