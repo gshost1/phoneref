@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 
 from phoneref.runner import StepRecord
-from phoneref.schema import TOOL_SCHEMAS, validate_tool_call
+from phoneref.schema import TOOL_NAMES, TOOL_SCHEMAS, validate_tool_call
 from phoneref.tree import Snapshot
 
 SYSTEM_PROMPT = (
@@ -29,6 +29,11 @@ SYSTEM_PROMPT = (
     "4. If the user replies No or cancels, do not mutate anything — call done() explaining it was cancelled.\n"
     "5. When finished, call done(summary) with a concrete summary (or the requested answer)."
 )
+
+# Inkling 2's chat template always renders a "Thinking effort level" system line (default 0.9).
+# SFT rows carry no thinking, so training and serving both pin the level to "none".
+# Halo reads it per row via `reasoning_effort_field`; servers get it via `chat_template_kwargs`.
+REASONING_EFFORT = "none"
 
 
 def format_user_turn(task: str, initial_snapshot_text: str) -> str:
@@ -98,11 +103,40 @@ def build_sft_messages(
     return messages
 
 
+def parse_raw_inkling_call(text: str) -> tuple[str, dict[str, Any]] | None:
+    """Parse a tool call left in `content` by a server without an Inkling tool parser.
+
+    Inkling 2 writes `<|message_model|>NAME<|content_invoke_tool_json|>{"name":NAME,"args":{...}}<|end_message|>`;
+    with special tokens skipped it arrives as `NAME{"name":NAME,"args":{...}}`. Returns the first call naming
+    one of our tools, or None (plain text such as `{"name": "Alice"}` is not a call).
+    """
+    decoder = json.JSONDecoder()
+    idx = text.find('{"name"')
+    while idx != -1:
+        try:
+            obj, _ = decoder.raw_decode(text, idx)
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict) and isinstance(obj.get("name"), str) and obj["name"].strip() in TOOL_NAMES:
+            args = obj.get("args", obj.get("arguments", {}))
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args) if args.strip() else {}
+                except ValueError:
+                    args = None
+            if isinstance(args, dict):
+                return obj["name"].strip(), args
+        idx = text.find('{"name"', idx + 1)
+    return None
+
+
 def parse_tool_call_response(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """Extract and validate `(tool_name, arguments)` from an OpenAI chat-completions JSON response."""
     choices = payload.get("choices") or []
     if not choices:
         raise ValueError("Empty choices in chat completion response")
+    if choices[0].get("finish_reason") == "length":
+        raise ValueError("Model output hit the token limit before finishing a tool call")
     msg = choices[0].get("message") or {}
     tool_calls = msg.get("tool_calls") or []
     if tool_calls:
@@ -116,8 +150,11 @@ def parse_tool_call_response(payload: dict[str, Any]) -> tuple[str, dict[str, An
         else:
             args = {}
         return name, validate_tool_call(name, args)
-    # Fallback: if model responded with plain text instead of a tool call, treat as done()
     content = str(msg.get("content") or "").strip()
+    raw = parse_raw_inkling_call(content) if content else None
+    if raw is not None:
+        return raw[0], validate_tool_call(raw[0], raw[1])
+    # Fallback: if model responded with plain text instead of a tool call, treat as done()
     if content:
         return "done", {"summary": content[:500]}
     raise ValueError("Model returned neither tool_calls nor content")
@@ -135,6 +172,7 @@ class OpenAICompatPolicy:
         temperature: float = 0.0,
         timeout: float = 60.0,
         seed: int | None = None,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -142,6 +180,7 @@ class OpenAICompatPolicy:
         self.temperature = temperature
         self.timeout = timeout
         self.seed = seed
+        self.reasoning_effort = reasoning_effort
         self._initial_snapshot_by_task: dict[str, str] = {}
 
     def set_seed(self, seed: int | None) -> None:
@@ -169,6 +208,9 @@ class OpenAICompatPolicy:
         }
         if self.seed is not None:
             body["seed"] = self.seed
+        if self.reasoning_effort:
+            # vLLM/SGLang forward this to the chat template; must match the SFT rows.
+            body["chat_template_kwargs"] = {"reasoning_effort": self.reasoning_effort}
         return body
 
     def __call__(

@@ -3,7 +3,7 @@
 **Created:** 2026-12-01 (3:20 PM PT)  
 **Updated:** 2026-12-01 (7:25 PM PT)  
 **Deadline:** Dec 10, 2026, 2:59 PM PT / 11:59 PM CET  
-**Workspace:** Mirrored locally on `keysrs` (`/home/george/Projects/halo-hackathon`) and `MacBook Air` (`/Users/Shost2/Projects/halo-hackathon`). No GitHub repo yet.  
+**Workspace:** GitHub `gshost1/phoneref`; clones on `keysrs` (`/home/george/Projects/halo-hackathon`) and `MacBook Air` (`/Users/Shost2/Projects/halo-hackathon`).  
 **Execution Plan:** See `PLAN.md` and `HANDOFF_IPHONE.md` (teammate's real-iPhone runbook).
 
 ## Goal & Direction (Locked)
@@ -19,7 +19,9 @@
   - **Teammate:** All real iPhone 14 Pro work via `Derrors/iphone-control` (screen dumps, 20–30 real traces, 30–50 live benchmark runs, demo videos) — see `HANDOFF_IPHONE.md`.
 - **Halo Repo Findings (Verified Dec 1 on `whitecircle/halo` `competition` branch):**
   - Ready single-GPU recipe: `examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml` (loads in 13s on 1× H200; LoRA r16 on attention `q/k/v_proj`, `relative_position_bias`, `o_proj`; 7.3k tokens = 81.5 GiB, 9.8k tokens = 91.5 GiB).
-  - Multi-turn RL supported natively via `async-grpo` (`agent-docs/training-methods/async-grpo/environments/protocols/native-tool-use.md` and `mcp.md`), plus White Circle reward docs (`agent-docs/training-methods/grpo/rewards/whitecircle.md`).
+  - **Inkling-2-Mini limits (verified Dec 1 in `agent-docs/models/inkling2.md`):** "no engine run has served Mini's adapters" and Mini **refuses adapter sync**, so environmental/async GRPO with live vLLM rollouts is out for Mini; only **offline GRPO** (no server) remains as a stretch. Eval of trained adapters uses our own transformers+PEFT endpoint (`scripts/hf_openai_server.py`), not vLLM.
+  - **Chat template (verified Dec 1):** always renders a "Thinking effort level" line (default 0.9); our SFT rows and the eval client pin `reasoning_effort: none` (rendered as 0). Tool calls render as `<|message_model|>NAME<|content_invoke_tool_json|>{"name":..,"args":{..}}`; Halo parses JSON-text arguments into objects.
+  - Multi-turn RL supported natively via `async-grpo` (but see the Mini limits above) (`agent-docs/training-methods/async-grpo/environments/protocols/native-tool-use.md` and `mcp.md`), plus White Circle reward docs (`agent-docs/training-methods/grpo/rewards/whitecircle.md`).
   - `competition/submission.yaml` requires: `track: "ft-inkling"`, `partner_tracks`, `finetune.{checkpoint, recipe, command, dataset, dataset_code, generated_with, eval_command, eval_data, post}`, `writeup` (Lovable or HF Space with mandatory **"Platforms used"** section), and `final_review: true` on the last pushed commit.
 - **Target model:** **`thinkingmachines/Inkling-2-Mini`** (26.4B MoE / 3.4B active, looped transformer, 1M context, Apache 2.0).
   - *Why Inkling-2-Mini over Qwen3.5-4B:* iOS sandboxing prevents any app from running cross-app accessibility control standalone on an iPhone (`iphone-control` always requires a Mac/Linux host over USB/Wi-Fi). Since inference runs host-side anyway (Ora `2.6bpw` GGUF = 8.45 GB, 97.9% retention on a 16 GB+ host), `Inkling-2-Mini` is far stronger, has a ready single-H200 LoRA recipe in Halo, unlocks the **Inkling partner track**, and has **zero existing phone-use fine-tunes** (verified Dec 1 via HF API + Firecrawl).

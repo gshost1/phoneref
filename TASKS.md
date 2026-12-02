@@ -6,7 +6,8 @@
 ## Day 1–2: Unblock Halo, Credits & Real iPhone Capture (Dec 1–2)
 - [ ] **(George)** Redeem Mistral $100 + 2 months Vibe before **Dec 3**
 - [ ] **(George)** Pool Modal ($200 × 2) into workspace `gshost1`; track Nebius (Dec 2), NVIDIA Brev (Dec 3), Baseten, White Circle ($500 Discord ticket), and Lovable EUR fix
-- [x] **(George)** Create shared GitHub repo (`gshost1/phoneref`, issues `#1–#8`); remaining: run Halo `competition/setup.sh` fork
+- [x] **(George)** Create shared GitHub repo (`gshost1/phoneref`, issues `#1–#8`)
+- [ ] **(George)** Run Halo `competition/setup.sh` (creates private `halo-private` + public fork, installs the competition GitHub app: needs you in the browser)
 - [x] **(George)** Inspect Halo repo (`competition/submission.yaml`, `setup.sh`, `agent-docs/models/inkling2.md`, `examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml`, and confirmed `async-grpo` supports custom native-tool-use/MCP environments)
 - [x] **(George)** Install `iphone-control 0.3.4` (`IPHONE_CONTROL_LANG=en`), pair iPhone 14 Pro (iOS 27.2.1, native AX+HID), and merge PR #9 with 19 sanitized real iOS snapshots (`data/real_ios/snapshots/`)
 - [ ] **(Teammate)** Check host RAM on teammate's Mac/Linux box (confirm 16 GB+ host for local 8.45 GB Ora GGUF demo)
@@ -25,13 +26,14 @@
 - [x] Build parametric task generator (~4,500 balanced train tasks + 200 eval tasks with held-out `Clock` app & `compact_alt` layout + `--fresh-seed` flag) emitting 100% grader-verified optimal trajectories (`phoneref/generator.py`, `phoneref generate`)
 - [x] Build Nebius Token Factory / OpenRouter enrichment helper (`phoneref/enrich.py`, `phoneref enrich`) with entity-preservation fallback, anti-loop, and decontamination filters (remaining: run live API pass once Nebius credits land)
 - [x] Wire 1-command 3-seed eval runner (`phoneref/eval_runner.py`, `phoneref eval`) with `--fresh-seed`, `AndroidControl` test-split adapter, and BFCL/IFEval regression hooks (remaining: run live base `Inkling-2-Mini` baseline once H200 credits land)
+- [x] Pre-GPU prep (`feat/halo-recipe`): `phoneref export-halo` (dedupe ≤2 per instruction+ask policy, 10% category cap, stratified `--limit`) → 3,951 rows / 8.86M tokens, max 3,660 tokens; `scripts/check_sft_render.py` renders every train+eval row through the real Inkling-2-Mini template with 0 failures and exact train/serve prefix parity; recipes `recipes/phoneref-sft-{500,full}.yaml`; `scripts/modal_halo.py` (prep / smoke / train / serve); `scripts/hf_openai_server.py` eval endpoint; raw Inkling tool-call parsing + `--reasoning-effort none` in the eval client
 - [ ] Run **10-minute Halo smoke test** on 1× H200 (Modal/Brev) with `Inkling-2-Mini` LoRA + fixed seed (by **Dec 3**)
 - [ ] Run baseline 3-seed eval on **base `Inkling-2-Mini`** (simulator splits, held-out app, `AndroidControl`, BFCL + IFEval)
 
 ## Day 4–7: Halo SFT, Optional GRPO Stretch & Real iPhone Demo (Dec 4–7)
 - [ ] **Stage 1 SFT:** Train `Inkling-2-Mini` LoRA in Halo on 1× H200 (fixed seed, logged exact command)
 - [ ] Evaluate SFT checkpoint (3 seeds, tool calls/task, `ask_user` precision/recall, unsafe-action rate, tool-repeat loop rate, `AndroidControl`, BFCL + IFEval)
-- [ ] **Dec 5 Gate:** If SFT is green by end of Dec 5 and Halo supports multi-turn GRPO, run **GRPO stretch** (passing-only efficiency penalty + correct-ask reward / unnecessary-ask penalty + optional White Circle trajectory scoring); otherwise run targeted SFT v2 data fixes
+- [ ] **Dec 5 Gate:** If SFT is green by end of Dec 5, run **GRPO stretch** as *offline* GRPO only (Halo refuses adapter sync / live-rollout GRPO on Inkling-2-Mini) (passing-only efficiency penalty + correct-ask reward / unnecessary-ask penalty + optional White Circle trajectory scoring); otherwise run targeted SFT v2 data fixes
 - [ ] **Dec 7 Freeze:** Lock final checkpoint — no more training after Dec 7
 - [ ] Run **30–50 tasks live on iPhone 14 Pro** (base vs post-trained), save logs, and record side-by-side videos
 - [ ] Wire `iphone_do` MCP server with **Grok Bot** *or* **OpenClaw** (pick one) and record live end-to-end demo

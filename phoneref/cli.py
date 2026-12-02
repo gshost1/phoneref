@@ -223,12 +223,15 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     kwargs: dict[str, Any] = {}
     policy_name = getattr(args, "policy", "dummy") or "dummy"
     if policy_name == "openai":
-        from phoneref.chat import OpenAICompatPolicy
+        from phoneref.chat import REASONING_EFFORT, OpenAICompatPolicy
 
         base_url = getattr(args, "base_url", None) or os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
         model = getattr(args, "model", None) or os.environ.get("OPENAI_MODEL", "")
         api_key_env = getattr(args, "api_key_env", None) or "OPENAI_API_KEY"
-        kwargs["policy_factory"] = lambda _task, _b=base_url, _m=model, _k=api_key_env: OpenAICompatPolicy(_b, _m, api_key_env=_k)
+        effort = os.environ.get("PHONEREF_REASONING_EFFORT", REASONING_EFFORT) or None
+        kwargs["policy_factory"] = lambda _task, _b=base_url, _m=model, _k=api_key_env, _e=effort: OpenAICompatPolicy(
+            _b, _m, api_key_env=_k, reasoning_effort=_e
+        )
     server = PhonerefMCPServer(
         host=args.host,
         port=args.port,
@@ -262,6 +265,24 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     from phoneref.eval_runner import main as eval_main
 
     return eval_main(args.eval_args)
+
+
+def _cmd_export_halo(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from phoneref.halo_export import export_halo
+
+    manifest = export_halo(
+        Path(args.train),
+        Path(args.out),
+        eval_path=Path(args.eval) if args.eval else None,
+        seed=args.seed,
+        max_per_instruction=args.max_per_instruction,
+        max_category_frac=args.max_category_frac,
+        limit=args.limit,
+    )
+    print(json.dumps(manifest, indent=2, ensure_ascii=False))
+    return 0
 
 
 def _cmd_enrich(args: argparse.Namespace) -> int:
@@ -340,6 +361,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_enrich.add_argument("--limit", type=int, default=None)
     p_enrich.add_argument("--sft-out", dest="sft_out_path", default=None)
     p_enrich.set_defaults(func=_cmd_enrich)
+
+    p_halo = sub.add_parser("export-halo", help="Curate SFT rows into Halo JSONL (messages/tools/reasoning_effort)")
+    p_halo.add_argument("--train", required=True, help="train_sft.jsonl from `phoneref generate`")
+    p_halo.add_argument("--eval", default=None, help="optional eval_sft.jsonl (exported uncurated)")
+    p_halo.add_argument("--out", required=True)
+    p_halo.add_argument("--seed", type=int, default=42)
+    p_halo.add_argument("--max-per-instruction", type=int, default=2)
+    p_halo.add_argument("--max-category-frac", type=float, default=0.10)
+    p_halo.add_argument("--limit", type=int, default=None, help="stratified subset size (e.g. 500)")
+    p_halo.set_defaults(func=_cmd_export_halo)
 
     return parser
 
