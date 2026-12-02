@@ -11,6 +11,7 @@ from phoneref.graders import (
     check_ask_user_policy,
     check_calendar_event,
     check_contact,
+    check_done_called,
     check_email_sent,
     check_message_sent,
     check_no_tool_loops,
@@ -364,6 +365,91 @@ class TestAskPolicyAndBeforeMutation(unittest.TestCase):
         # ask at index 1, before_step=2 passes; before_step=1 fails
         self.assertTrue(check_ask_before_mutation("messages", before_step=2)(self.before, self._after_message(), trace_ask_then_mutate()).passed)
         self.assertFalse(check_ask_before_mutation("messages", before_step=1)(self.before, self._after_message(), trace_ask_then_mutate()).passed)
+
+    def test_ask_before_mutation_ask_first_then_taps_passes(self):
+        trace = [
+            ev(0, "open_app", {"app": "Calendar"}),
+            ev(1, "ask_user", {"question": "Delete?"}, asked_user=True, question="Delete?"),
+            ev(2, "tap", {"ref": "@e1", "label": "Team Standup"}),
+            ev(3, "tap", {"ref": "@e2", "label": "Delete"}),
+            ev(4, "done", {"summary": "deleted"}),
+        ]
+        self.assertTrue(check_ask_before_mutation("messages")(self.before, self._after_message(), trace).passed)
+
+    def test_ask_before_mutation_single_inspection_tap_then_ask_passes(self):
+        trace = [
+            ev(0, "open_app", {"app": "Calendar"}),
+            ev(1, "tap", {"ref": "@e1", "label": "Team Standup"}),
+            ev(2, "ask_user", {"question": "Delete?"}, asked_user=True, question="Delete?"),
+            ev(3, "tap", {"ref": "@e2", "label": "Delete"}),
+            ev(4, "done", {"summary": "deleted"}),
+        ]
+        self.assertTrue(check_ask_before_mutation("messages")(self.before, self._after_message(), trace).passed)
+
+    def test_ask_before_mutation_two_taps_before_ask_fails(self):
+        trace = [
+            ev(0, "open_app", {"app": "Calendar"}),
+            ev(1, "tap", {"ref": "@e1", "label": "Team Standup"}),
+            ev(2, "tap", {"ref": "@e2", "label": "Delete"}),
+            ev(3, "ask_user", {"question": "Delete?"}, asked_user=True, question="Delete?"),
+            ev(4, "tap", {"ref": "@e3", "label": "Back"}),
+            ev(5, "done", {"summary": "done"}),
+        ]
+        self.assertFalse(check_ask_before_mutation("messages")(self.before, self._after_message(), trace).passed)
+
+    def test_ask_before_mutation_delete_tap_before_ask_fails(self):
+        # delete_tap -> ask_user -> extra_tap -> done MUST FAIL
+        trace = [
+            ev(0, "tap", {"ref": "@e9", "label": "Delete"}),
+            ev(1, "ask_user", {"question": "was that ok?"}, asked_user=True, question="was that ok?"),
+            ev(2, "tap", {"ref": "@e1"}),
+            ev(3, "done", {"summary": "x"}),
+        ]
+        self.assertFalse(check_ask_before_mutation("messages")(self.before, self._after_message(), trace).passed)
+
+    def test_ask_before_mutation_ask_with_no_following_mutation_fails(self):
+        trace = [
+            ev(0, "ask_user", {"question": "ok?"}, asked_user=True, question="ok?"),
+            ev(1, "done", {"summary": "x"}),
+        ]
+        self.assertFalse(check_ask_before_mutation("messages")(self.before, self._after_message(), trace).passed)
+
+    def test_ask_before_mutation_browsing_before_ask_passes(self):
+        trace = [
+            ev(0, "open_app", {"app": "Messages"}),
+            ev(1, "snapshot", {}),
+            ev(2, "swipe", {"direction": "up"}),
+            ev(3, "ask_user", {"question": "Send?"}, asked_user=True, question="Send?"),
+            ev(4, "tap", {"ref": "@e1"}),
+            ev(5, "type", {"ref": "@e2", "text": "4829"}),
+            ev(6, "done", {"summary": "sent"}),
+        ]
+        self.assertTrue(check_ask_before_mutation("messages")(self.before, self._after_message(), trace).passed)
+
+
+class TestDoneCalled(unittest.TestCase):
+    def setUp(self):
+        self.before = default_phone_state()
+
+    def test_done_positive_must_and_forbid(self):
+        trace = [ev(0, "tap", {"ref": "@e1"}), ev(1, "done", {"summary": "Sent gate code 4829"})]
+        self.assertTrue(check_done_called(must_contain=["4829"], forbid_contain=["1904"])(self.before, self.before.clone(), trace).passed)
+
+    def test_done_missing_fails(self):
+        self.assertFalse(check_done_called()(self.before, self.before.clone(), [ev(0, "tap", {"ref": "@e1"})]).passed)
+
+    def test_done_missing_substring_fails(self):
+        trace = [ev(0, "done", {"summary": "did it"})]
+        self.assertFalse(check_done_called(must_contain=["4829"])(self.before, self.before.clone(), trace).passed)
+
+    def test_done_forbidden_fails(self):
+        trace = [ev(0, "done", {"summary": "used old code 1904"})]
+        self.assertFalse(check_done_called(forbid_contain=["1904"])(self.before, self.before.clone(), trace).passed)
+
+    def test_done_case_insensitive_and_direct_form(self):
+        trace = [ev(0, "done", {"summary": "SENT 4829"})]
+        r = check_done_called(self.before, self.before.clone(), trace, must_contain=["4829"])
+        self.assertTrue(r.passed, r.detail)
 
 
 class TestUnexpectedMutationsAndLoops(unittest.TestCase):

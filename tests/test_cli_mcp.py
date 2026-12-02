@@ -246,6 +246,81 @@ class TestMCP(unittest.TestCase):
         self.assertIn("error", body)
 
 
+class _FakeOpenAICompatPolicy:
+    """Mocked OpenAICompatPolicy: ask_user first, then done."""
+
+    def __init__(self, *args, **kwargs):
+        self.calls = 0
+        self.args = args
+        self.kwargs = kwargs
+
+    def __call__(self, task, snapshot, history):
+        self.calls += 1
+        if self.calls == 1:
+            return ("ask_user", {"question": "Confirm?"})
+        return ("done", {"summary": "finished"})
+
+
+class TestMCPOpenAIPolicy(unittest.TestCase):
+    def setUp(self):
+        self.backend = FakePhoneBackend()
+        self.server = PhonerefMCPServer(
+            host="127.0.0.1",
+            port=0,
+            token="secret-token",
+            backend_factory=lambda: self.backend,
+            policy_factory=lambda task: _FakeOpenAICompatPolicy("https://example.invalid/v1", "mock-model"),
+        )
+        self.server.start()
+        self.base = f"http://127.0.0.1:{self.server.port}"
+        self.url = f"{self.base}/mcp"
+
+    def tearDown(self):
+        self.server.shutdown()
+
+    def test_mocked_openai_policy_ask_then_done_over_mcp(self):
+        payload = _call_tool(self.url, "iphone_do", {"task": "do thing", "max_steps": 10}, token="secret-token")
+        self.assertEqual(payload["status"], "waiting_for_user")
+        self.assertEqual(payload["question"], "Confirm?")
+        sid = payload["session_id"]
+        payload2 = _call_tool(self.url, "iphone_reply", {"session_id": sid, "reply": "yes"}, token="secret-token")
+        self.assertEqual(payload2["status"], "completed")
+        self.assertEqual(payload2["summary"], "finished")
+
+    def test_cli_mcp_openai_policy_wiring(self):
+        from phoneref.cli import build_parser
+        parser = build_parser()
+        args = parser.parse_args(["mcp", "--policy", "openai", "--base-url", "https://example.invalid/v1", "--model", "mock", "--api-key-env", "MY_KEY"])
+        self.assertEqual(args.policy, "openai")
+        self.assertEqual(args.model, "mock")
+        captured = {}
+
+        class FakeServer:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+                self.host = "127.0.0.1"
+                self.port = 9999
+
+            def serve_forever(self):
+                pass
+
+        with mock.patch("phoneref.mcp_server.PhonerefMCPServer", FakeServer), mock.patch("phoneref.chat.OpenAICompatPolicy", _FakeOpenAICompatPolicy):
+            code = main(["mcp", "--policy", "openai", "--base-url", "https://example.invalid/v1", "--model", "mock", "--api-key-env", "MY_KEY"])
+        self.assertEqual(code, 0)
+        self.assertIn("policy_factory", captured)
+        policy = captured["policy_factory"]("task")
+        self.assertIsInstance(policy, _FakeOpenAICompatPolicy)
+        # ask_user then done sequence
+        snap = self.backend.snapshot()
+        self.assertEqual(policy("task", snap, [])[0], "ask_user")
+        self.assertEqual(policy("task", snap, [])[0], "done")
+
+    def test_cli_mcp_dummy_policy_default(self):
+        from phoneref.cli import build_parser
+        args = build_parser().parse_args(["mcp"])
+        self.assertEqual(args.policy, "dummy")
+
+
 class TestCLI(unittest.TestCase):
     def test_schema(self):
         buf = io.StringIO()

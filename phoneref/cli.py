@@ -220,11 +220,21 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     def backend_factory():
         return _make_backend(backend_name)
 
+    kwargs: dict[str, Any] = {}
+    policy_name = getattr(args, "policy", "dummy") or "dummy"
+    if policy_name == "openai":
+        from phoneref.chat import OpenAICompatPolicy
+
+        base_url = getattr(args, "base_url", None) or os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        model = getattr(args, "model", None) or os.environ.get("OPENAI_MODEL", "")
+        api_key_env = getattr(args, "api_key_env", None) or "OPENAI_API_KEY"
+        kwargs["policy_factory"] = lambda _task, _b=base_url, _m=model, _k=api_key_env: OpenAICompatPolicy(_b, _m, api_key_env=_k)
     server = PhonerefMCPServer(
         host=args.host,
         port=args.port,
         token=token if token else None,
         backend_factory=backend_factory,
+        **kwargs,
     )
     print(f"phoneref mcp listening on http://{server.host}:{server.port}/mcp", flush=True)
     try:
@@ -264,6 +274,7 @@ def _cmd_enrich(args: argparse.Namespace) -> int:
         model=args.model,
         dry_run=args.dry_run,
         limit=args.limit,
+        sft_out_path=getattr(args, "sft_out_path", None),
     )
     print(json.dumps(stats, indent=2, ensure_ascii=False))
     return 0
@@ -302,6 +313,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp.add_argument("--host", default="127.0.0.1")
     p_mcp.add_argument("--port", type=int, default=8787)
     p_mcp.add_argument("--token-env", default="PHONEREF_MCP_TOKEN")
+    p_mcp.add_argument("--policy", choices=["dummy", "openai"], default="dummy")
+    p_mcp.add_argument("--base-url", default=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"))
+    p_mcp.add_argument("--model", default=os.environ.get("OPENAI_MODEL", ""))
+    p_mcp.add_argument("--api-key-env", default="OPENAI_API_KEY")
     p_mcp.set_defaults(func=_cmd_mcp)
 
     p_gen = sub.add_parser("generate", help="Generate balanced train/eval tasks & verified SFT trajectories")
@@ -323,6 +338,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_enrich.add_argument("--model", default="Qwen/Qwen3-32B")
     p_enrich.add_argument("--dry-run", action="store_true")
     p_enrich.add_argument("--limit", type=int, default=None)
+    p_enrich.add_argument("--sft-out", dest="sft_out_path", default=None)
     p_enrich.set_defaults(func=_cmd_enrich)
 
     return parser
