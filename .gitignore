@@ -16,6 +16,7 @@ venv/
 # ML artifacts & caches
 checkpoints/
 outputs/
+runs/
 wandb/
 *.safetensors
 *.bin
