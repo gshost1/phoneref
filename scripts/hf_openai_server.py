@@ -9,8 +9,8 @@ Models: "base" always; "sft" when PHONEREF_ADAPTER names a run under --adapter-r
 Unknown model names, and "sft" with no adapter loaded, are refused (400) so a base answer is never labeled "sft".
 Auth: every request needs `Authorization: Bearer $PHONEREF_SERVE_TOKEN` (the server refuses to start without it).
 A missing `chat_template_kwargs.reasoning_effort` defaults to the SFT rows' level, not the template's 0.9.
-Responses carry the raw tool call in `content` (special tokens kept); `phoneref.chat.parse_raw_inkling_call`
-reads it, and `tool_calls` is filled too when it parses.
+`content` is the model's text with Inkling's special tokens removed (thinking dropped), so text benchmarks
+(IFEval) see plain prose; every `<|content_invoke_tool_json|>` segment is returned in `tool_calls`.
 """
 
 from __future__ import annotations
@@ -31,9 +31,17 @@ import torch
 from transformers import AutoTokenizer
 
 sys.path.insert(0, os.environ.get("PHONEREF_SRC", "/phoneref_src"))
-from phoneref.chat import REASONING_EFFORT, parse_raw_inkling_call  # noqa: E402  (fail loudly at startup)
+from phoneref.chat import REASONING_EFFORT, inkling_tool_calls, visible_inkling_text  # noqa: E402  (fail loudly at startup)
 
 EOS = "<|content_model_end_sampling|>"
+def tool_names(tools) -> set[str]:
+    names = set()
+    for t in tools or []:
+        fn = t.get("function") if isinstance(t, dict) else None
+        if not isinstance(fn, dict) or not isinstance(fn.get("name"), str):
+            raise BadRequest("every tool needs a string function.name")
+        names.add(fn["name"])
+    return names
 
 
 def _load_model(model_id: str):
@@ -90,6 +98,7 @@ class BadRequest(ValueError):
 
 def generate(body: dict) -> dict:
     tok, model = State.tok, State.model
+    tool_names(body.get("tools"))  # 400 on malformed tools
     want = body.get("model", "base")
     if want not in ("base", "sft"):
         raise BadRequest(f"unknown model {want!r}; use 'base' or 'sft'")
@@ -112,12 +121,15 @@ def generate(body: dict) -> dict:
     new = out[0, ids["input_ids"].shape[1]:]
     eos_id = tok.convert_tokens_to_ids(EOS)
     finish = "stop" if (new.shape[0] < max_new or int(new[-1]) == eos_id) else "length"
-    text = tok.decode(new, skip_special_tokens=False)
-    msg = {"role": "assistant", "content": text}
-    call = parse_raw_inkling_call(text)
-    if call:
+    raw = tok.decode(new, skip_special_tokens=False)
+    # Every tool segment is returned, even a call to an unoffered tool or with malformed arguments: dropping
+    # them would score a wrong call as "no call" (a pass on BFCL irrelevance) and hide extra parallel calls.
+    calls = inkling_tool_calls(raw)
+    msg = {"role": "assistant", "content": visible_inkling_text(raw)}
+    if calls:
         msg["tool_calls"] = [{"id": f"call_{uuid.uuid4().hex[:8]}", "type": "function",
-                              "function": {"name": call[0], "arguments": json.dumps(call[1])}}]
+                              "function": {"name": n, "arguments": json.dumps(a) if isinstance(a, dict) else a}}
+                             for n, a in calls]
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",

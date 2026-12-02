@@ -11,6 +11,10 @@ from phoneref.backend import PhoneBackend
 from phoneref.tree import Snapshot
 
 
+class PolicyTransportError(RuntimeError):
+    """The model endpoint could not be reached or refused the request: not a model mistake, so not scored."""
+
+
 @dataclass
 class StepRecord:
     step: int
@@ -144,6 +148,8 @@ def _run_state(
         step_no = len(state.steps) + 1
         try:
             tool, arguments = state.policy_fn(state.task, state.snapshot, list(state.steps))
+        except PolicyTransportError:
+            raise  # endpoint failure, not a model mistake: the caller decides (eval leaves it unscored)
         except Exception as exc:  # noqa: BLE001
             rec = StepRecord(
                 step=step_no,

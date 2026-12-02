@@ -352,6 +352,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("eval_args", nargs=argparse.REMAINDER)
     p_eval.set_defaults(func=_cmd_eval)
 
+    p_bench = sub.add_parser("bench", help="BFCL / IFEval regression benchmarks (forwards flags to phoneref.bench)")
+    p_bench.add_argument("bench_args", nargs=argparse.REMAINDER)
+    p_bench.set_defaults(func=lambda a: __import__("phoneref.bench", fromlist=["main"]).main(a.bench_args))
+
     p_enrich = sub.add_parser("enrich", help="Enrich task phrasing via Nebius/OpenRouter (or --dry-run)")
     p_enrich.add_argument("--in", dest="input_path", required=True)
     p_enrich.add_argument("--out", dest="output_path", required=True)
@@ -381,6 +385,10 @@ def main(argv: list[str] | None = None) -> int:
         from phoneref.eval_runner import main as eval_main
 
         return int(eval_main(raw_argv[1:]) or 0)
+    if raw_argv and raw_argv[0] == "bench":
+        from phoneref.bench import main as bench_main
+
+        return int(bench_main(raw_argv[1:]) or 0)
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     return int(args.func(args) or 0)
