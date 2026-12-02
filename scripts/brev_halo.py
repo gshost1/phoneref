@@ -34,7 +34,7 @@ Official Brev CLI references verified against NVIDIA Brev Docs (Latest) and brev
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import hashlib
 import json
 import os
@@ -110,6 +110,13 @@ def source_hash(repo_root: Path) -> str:
         h.update(str(p.relative_to(repo_root)).encode())
         h.update(p.read_bytes())
     return h.hexdigest()[:16]
+
+
+def resolve_out_dir(out_dir: str | Path | None, repo_root: Path = REPO) -> Path:
+    """Resolve --out-dir: default goes under the repo root (runs/brev), independent of cwd."""
+    if out_dir is None or str(out_dir) == "":
+        return repo_root / "runs" / "brev"
+    return Path(out_dir)
 
 
 def validate_recipe(recipe: str, repo_root: Path = REPO) -> Path:
@@ -237,7 +244,6 @@ def select_single_gpu_types(
     selected: list[str] = []
     seen: set[str] = set()
     warnings: list[str] = []
-    has_tight_vram = False
 
     for gpu_label, items in search_results_by_gpu:
         candidates = []
@@ -268,14 +274,11 @@ def select_single_gpu_types(
             seen.add(inst_type)
             selected.append(inst_type)
             if vram_tier == 1:
-                has_tight_vram = True
                 warnings.append(
                     f"fallback type {inst_type} ({gpu_label}) has {vram:.0f} GB VRAM "
                     "(UNVERIFIED: may be tight for Inkling-2-Mini max_length=8192; H200 141 GB or H100 96 GB preferred)"
                 )
 
-    if has_tight_vram and not any(w.startswith("fallback") for w in warnings):
-        warnings.append("tight VRAM fallback included")
     return selected, warnings
 
 
@@ -396,6 +399,7 @@ def build_docker_run_shell(
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
         "PYTHONPATH": SRC_IN_CONTAINER,
         "PHONEREF_SRC": SRC_IN_CONTAINER,
+        "HALO_IMAGE": halo_image,
     }
     if use_gpu:
         env_pairs["CUDA_VISIBLE_DEVICES"] = "0"
@@ -551,7 +555,11 @@ def _require_local_bin(name: str, hint: str) -> None:
         raise SystemExit(f"required tool {name!r} not found in PATH ({hint})")
 
 
-def ensure_instance(args: argparse.Namespace) -> None:
+def ensure_instance(
+    args: argparse.Namespace,
+    *,
+    on_instance_exists: Callable[[], None] | None = None,
+) -> None:
     """Reuse an existing Brev instance by name, start it if stopped, or create a 1x H200 (fallback 1x H100)."""
     instance = args.instance
     gpu_list = [g.strip() for g in args.gpu.split(",") if g.strip()]
@@ -571,6 +579,8 @@ def ensure_instance(args: argparse.Namespace) -> None:
             brev_create_cmd(instance, types, timeout=args.timeout),
             note="skipped if instance already exists (if stopped, runs `brev start` instead)",
         )
+        if on_instance_exists is not None:
+            on_instance_exists()
         _print_cmd(brev_refresh_cmd(), note="sync ~/.brev/ssh_config")
         return
 
@@ -583,6 +593,8 @@ def ensure_instance(args: argparse.Namespace) -> None:
     existing = next((w for w in workspaces if w.get("name") == instance), None)
 
     if existing is not None:
+        if on_instance_exists is not None:
+            on_instance_exists()
         # UNVERIFIED: exact status strings across all transient lifecycle states in `brev ls --json`.
         status = str(existing.get("status") or "").upper()
         gpu = existing.get("gpu") or existing.get("instance_type") or "unknown"
@@ -616,6 +628,8 @@ def ensure_instance(args: argparse.Namespace) -> None:
             print(f"selected 1x GPU fallback chain ({len(types)} types): {', '.join(types[:6])}" +
                   (" ..." if len(types) > 6 else ""), flush=True)
         _run_host(brev_create_cmd(instance, types, timeout=args.timeout), dry_run=False, note="create GPU instance")
+        if on_instance_exists is not None:
+            on_instance_exists()
 
     _run_host(brev_refresh_cmd(), dry_run=False, note="update ~/.brev/ssh_config")
 
@@ -669,11 +683,37 @@ def print_teardown_commands(instance: str, *, remote_base: str = DEFAULT_REMOTE_
     print(f"  {_fmt_cmd(brev_delete_cmd(instance))}", flush=True)
 
 
+def _finalize_instance(
+    args: argparse.Namespace,
+    *,
+    instance_exists: bool,
+    body_failed: bool,
+) -> None:
+    """Stop instance on --stop-after (including on failure) and print teardown commands if instance exists."""
+    stopped = False
+    stop_exc: Exception | None = None
+    if args.stop_after and instance_exists:
+        if args.dry_run:
+            _run_host(brev_stop_cmd(args.instance), dry_run=True, note="--stop-after requested")
+        else:
+            try:
+                _run_host(brev_stop_cmd(args.instance), dry_run=False, note="--stop-after requested")
+                stopped = True
+            except Exception as exc:
+                print(f"warning: failed to stop instance {args.instance!r}: {exc}", file=sys.stderr, flush=True)
+                if not body_failed:
+                    stop_exc = exc
+    if instance_exists:
+        print_teardown_commands(args.instance, remote_base=args.remote_base, stopped=stopped)
+    if stop_exc is not None:
+        raise stop_exc
+
+
 def run_step(args: argparse.Namespace) -> None:
     step = args.command
     paths = remote_paths(args.remote_base)
     data_hash = source_hash(REPO)
-    local_step_dir = Path(args.out_dir) / step
+    local_step_dir = resolve_out_dir(args.out_dir) / step
 
     recipe = ""
     max_steps = 0
@@ -717,9 +757,15 @@ def run_step(args: argparse.Namespace) -> None:
         if run_name:
             print(f"# run name: {run_name} -> local {local_step_dir}/", flush=True)
 
-    stopped = False
+    instance_exists = False
+    body_failed = False
+
+    def _mark_exists() -> None:
+        nonlocal instance_exists
+        instance_exists = True
+
     try:
-        ensure_instance(args)
+        ensure_instance(args, on_instance_exists=_mark_exists)
         sync_and_prepare_host(args, paths, need_gpu=need_gpu)
 
         secret_names = ["HF_TOKEN"] if os.environ.get("HF_TOKEN") else []
@@ -754,12 +800,11 @@ def run_step(args: argparse.Namespace) -> None:
                 args.instance, paths["runs"], local_step_dir, step, data_hash, run_name=run_name
             ):
                 _run_host(pull_cmd, dry_run=args.dry_run, note=f"pull results to {local_step_dir}/")
-
-        if args.stop_after:
-            _run_host(brev_stop_cmd(args.instance), dry_run=args.dry_run, note="--stop-after requested")
-            stopped = not args.dry_run
+    except BaseException:
+        body_failed = True
+        raise
     finally:
-        print_teardown_commands(args.instance, remote_base=args.remote_base, stopped=stopped)
+        _finalize_instance(args, instance_exists=instance_exists, body_failed=body_failed)
 
 
 def run_list_runs(args: argparse.Namespace, paths: dict[str, str]) -> None:
@@ -816,9 +861,15 @@ def run_serve(args: argparse.Namespace, paths: dict[str, str]) -> None:
         print(f"# env PHONEREF_SERVE_TOKEN: {tok_state}", flush=True)
         print(f"# adapter: {adapter or '(none — serving base only)'}", flush=True)
 
-    stopped = False
+    instance_exists = False
+    body_failed = False
+
+    def _mark_exists() -> None:
+        nonlocal instance_exists
+        instance_exists = True
+
     try:
-        ensure_instance(args)
+        ensure_instance(args, on_instance_exists=_mark_exists)
         sync_and_prepare_host(args, paths, need_gpu=True)
 
         # Remove any stale server container before starting a fresh one.
@@ -878,13 +929,15 @@ def run_serve(args: argparse.Namespace, paths: dict[str, str]) -> None:
             except KeyboardInterrupt:
                 print("\nport-forward interrupted; stopping remote serve container...", flush=True)
             finally:
-                _run_host(ssh_cmd(args.instance, cleanup_cmd), dry_run=False, note="stop remote serve container")
-
-        if args.stop_after:
-            _run_host(brev_stop_cmd(args.instance), dry_run=args.dry_run, note="--stop-after requested")
-            stopped = not args.dry_run
+                try:
+                    _run_host(ssh_cmd(args.instance, cleanup_cmd), dry_run=False, note="stop remote serve container")
+                except Exception as exc:
+                    print(f"warning: failed to stop remote serve container: {exc}", file=sys.stderr, flush=True)
+    except BaseException:
+        body_failed = True
+        raise
     finally:
-        print_teardown_commands(args.instance, remote_base=args.remote_base, stopped=stopped)
+        _finalize_instance(args, instance_exists=instance_exists, body_failed=body_failed)
 
 
 # ---------------------------------------------------------------------------
@@ -1023,9 +1076,10 @@ def _remote_main(args: argparse.Namespace) -> None:
 
     if sub == "prep":
         halo_root = _halo_root()
+        image = os.environ.get("HALO_IMAGE", HALO_IMAGE)
         log = runs_root / "logs" / f"{args.log_name}.log"
         log.parent.mkdir(parents=True, exist_ok=True)
-        log.write_text(f"# image {HALO_IMAGE}\n# halo root {halo_root}\n")
+        log.write_text(f"# image {image}\n# halo root {halo_root}\n")
         halo = _prepare_data(halo_root, src_root, runs_root=runs_root, log=log)
         _sh(
             [
@@ -1088,8 +1142,9 @@ def _remote_main(args: argparse.Namespace) -> None:
             cmd += [f"--max_steps={args.max_steps}", f"--save_steps={args.max_steps}", "--eval_strategy=no"]
         env_line = "CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True"
         log.parent.mkdir(parents=True, exist_ok=True)
+        image = os.environ.get("HALO_IMAGE", HALO_IMAGE)
         data_dir = Path(halo_root, "data/phoneref").resolve()
-        log.write_text(f"# image {HALO_IMAGE}\n# halo root {halo_root}\n# data {data_dir}\n# {env_line} {' '.join(cmd)}\n")
+        log.write_text(f"# image {image}\n# halo root {halo_root}\n# data {data_dir}\n# {env_line} {' '.join(cmd)}\n")
         _sh(cmd, log=log, cwd=halo_root)
         adapters = sorted(str(p.relative_to(out)) for p in out.rglob("adapter_model.safetensors"))
         print(f"run {name}: adapters {adapters}", flush=True)
@@ -1167,7 +1222,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Persistent base directory on the Brev VM (default: {DEFAULT_REMOTE_BASE})",
     )
     common.add_argument("--halo-image", default=HALO_IMAGE, help=f"Halo Docker image (default: {HALO_IMAGE})")
-    common.add_argument("--out-dir", default="runs/brev", help="Local root dir for pulled artifacts (default: runs/brev)")
+    common.add_argument(
+        "--out-dir",
+        default=None,
+        help="Local root dir for pulled artifacts (default: <repo>/runs/brev)",
+    )
     common.add_argument(
         "--stop-after",
         action="store_true",
