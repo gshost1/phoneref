@@ -53,6 +53,13 @@ DEFAULT_GPUS = "H200,H100"
 DEFAULT_MIN_VRAM_GB = 80
 DEFAULT_MIN_DISK_GB = 200
 DEFAULT_CREATE_TIMEOUT = 600
+DEFAULT_INSTANCE_POLL_INTERVAL = 5.0
+READY_INSTANCE_STATUSES = frozenset({"RUNNING", "READY"})
+TERMINAL_FAILED_STATUSES = frozenset({"FAILED", "ERROR", "DELETED", "TERMINATED"})
+EXPECTED_SEARCH_KEYS = frozenset(
+    {"type", "gpu_count", "vram_per_gpu_gb", "disk_max_gb", "disk_min_gb", "price_per_hour"}
+)
+SEARCH_WRAPPER_KEYS = ("results", "instances", "instance_types", "items", "gpus", "offerings", "data", "workspaces")
 # Docs: /home/ubuntu/workspace persists across `brev stop` / `brev start`:
 #   https://docs.nvidia.com/brev/latest/cli/instance-management
 #   https://docs.nvidia.com/brev/latest/guides/development-tools/file-transfer-scp.md
@@ -227,6 +234,63 @@ def parse_brev_ls_json(raw: str) -> list[dict]:
     return []
 
 
+def parse_brev_search_json(raw: str) -> list[dict]:
+    """Parse `brev search --json` output into a list of GPU SKU dicts.
+
+    Accepts either a bare JSON list or a dict wrapper (mirroring parse_brev_ls_json),
+    and warns loudly with the keys seen when the wrapper or items lack expected keys.
+    """
+    text = raw.strip()
+    if not text:
+        return []
+    data = json.loads(text)
+    items: list[dict] = []
+    if isinstance(data, list):
+        items = [x for x in data if isinstance(x, dict)]
+    elif isinstance(data, dict):
+        unwrapped = None
+        for key in SEARCH_WRAPPER_KEYS:
+            val = data.get(key)
+            if isinstance(val, list):
+                unwrapped = val
+                break
+        if unwrapped is None:
+            list_vals = [v for v in data.values() if isinstance(v, list)]
+            if list_vals:
+                non_empty_dicts = [v for v in list_vals if v and isinstance(v[0], dict)]
+                unwrapped = non_empty_dicts[0] if non_empty_dicts else list_vals[0]
+        if unwrapped is not None:
+            items = [x for x in unwrapped if isinstance(x, dict)]
+        elif set(data.keys()) & EXPECTED_SEARCH_KEYS:
+            items = [data]
+        else:
+            print(
+                f"WARNING: `brev search --json` returned unexpected dict wrapper with no list; "
+                f"keys seen: {sorted(data.keys())}",
+                file=sys.stderr,
+                flush=True,
+            )
+            return []
+    else:
+        print(
+            f"WARNING: `brev search --json` returned unexpected JSON type {type(data).__name__}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return []
+
+    if items:
+        keys_seen = sorted({k for item in items for k in item.keys()})
+        if not (set(keys_seen) & EXPECTED_SEARCH_KEYS):
+            print(
+                f"WARNING: `brev search --json` returned {len(items)} item(s) with none of the expected keys "
+                f"({', '.join(sorted(EXPECTED_SEARCH_KEYS))}); keys seen: {keys_seen}",
+                file=sys.stderr,
+                flush=True,
+            )
+    return items
+
+
 def select_single_gpu_types(
     search_results_by_gpu: list[tuple[str, list[dict]]],
     min_vram_gb: float = DEFAULT_MIN_VRAM_GB,
@@ -246,8 +310,18 @@ def select_single_gpu_types(
     warnings: list[str] = []
 
     for gpu_label, items in search_results_by_gpu:
+        dict_items = [item for item in items if isinstance(item, dict)]
+        if dict_items:
+            keys_seen = sorted({k for item in dict_items for k in item.keys()})
+            if not (set(keys_seen) & EXPECTED_SEARCH_KEYS):
+                warnings.append(
+                    f"WARNING: `brev search --json` for {gpu_label} returned {len(dict_items)} item(s) "
+                    f"with none of the expected keys ({', '.join(sorted(EXPECTED_SEARCH_KEYS))}); "
+                    f"keys seen: {keys_seen} — schema may have changed; pass --instance-type explicitly"
+                )
+                continue
         candidates = []
-        for item in items:
+        for item in dict_items:
             inst_type = str(item.get("type") or "").strip()
             if not inst_type or inst_type in seen:
                 continue
@@ -555,6 +629,35 @@ def _require_local_bin(name: str, hint: str) -> None:
         raise SystemExit(f"required tool {name!r} not found in PATH ({hint})")
 
 
+def wait_for_instance_running(
+    instance: str,
+    *,
+    timeout: float = DEFAULT_CREATE_TIMEOUT,
+    poll_interval: float = DEFAULT_INSTANCE_POLL_INTERVAL,
+) -> dict:
+    """Poll `brev ls --json` until `instance` reaches RUNNING/READY, or raise on terminal failure/timeout."""
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    last_status = "UNKNOWN"
+    while True:
+        ls_out = _run_host(brev_ls_cmd(), dry_run=False, capture=True, note=f"poll status of {instance!r}")
+        workspaces = parse_brev_ls_json(ls_out)
+        ws = next((w for w in workspaces if w.get("name") == instance), None)
+        last_status = str(ws.get("status") or "").upper() if ws is not None else "MISSING"
+        if last_status in READY_INSTANCE_STATUSES and ws is not None:
+            print(f"instance {instance!r} is {last_status}", flush=True)
+            return ws
+        if last_status in TERMINAL_FAILED_STATUSES:
+            raise RuntimeError(f"instance {instance!r} entered terminal status {last_status!r} while waiting for RUNNING")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(
+                f"timed out after {timeout:.0f}s waiting for instance {instance!r} to reach RUNNING "
+                f"(last status={last_status!r})"
+            )
+        print(f"waiting for instance {instance!r} to become RUNNING (status={last_status!r})...", flush=True)
+        time.sleep(min(poll_interval, remaining))
+
+
 def ensure_instance(
     args: argparse.Namespace,
     *,
@@ -577,11 +680,11 @@ def ensure_instance(
             types = [f"<1x-{'-then-1x-'.join(gpu_list)}-types-from-search>"]
         _print_cmd(
             brev_create_cmd(instance, types, timeout=args.timeout),
-            note="skipped if instance already exists (if stopped, runs `brev start` instead)",
+            note="skipped if instance already exists (if stopped, runs `brev start` and polls until RUNNING)",
         )
         if on_instance_exists is not None:
             on_instance_exists()
-        _print_cmd(brev_refresh_cmd(), note="sync ~/.brev/ssh_config")
+        _print_cmd(brev_refresh_cmd(), note="sync ~/.brev/ssh_config after instance is RUNNING")
         return
 
     _require_local_bin(
@@ -601,8 +704,13 @@ def ensure_instance(
         print(f"reusing existing Brev instance {instance!r} (status={status or 'UNKNOWN'}, gpu={gpu})", flush=True)
         if status == "STOPPED":
             _run_host(brev_start_cmd(instance), dry_run=False, note="start stopped instance")
-        elif status not in ("RUNNING", "READY"):
-            print(f"warning: instance {instance!r} has status={status!r}; proceeding after `brev refresh`", flush=True)
+            wait_for_instance_running(instance, timeout=args.timeout)
+        elif status not in READY_INSTANCE_STATUSES:
+            print(
+                f"instance {instance!r} is in transitional status {status!r}; polling until RUNNING...",
+                flush=True,
+            )
+            wait_for_instance_running(instance, timeout=args.timeout)
     else:
         if args.instance_type:
             types = [t.strip() for t in args.instance_type.split(",") if t.strip()]
@@ -615,21 +723,25 @@ def ensure_instance(
                     capture=True,
                     note=f"search 1x {g} SKUs",
                 )
-                parsed = json.loads(raw) if raw.strip() else []
-                results.append((g, parsed if isinstance(parsed, list) else []))
+                results.append((g, parse_brev_search_json(raw)))
             types, warnings = select_single_gpu_types(results, min_vram_gb=args.min_vram, min_disk_gb=args.min_disk)
             for w in warnings:
-                print(f"warning: {w}", flush=True)
+                stream = sys.stderr if w.startswith("WARNING:") else sys.stdout
+                print(w if w.startswith("WARNING:") else f"warning: {w}", file=stream, flush=True)
             if not types:
                 raise SystemExit(
                     f"no 1x GPU instance types found for {gpu_list} with >= {args.min_vram} GB VRAM "
                     f"and >= {args.min_disk} GB disk; try `brev search --gpu-name H200` or pass --instance-type"
                 )
-            print(f"selected 1x GPU fallback chain ({len(types)} types): {', '.join(types[:6])}" +
-                  (" ..." if len(types) > 6 else ""), flush=True)
+            print(
+                f"selected 1x GPU fallback chain ({len(types)} types): {', '.join(types[:6])}"
+                + (" ..." if len(types) > 6 else ""),
+                flush=True,
+            )
         _run_host(brev_create_cmd(instance, types, timeout=args.timeout), dry_run=False, note="create GPU instance")
         if on_instance_exists is not None:
             on_instance_exists()
+        wait_for_instance_running(instance, timeout=args.timeout)
 
     _run_host(brev_refresh_cmd(), dry_run=False, note="update ~/.brev/ssh_config")
 
