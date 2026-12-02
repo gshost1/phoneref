@@ -121,17 +121,62 @@ def test_sanitized_name_collisions_get_unique_names():
 
 
 def test_inkling_text_and_call_extraction():
-    from phoneref.chat import find_inkling_call, visible_inkling_text
+    from phoneref.chat import inkling_tool_calls, visible_inkling_text
 
     text = "<|message_model|><|content_text|>hello<|end_message|><|content_model_end_sampling|>"
-    assert visible_inkling_text(text) == "hello" and find_inkling_call(text, {"f"}) is None
+    assert visible_inkling_text(text) == "hello" and inkling_tool_calls(text) == []
     thought = ('<|message_model|><|content_thinking|>maybe {"name": "f", "args": {}}<|end_message|>'
                "<|message_model|><|content_text|>no tool fits<|end_message|>")
-    assert visible_inkling_text(thought) == "no tool fits" and find_inkling_call(thought, {"f"}) is None
+    assert visible_inkling_text(thought) == "no tool fits" and inkling_tool_calls(thought) == []
     assert visible_inkling_text("<|message_model|><|content_thinking|>cut off") == ""
     call = '<|message_model|>f<|content_invoke_tool_json|>{"name": "f", "args": {"a": 1}}<|end_message|>'
-    assert find_inkling_call(call, {"f"}) == ("f", {"a": 1}) and visible_inkling_text(call) == ""
+    assert inkling_tool_calls(call) == [("f", {"a": 1})] and visible_inkling_text(call) == ""
     assert visible_inkling_text("plain") == "plain"
+    assert visible_inkling_text("<|content_text|>Use <|placeholder|> here<|end_message|>") == "Use <|placeholder|> here"
+
+
+def test_unoffered_malformed_and_parallel_calls_are_kept():
+    from phoneref.chat import inkling_tool_calls
+
+    two = ('<|message_model|>f<|content_invoke_tool_json|>{"name": "f", "args": {"a": 1}}<|end_message|>'
+           '<|message_model|>done<|content_invoke_tool_json|>{"name": "done", "args": {}}<|end_message|>'
+           '<|message_model|>g<|content_invoke_tool_json|>{"name": "g", "args": {bad<|end_message|>')
+    calls = inkling_tool_calls(two)
+    assert calls[0] == ("f", {"a": 1}) and calls[1] == ("done", {}) and calls[2][0] == "g"
+    assert isinstance(calls[2][1], str)
+    got = bench.extract_calls({"content": two}, {"f"})
+    assert len(got) == 3 and "__unparseable__" in got[2][1]
+    # an irrelevance item answered with an unoffered tool call is a failure, not a pass
+    assert not bench.bfcl_check(got[1:2], None, {})[0]
+
+
+def test_http_200_error_payload_is_a_transport_error(monkeypatch):
+    import io
+
+    import pytest
+
+    from phoneref.chat import post_json
+    from phoneref.runner import PolicyTransportError
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr("urllib.request.urlopen",
+                        lambda *a, **k: Resp(b'{"error": {"code": 502, "message": "upstream"}}'))
+    monkeypatch.setattr("time.sleep", lambda *_: None)
+    with pytest.raises(PolicyTransportError):
+        post_json("http://x", {}, {}, timeout=1, retries=1)
+
+
+def test_raw_call_with_whitespace_after_brace():
+    from phoneref.chat import parse_raw_inkling_call
+
+    assert parse_raw_inkling_call('tap{ "name": "tap", "args": {"ref": "@e1"}}') == ("tap", {"ref": "@e1"})
+
 
 
 def test_endpoint_errors_are_not_scored_as_model_failures():
