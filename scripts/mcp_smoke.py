@@ -5,7 +5,7 @@ Usage (needs `pip install mcp`, Python >= 3.10):
     PHONEREF_MCP_TOKEN=... python scripts/mcp_smoke.py https://host/mcp [--mode auto|legacy] [--long]
 
 Runs: connect (initialize) -> tools/list -> iphone_do("... ask ...") -> waiting_for_user ->
-iphone_reply -> completed, then iphone_do + iphone_cancel, and with --long a 24-step task
+iphone_reply -> completed, then iphone_do + a busy second iphone_do + iphone_cancel, and with --long a 24-step task
 continued through iphone_status. Also checks that a request without the token gets 401.
 Prints one line per check; never prints the token. Exit code 0 means every check passed.
 """
@@ -64,6 +64,10 @@ async def run(url: str, token: str, mode: str = "auto", long: bool = False, log=
         assert p["status"] == "completed" and "Wi-Fi" in p["summary"], p
 
         p = _payload(await client.call_tool("iphone_do", {"task": "ask me something, then wait"}))
+        busy = await client.call_tool("iphone_do", {"task": "a second task while one is waiting"})
+        info = json.loads(busy.content[0].text)
+        log(f"second iphone_do while active: busy={info.get('busy')}")
+        assert busy.is_error and info.get("active_session_id") == p["session_id"], info
         p = _payload(await client.call_tool("iphone_cancel", {"session_id": p["session_id"]}))
         log(f"iphone_cancel: status={p['status']}")
         assert p["status"] == "cancelled", p

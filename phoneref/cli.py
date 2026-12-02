@@ -212,9 +212,25 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
 
 def _cmd_mcp(args: argparse.Namespace) -> int:
-    from phoneref.mcp_server import PhonerefMCPServer
+    from phoneref.mcp_server import MIN_TOKEN_LENGTH, PhonerefMCPServer
 
-    token = os.environ.get(args.token_env) if args.token_env else None
+    token = (os.environ.get(args.token_env) or "") if args.token_env else ""
+    no_auth = bool(getattr(args, "no_auth", False))
+    if no_auth:
+        if args.host not in ("127.0.0.1", "::1"):
+            print(f"refusing to start: --no-auth is allowed only with --host 127.0.0.1 or ::1 (got {args.host})",
+                  file=sys.stderr)
+            return 2
+        token = ""
+        print("WARNING: --no-auth: the MCP server accepts requests WITHOUT a bearer token. Anything that can "
+              "reach this port (including a tunnel pointed at it) controls the phone. Local testing only.",
+              file=sys.stderr, flush=True)
+    elif len(token) < MIN_TOKEN_LENGTH:
+        print(f"refusing to start: {args.token_env or 'the token env var'} is "
+              f"{'not set' if not token else f'{len(token)} chars'}; set a bearer token of at least "
+              f"{MIN_TOKEN_LENGTH} chars (export {args.token_env or 'PHONEREF_MCP_TOKEN'}=$(openssl rand -hex 32)) "
+              "or pass --no-auth for loopback-only testing", file=sys.stderr)
+        return 2
     backend_name = args.backend
 
     def backend_factory():
@@ -235,7 +251,8 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     server = PhonerefMCPServer(
         host=args.host,
         port=args.port,
-        token=token if token else None,
+        token=token or None,
+        allow_no_auth=no_auth,
         backend_factory=backend_factory,
         access_log=True,
         **kwargs,
@@ -336,6 +353,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp.add_argument("--host", default="127.0.0.1")
     p_mcp.add_argument("--port", type=int, default=8787)
     p_mcp.add_argument("--token-env", default="PHONEREF_MCP_TOKEN")
+    p_mcp.add_argument("--no-auth", action="store_true",
+                       help="run without a bearer token (loopback hosts only; prints a warning)")
     p_mcp.add_argument("--policy", choices=["dummy", "openai"], default="dummy")
     p_mcp.add_argument("--base-url", default=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"))
     p_mcp.add_argument("--model", default=os.environ.get("OPENAI_MODEL", ""))

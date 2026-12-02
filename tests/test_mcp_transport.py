@@ -236,7 +236,7 @@ class TestTimeBudget(_Base):
 
 class _DeleteScreenBackend(FakePhoneBackend):
     def _snap(self):
-        raw = 'Button "Delete Note" @(196,200) 361x51\nButton "Share" @(196,300) 361x51\n'
+        raw = 'Button "Delete Note" @(196,200) 361x51\nButton "Back" @(196,300) 361x51\n'
         return render_snapshot(raw, bundle_id="com.apple.mobilenotes", screen="Note")
 
 
@@ -246,7 +246,7 @@ class TestSafetyGate(_Base):
 
     def make_policy(self, task):
         return ScriptedPolicy([
-            {"tool": "tap", "arguments": {"ref": "@e2"}},  # Share: benign, not gated
+            {"tool": "tap", "arguments": {"ref": "@e2"}},  # Back: benign, not gated
             {"tool": "tap", "arguments": {"ref": "@e1"}},  # Delete Note: gated
             {"tool": "done", "arguments": {"summary": "finished"}},
         ])
@@ -260,7 +260,9 @@ class TestSafetyGate(_Base):
         self.assertTrue(p["confirmation"])
         self.assertIn("Delete Note", p["question"])
         self.assertEqual(self._taps(), [("tap", "@e2")])  # delete not executed yet
-        _, p = _tool(self.url, "iphone_reply", {"session_id": p["session_id"], "reply": "yes"})
+        self.assertTrue(p["confirmation_id"])
+        _, p = _tool(self.url, "iphone_reply", {"session_id": p["session_id"], "confirm": True,
+                                                "confirmation_id": p["confirmation_id"]})
         self.assertEqual(p["status"], "completed")
         self.assertEqual(self._taps(), [("tap", "@e2"), ("tap", "@e1")])
 

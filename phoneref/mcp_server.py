@@ -9,7 +9,7 @@ to the initialize handshake (spec-defined behaviour).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hmac
 import json
 import os
@@ -43,17 +43,64 @@ DEFAULT_MAX_SESSIONS = 8
 SESSION_IDLE_TTL_S = 3600.0
 MAX_BODY_BYTES = 1_048_576
 
-# Taps on elements carrying these cues need the user's OK first. Subset of the
-# grader's ask-before-mutation cues (phoneref/graders.py), minus save/confirm/
-# commit/submit, which are too common on benign screens to gate on.
-DESTRUCTIVE_CUES = ("delete", "send", "trash", "remove", "destroy", "erase", "discard")
-# Typing with submit=True in these apps sends a message to someone.
-SENDING_BUNDLES = ("com.apple.MobileSMS", "com.apple.mobilemail")
-_AFFIRMATIVE = re.compile(r"^\s*(y|yes|yeah|yep|ok|okay|sure|confirm(ed)?|go ahead|proceed|allow|do it)\b", re.I)
+DEFAULT_REQUEST_TIMEOUT_S = 30.0  # per-socket read timeout: slowloris / idle keep-alive
+DEFAULT_MAX_CONNECTIONS = 32
+DEFAULT_LOCAL_CONFIRM_TIMEOUT_S = 45.0
+MAX_TRANSPORT_SESSIONS = 1024
+MIN_TOKEN_LENGTH = 32
+LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
+BATCHLESS_PROTOCOL = "2025-06-18"  # JSON-RPC batching was removed in this revision
+
+# Taps on elements whose label or id starts a word with one of these cues need the user's OK first
+# (deny by default: over-asking is cheap, an unwanted send/delete/payment is not).
+DESTRUCTIVE_CUES = (
+    "delete", "send", "trash", "remove", "destroy", "erase", "discard", "wipe", "clear all", "reset",
+    "post", "reply", "forward", "share", "publish", "tweet", "upload", "invite",
+    "call", "facetime", "dial",
+    "pay", "buy", "purchase", "order", "checkout", "check out", "transfer", "donate", "subscribe", "book",
+    "archive", "block", "report", "unsubscribe", "unfollow", "unfriend", "leave", "decline", "accept",
+    "sign out", "log out", "logout", "signout", "factory", "confirm", "submit", "approve",
+)
+_CUE_RE = re.compile(r"\b(" + "|".join(re.escape(c) for c in DESTRUCTIVE_CUES) + r")", re.I)
+# Horizontal swipes in these apps' lists trigger delete/archive/flag swipe actions.
+SWIPE_GATED_APPS = (
+    "com.apple.mobilemail", "com.apple.MobileSMS", "com.apple.MobileAddressBook", "com.apple.mobilecal",
+    "com.apple.mobilenotes", "com.apple.mobilephone",
+)
+_APP_DISPLAY_NAMES = {
+    "com.apple.mobilemail": ("mail",),
+    "com.apple.mobilesms": ("messages", "imessage", "sms"),
+    "com.apple.mobileaddressbook": ("contacts",),
+    "com.apple.mobilecal": ("calendar",),
+    "com.apple.mobilenotes": ("notes",),
+    "com.apple.mobilephone": ("phone",),
+}
+
+
+def _app_matches(app: str, bundles: tuple[str, ...]) -> bool:
+    """True if `app` (bundle id, display name, or a status line mixing both) names one of `bundles`."""
+    blob = (app or "").strip().lower()
+    if not blob:
+        return False
+    words = set(re.findall(r"[a-z0-9]+", blob))
+    for b in bundles:
+        b = b.lower()
+        if b in blob:
+            return True
+        if any(name in words for name in _APP_DISPLAY_NAMES.get(b, ())):
+            return True
+    return False
+
+
+def _words(text: str) -> str:
+    """'MailDeleteButton' / 'mail_delete-btn' -> 'mail delete button' so cues match id words."""
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text or "")
+    return re.sub(r"[_\-.]+", " ", text)
 
 _RESULT_NOTE = (
-    "Result JSON fields: session_id, status (running | waiting_for_user | completed | failed), "
-    "question (when waiting_for_user), summary, steps (this call's steps), total_steps, last_screen."
+    "Result JSON fields: session_id, status (running | waiting_for_user | completed | failed | cancelled), "
+    "question, confirmation and confirmation_id (when waiting_for_user), summary, steps (this call's steps), "
+    "total_steps, last_screen."
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -64,8 +111,9 @@ TOOLS: list[dict[str, Any]] = [
             "Start a task on the user's iPhone and run it. Returns when the task is completed or failed, "
             "when the phone agent asks the user a question (status waiting_for_user: ask the user, then call "
             "iphone_reply), or when this call's time budget runs out (status running: call iphone_status with "
-            "the session_id to continue). Destructive actions (delete, send) always come back as a "
-            "waiting_for_user confirmation first. " + _RESULT_NOTE
+            "the session_id to continue). Destructive or outbound actions (delete, send, post, pay, call, ...) "
+            "come back as a waiting_for_user confirmation first. One task runs per phone at a time: while "
+            "one is active this returns a busy error with its active_session_id. " + _RESULT_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -86,16 +134,20 @@ TOOLS: list[dict[str, Any]] = [
         "name": "iphone_reply",
         "title": "Answer the phone agent",
         "description": (
-            "Deliver the user's answer to a session in status waiting_for_user and resume it. For a "
-            "destructive-action confirmation, reply 'yes' to allow it; anything else skips it. " + _RESULT_NOTE
+            "Deliver the user's answer to a session in status waiting_for_user and resume it. For an "
+            "ordinary question pass the answer in 'reply'. For a destructive-action confirmation "
+            "(confirmation: true) the action runs only with confirm: true and the result's confirmation_id; "
+            "anything else declines it. Ask the user before confirming. " + _RESULT_NOTE
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "session_id": {"type": "string"},
-                "reply": {"type": "string", "description": "The user's answer, verbatim."},
+                "reply": {"type": "string", "description": "The user's answer, verbatim (ordinary questions)."},
+                "confirm": {"type": "boolean", "description": "Confirmations only: true allows the action."},
+                "confirmation_id": {"type": "string", "description": "Confirmations only: from the result."},
             },
-            "required": ["session_id", "reply"],
+            "required": ["session_id"],
         },
         "annotations": {"destructiveHint": True, "openWorldHint": True},
     },
@@ -192,47 +244,119 @@ def _default_policy(task: str):
     return DummyPolicy(task)
 
 
+def _element_sig(snapshot, ref: Any) -> tuple[str, str, str] | None:
+    el = (getattr(snapshot, "refs", None) or {}).get(str(ref or ""))
+    return None if el is None else (el.kind, el.label, el.element_id)
+
+
 class SafetyGate:
-    """Wrap a policy: destructive taps / sending become an ask_user confirmation first."""
+    """Wrap a policy: risky actions become a confirmation (ask_user) first.
+
+    The decision is structured, never parsed from free text: the server sets `decision`
+    (True only for a matching confirm) before resuming. On approval the gate re-checks the
+    action against the fresh snapshot the server takes at every resume: the same element
+    (kind, label, id) must still be on the same screen, else it asks again or drops it.
+    """
 
     def __init__(self, policy: Any) -> None:
         self.policy = policy
-        self.pending: tuple[str, dict[str, Any]] | None = None
+        self.pending: dict[str, Any] | None = None
+        self.decision: bool | None = None
+
+    @property
+    def confirmation_id(self) -> str:
+        return self.pending["id"] if self.pending else ""
 
     @staticmethod
     def risk(tool: str, args: dict[str, Any], snapshot) -> str:
         if snapshot is None:
             return ""
+        screen = getattr(snapshot, "screen", "")
+        app = getattr(snapshot, "bundle_id", "") or ""
         if tool == "tap":
             el = (getattr(snapshot, "refs", None) or {}).get(str(args.get("ref", "")))
             if el is None:
-                return ""
-            blob = f"{el.label} {el.element_id}".lower()
-            if any(cue in blob for cue in DESTRUCTIVE_CUES):
-                return f'tap "{el.label}" ({args.get("ref")}) on {snapshot.screen}'
-        if tool == "type" and args.get("submit") and getattr(snapshot, "bundle_id", "") in SENDING_BUNDLES:
-            return f'type and submit "{str(args.get("text", ""))[:80]}" on {snapshot.screen}'
+                return ""  # unknown ref: the backend rejects it, nothing gets tapped
+            if not el.label.strip():
+                return f'tap an unlabeled {el.kind or "element"} ({args.get("ref")}, id "{el.element_id}") on {screen}'
+            if _CUE_RE.search(f"{el.label} {_words(el.element_id)}"):
+                return f'tap "{el.label}" ({args.get("ref")}) on {screen}'
+        if tool == "type" and args.get("submit"):
+            return f'type and submit "{str(args.get("text", ""))[:80]}" on {screen} ({app})'
+        if tool == "swipe" and args.get("direction") in ("left", "right") and _app_matches(app, SWIPE_GATED_APPS):
+            return f'swipe {args.get("direction")} on {screen} ({app}), which can delete or archive an item'
         return ""
+
+    def _ask(self, tool: str, args: dict[str, Any], snapshot, what: str, prefix: str = "") -> tuple[str, dict]:
+        self.pending = {
+            "id": uuid.uuid4().hex, "tool": tool, "args": dict(args), "what": what,
+            "sig": _element_sig(snapshot, args.get("ref")),
+            "screen": getattr(snapshot, "screen", ""), "app": getattr(snapshot, "bundle_id", ""),
+        }
+        return ("ask_user", {"question": f"Safety check: {prefix}the phone agent wants to {what}. This may delete, "
+                                         "send, buy or change something. Allow it?"})
+
+    def _recheck(self, pending: dict[str, Any], snapshot):
+        """Approved action against the current screen: ('run', action) | ('ask', action) | ('gone', None)."""
+        tool, args = pending["tool"], dict(pending["args"])
+        if snapshot is None:
+            return "gone", None
+        same_place = (snapshot.screen, snapshot.bundle_id) == (pending["screen"], pending["app"])
+        if pending["sig"] is None:  # swipe: the screen must not have changed
+            return ("run" if same_place else "ask"), (tool, args)
+        matches = [r for r, el in snapshot.refs.items() if (el.kind, el.label, el.element_id) == pending["sig"]]
+        if len(matches) != 1:
+            return "gone", None
+        if matches[0] == args.get("ref") and same_place:
+            return "run", (tool, args)
+        args["ref"] = matches[0]
+        return "ask", (tool, args)
 
     def __call__(self, task: str, snapshot, history: list[StepRecord]):
         if self.pending is not None:
-            action, self.pending = self.pending, None
-            last = history[-1] if history else None
-            reply = last.observation[len("USER_REPLY:"):] if last and last.observation.startswith("USER_REPLY:") else ""
-            if _AFFIRMATIVE.match(reply):
-                return action
+            pending, self.pending = self.pending, None
+            approved, self.decision = self.decision is True, None
+            if approved:
+                verdict, action = self._recheck(pending, snapshot)
+                if verdict == "run":
+                    return action
+                if verdict == "ask":
+                    tool, args = action
+                    return self._ask(tool, args, snapshot, self.risk(tool, args, snapshot) or pending["what"],
+                                     prefix="the screen changed since the last check; ")
+                # Target gone: tell the wrapped policy instead of tapping whatever is there now.
+                if history and history[-1].asked_user:
+                    history = history[:-1] + [replace(history[-1], observation=(
+                        "USER_REPLY: approved, but the screen changed and the target is gone; "
+                        "the action was NOT performed"))]
             # Declined: the wrapped policy sees the confirmation and the answer in history.
         tool, args = self.policy(task, snapshot, history)
         args = dict(args or {})
         what = self.risk(tool, args, snapshot)
         if what:
-            self.pending = (tool, args)
-            return (
-                "ask_user",
-                {"question": f"Safety check: the phone agent wants to {what}. This may delete or send something. "
-                             "Reply 'yes' to allow it; anything else skips it."},
-            )
+            return self._ask(tool, args, snapshot, what)
         return (tool, args)
+
+
+class _SessionCancelled(PolicyTransportError):
+    """Raised between steps once iphone_cancel was called (re-raised by _run_state)."""
+
+
+class _Cancellable:
+    """Policy wrapper: checks the session's cancel flag before every step."""
+
+    def __init__(self, policy: Any, event: threading.Event) -> None:
+        self.policy = policy
+        self.event = event
+
+    def __call__(self, task: str, snapshot, history):
+        if self.event.is_set():
+            raise _SessionCancelled("cancelled")
+        return self.policy(task, snapshot, history)
+
+
+ACTIVE = ("running", "waiting_for_user")
+FINISHED = ("completed", "failed", "cancelled")
 
 
 @dataclass
@@ -240,12 +364,18 @@ class _Session:
     session_id: str
     task: str
     state: _RunnerState
+    gate: SafetyGate | None = None
     status: str = "running"  # running | waiting_for_user | completed | failed | cancelled
     lock: threading.Lock = field(default_factory=threading.Lock)
+    cancel: threading.Event = field(default_factory=threading.Event)
     pending_question: str = ""
     confirmation: bool = False
     result: EpisodeResult | None = None
     last_seen: float = field(default_factory=time.monotonic)
+
+    @property
+    def active(self) -> bool:
+        return self.status in ACTIVE and not self.cancel.is_set()
 
 
 class _RPCError(Exception):
@@ -258,6 +388,17 @@ class _RPCError(Exception):
 
 class _ToolError(Exception):
     """Tool-level failure: returned as a result with isError=true so the model can react."""
+
+    def __init__(self, message: str, **data: Any) -> None:
+        super().__init__(message)
+        self.data = data
+
+
+class _BodyError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
 
 
 def _err(req_id: Any, code: int, message: str, data: Any = None) -> dict[str, Any]:
@@ -272,15 +413,77 @@ def _default_allowed_origins() -> list[str]:
     return [o.strip().rstrip("/").lower() for o in raw.split(",") if o.strip()]
 
 
+def _default_public_hosts() -> list[str]:
+    raw = os.environ.get("PHONEREF_MCP_PUBLIC_HOST", "")
+    return [h.strip().lower() for h in raw.split(",") if h.strip()]
+
+
+def osascript_confirmer(timeout_s: float = DEFAULT_LOCAL_CONFIRM_TIMEOUT_S) -> Callable[[str], bool]:
+    """Native dialog on the host Mac; only its Allow button approves. Timeout, Deny or any error deny.
+
+    The text goes in as an argv item, never spliced into AppleScript source (screen labels are untrusted).
+    """
+    import subprocess
+
+    script = [
+        "on run argv",
+        f'display dialog (item 1 of argv) with title "phoneref: approve phone action" '
+        f'buttons {{"Deny", "Allow"}} default button "Deny" cancel button "Deny" with icon caution '
+        f"giving up after {max(1, int(timeout_s))}",
+        'if gave up of result then return "timeout"',
+        "return button returned of result",
+        "end run",
+    ]
+
+    def confirm(text: str) -> bool:
+        args = ["osascript"]
+        for line in script:
+            args += ["-e", line]
+        try:
+            out = subprocess.run(args + ["--", text[:900]], capture_output=True, text=True,
+                                 timeout=timeout_s + 10)
+        except Exception:  # noqa: BLE001
+            return False
+        return out.returncode == 0 and out.stdout.strip() == "Allow"
+
+    return confirm
+
+
 class _QuietHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
+    max_connections = DEFAULT_MAX_CONNECTIONS
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._conn_slots = threading.BoundedSemaphore(self.max_connections)
+
+    def process_request(self, request, client_address):  # noqa: ANN001
+        # Cap concurrent connections (one thread each): slow or idle clients can't exhaust threads.
+        if not self._conn_slots.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._conn_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):  # noqa: ANN001
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._conn_slots.release()
 
     def handle_error(self, request, client_address):  # noqa: ANN001
         import sys
 
         exc = sys.exc_info()[1]
-        if isinstance(exc, (ConnectionResetError, BrokenPipeError, TimeoutError)):
-            return  # client closed a keep-alive connection: normal for remote MCP clients
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, TimeoutError, OSError)):
+            return  # client closed / timed out a keep-alive connection: normal for remote MCP clients
         super().handle_error(request, client_address)
 
 
@@ -293,6 +496,7 @@ class PhonerefMCPServer:
         port: int = 8787,
         token: str | None = None,
         *,
+        allow_no_auth: bool = False,
         backend: Any = None,
         backend_factory: Callable[[], Any] | None = None,
         make_backend: Callable[[], Any] | None = None,
@@ -304,14 +508,28 @@ class PhonerefMCPServer:
         max_steps_cap: int | None = None,
         max_sessions: int | None = None,
         confirm_destructive: bool | None = None,
+        confirm_mode: str | None = None,
+        local_confirmer: Callable[[str], bool] | None = None,
         allowed_origins: list[str] | None = None,
+        public_hosts: list[str] | None = None,
+        request_timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S,
+        max_connections: int = DEFAULT_MAX_CONNECTIONS,
+        transport_ttl_s: float = SESSION_IDLE_TTL_S,
         access_log: bool = False,
     ) -> None:
+        if not token:
+            if not allow_no_auth:
+                raise ValueError("refusing to start without a bearer token (pass allow_no_auth=True for loopback-only)")
+            if host not in ("127.0.0.1", "::1"):
+                raise ValueError(f"no-auth mode is loopback-only (127.0.0.1 or ::1), not {host!r}")
+            token = None
         self.host = host
         self._requested_port = port
         self.token = token
         self.backend_factory = backend_factory or make_backend
         self._backend_instance = backend
+        self._shared_backend: Any = None
+        self._backend_lock = threading.Lock()
         self.policy_fn = policy_fn
         self.policy_factory = policy_factory or make_policy
         self.record_path = record_path
@@ -324,14 +542,21 @@ class PhonerefMCPServer:
         if confirm_destructive is None:
             confirm_destructive = os.environ.get("PHONEREF_MCP_CONFIRM_DESTRUCTIVE", "1") != "0"
         self.confirm_destructive = confirm_destructive
+        confirm_mode = (confirm_mode or os.environ.get("PHONEREF_MCP_CONFIRM", "") or "remote").strip().lower()
+        if confirm_mode not in ("remote", "local"):
+            raise ValueError(f"PHONEREF_MCP_CONFIRM must be 'remote' or 'local', not {confirm_mode!r}")
+        self.confirm_mode = confirm_mode
+        self.local_confirmer = local_confirmer or osascript_confirmer(
+            _env_float("PHONEREF_MCP_CONFIRM_TIMEOUT_S", DEFAULT_LOCAL_CONFIRM_TIMEOUT_S))
         self.allowed_origins = [o.rstrip("/").lower() for o in (
             allowed_origins if allowed_origins is not None else _default_allowed_origins())]
+        self.public_hosts = [h.lower() for h in (public_hosts if public_hosts is not None else _default_public_hosts())]
+        self.transport_ttl_s = transport_ttl_s
         self.access_log = access_log
         self.sessions: dict[str, _Session] = {}
         self._sessions_lock = threading.Lock()
-        self._cancelled: set[str] = set()
-        # Transport sessions (Mcp-Session-Id) -> negotiated protocol version.
-        self.transport_sessions: dict[str, str] = {}
+        # Transport sessions (Mcp-Session-Id) -> [negotiated protocol version, last_seen].
+        self.transport_sessions: dict[str, list[Any]] = {}
         # One physical phone: never interleave two sessions' steps.
         self._device_lock = threading.Lock()
         server_self = self
@@ -339,15 +564,10 @@ class PhonerefMCPServer:
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
             server_version = "phoneref-mcp/" + SERVER_VERSION
+            timeout = request_timeout_s  # socket timeout: slow headers/bodies and idle keep-alives get dropped
 
             def log_message(self, format, *args):  # noqa: A002
                 pass
-
-            def do_OPTIONS(self):
-                # No CORS: browser pages are not supported clients. Answer cleanly instead of 501.
-                if self._read_body() is None:
-                    return
-                self._send_json(405, {"error": "method not allowed"}, {"Allow": "GET, POST, DELETE"})
 
             def log_request(self, code="-", size="-"):  # noqa: ANN001
                 # One line per request so a first remote connection can be debugged. Never logs
@@ -376,6 +596,19 @@ class PhonerefMCPServer:
             def _send_json(self, status: int, obj: Any, headers: dict[str, str] | None = None) -> None:
                 self._send(status, json.dumps(obj).encode("utf-8"), "application/json", headers)
 
+            def _reject(self, status: int, obj: Any, headers: dict[str, str] | None = None) -> None:
+                """Answer without trusting the body: drain at most the cap, then close the connection.
+
+                Closing (rather than keeping alive) means an unread body can never be parsed as the next
+                request on a pooled connection (cloudflared reuses origin connections across clients).
+                """
+                try:
+                    self._read_body()
+                except (_BodyError, OSError, ValueError):
+                    pass
+                self.close_connection = True
+                self._send_json(status, obj, {**(headers or {}), "Connection": "close"})
+
             def _send_rpc(self, obj: Any, headers: dict[str, str] | None = None) -> None:
                 """Answer a JSON-RPC request as JSON, or as a one-event SSE stream if the client only takes SSE."""
                 accept = self.headers.get("Accept", "").lower()
@@ -388,6 +621,22 @@ class PhonerefMCPServer:
             def _path(self) -> str:
                 return self.path.split("?", 1)[0]
 
+            def _host_ok(self) -> bool:
+                """DNS-rebinding guard: Host must be loopback (bound port) or a configured public hostname."""
+                raw = (self.headers.get("Host") or "").strip().lower()
+                if not raw:
+                    return False
+                m = re.fullmatch(r"\[([0-9a-f:]+)\](?::(\d+))?|([^:\[\]]+)(?::(\d+))?", raw)
+                if not m:
+                    return False
+                name = m.group(1) or m.group(3)
+                port = m.group(2) or m.group(4)
+                if name in LOOPBACK_HOSTS:
+                    return port is None or port == str(server_self.port)
+                if name in server_self.public_hosts:
+                    return port in (None, "443", "80")
+                return False
+
             def _origin_ok(self) -> bool:
                 origin = self.headers.get("Origin")
                 if not origin:
@@ -396,93 +645,104 @@ class PhonerefMCPServer:
                 if o in server_self.allowed_origins or "*" in server_self.allowed_origins:
                     return True
                 host = (urlparse(o).hostname or "")
-                return host in ("localhost", "127.0.0.1", "::1")
+                return host in LOOPBACK_HOSTS or (host in server_self.public_hosts and o.startswith("https://"))
 
             def _auth_ok(self) -> bool:
                 token = server_self.token
-                if not token:
-                    return True
-                auth = self.headers.get("Authorization", "")
-                return hmac.compare_digest(auth.encode("utf-8"), f"Bearer {token}".encode("utf-8"))
+                if token is None:
+                    return True  # explicit --no-auth, loopback-only (enforced in __init__)
+                scheme, _, cred = self.headers.get("Authorization", "").strip().partition(" ")
+                return scheme.lower() == "bearer" and hmac.compare_digest(
+                    cred.strip().encode("utf-8"), token.encode("utf-8"))
 
             def _guard(self) -> bool:
-                """Origin (403) then bearer auth (401). True means the request may proceed."""
+                """Host (421), Origin (403), bearer auth (401), all before the body is read."""
+                if not self._host_ok():
+                    self._reject(421, {"error": "misdirected request: unknown Host"})
+                    return False
                 if not self._origin_ok():
-                    self._send_json(403, {"error": "forbidden origin"})
+                    self._reject(403, {"error": "forbidden origin"})
                     return False
                 if not self._auth_ok():
-                    self._send_json(401, {"error": "unauthorized"},
-                                    {"WWW-Authenticate": 'Bearer realm="phoneref", error="invalid_token"'})
+                    self._reject(401, {"error": "unauthorized"},
+                                 {"WWW-Authenticate": 'Bearer realm="phoneref", error="invalid_token"'})
                     return False
                 return True
 
-            def _read_body(self) -> bytes | None:
-                """Read the whole request body before answering anything.
-
-                An early 401/403/404 that leaves the body unread corrupts the next request on a
-                keep-alive connection (cloudflared pools origin connections across clients), so every
-                route drains first. Returns None after answering 400/413 and closing the connection.
-                """
-                if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+            def _read_body(self, cap: int = MAX_BODY_BYTES) -> bytes:
+                """Read a request body of at most `cap` bytes. Raises _BodyError(400/413/501)."""
+                te = self.headers.get("Transfer-Encoding")
+                if te is not None:
+                    if te.strip().lower() != "chunked":
+                        raise _BodyError(501, "unsupported Transfer-Encoding")
                     chunks, total = [], 0
-                    try:
-                        while True:
-                            size = int(self.rfile.readline(64).split(b";", 1)[0].strip() or b"0", 16)
-                            if size == 0:
-                                while self.rfile.readline(1024) not in (b"\r\n", b"\n", b""):
-                                    pass  # trailers
-                                break
-                            total += size
-                            if total > MAX_BODY_BYTES:
-                                raise OverflowError
-                            chunks.append(self.rfile.read(size))
-                            self.rfile.readline(8)
-                    except OverflowError:
-                        self.close_connection = True
-                        self._send_json(413, _err(None, -32600, "payload too large"), {"Connection": "close"})
-                        return None
-                    except ValueError:
-                        self.close_connection = True
-                        self._send_json(400, _err(None, -32600, "bad chunked body"), {"Connection": "close"})
-                        return None
-                    return b"".join(chunks)
+                    while True:
+                        line = self.rfile.readline(66)
+                        if not line.endswith(b"\n"):
+                            raise _BodyError(400, "bad chunk size line")
+                        size_s = line.split(b";", 1)[0].strip()
+                        if not re.fullmatch(rb"[0-9A-Fa-f]{1,8}", size_s):
+                            raise _BodyError(400, "bad chunk size")
+                        size = int(size_s, 16)
+                        if size == 0:
+                            for _ in range(64):  # trailers, bounded
+                                if self.rfile.readline(1024) in (b"\r\n", b"\n", b""):
+                                    break
+                            else:
+                                raise _BodyError(400, "too many trailers")
+                            return b"".join(chunks)
+                        if size > cap - total:
+                            raise _BodyError(413, "payload too large")
+                        data = self.rfile.read(size)
+                        if len(data) != size:
+                            raise _BodyError(400, "truncated chunk")
+                        total += size
+                        chunks.append(data)
+                        if self.rfile.readline(3) not in (b"\r\n", b"\n"):
+                            raise _BodyError(400, "bad chunk terminator")
+                raw = (self.headers.get("Content-Length") or "0").strip()
+                if not re.fullmatch(r"\d{1,12}", raw):
+                    raise _BodyError(400, "invalid Content-Length")
+                length = int(raw)
+                if length > cap:
+                    raise _BodyError(413, "payload too large")
+                data = self.rfile.read(length) if length else b""
+                if len(data) != length:
+                    raise _BodyError(400, "truncated body")
+                return data
+
+            def _body_or_reject(self) -> bytes | None:
                 try:
-                    length = int(self.headers.get("Content-Length") or 0)
-                except ValueError:
-                    length = -1
-                if length < 0:
+                    return self._read_body()
+                except _BodyError as exc:
                     self.close_connection = True
-                    self._send_json(400, _err(None, -32600, "invalid Content-Length"), {"Connection": "close"})
+                    self._send_json(exc.status, _err(None, -32600, exc.message), {"Connection": "close"})
                     return None
-                if length > MAX_BODY_BYTES:
-                    self.close_connection = True
-                    self._send_json(413, _err(None, -32600, "payload too large"), {"Connection": "close"})
-                    return None
-                return self.rfile.read(length) if length else b""
 
             # -- routes --------------------------------------------------
+            def do_OPTIONS(self):
+                # No CORS: browser pages are not supported clients. Answer cleanly instead of 501.
+                self._reject(405, {"error": "method not allowed"}, {"Allow": "GET, POST, DELETE"})
+
             def do_GET(self):
-                if self._read_body() is None:
-                    return
                 path = self._path()
                 if path == "/health":
-                    self._send_json(200, {"status": "ok"})
+                    if self._body_or_reject() is not None:
+                        self._send_json(200, {"status": "ok"})
                     return
-                if path == "/mcp":
-                    if not self._guard():
-                        return
-                    # No server-initiated SSE stream: spec allows 405 here.
-                    self._send_json(405, {"error": "method not allowed"}, {"Allow": "POST, DELETE"})
+                if path != "/mcp":
+                    self._reject(404, {"error": "not found"})
                     return
-                self._send_json(404, {"error": "not found"})
+                if not self._guard() or self._body_or_reject() is None:
+                    return
+                # No server-initiated SSE stream: spec allows 405 here.
+                self._send_json(405, {"error": "method not allowed"}, {"Allow": "POST, DELETE"})
 
             def do_DELETE(self):
-                if self._read_body() is None:
-                    return
                 if self._path() != "/mcp":
-                    self._send_json(404, {"error": "not found"})
+                    self._reject(404, {"error": "not found"})
                     return
-                if not self._guard():
+                if not self._guard() or self._body_or_reject() is None:
                     return
                 sid = self.headers.get("Mcp-Session-Id")
                 if not sid:
@@ -496,17 +756,18 @@ class PhonerefMCPServer:
                 self._send(200)
 
             def do_POST(self):
-                raw = self._read_body()
-                if raw is None:
-                    return
                 path = self._path()
                 if path == "/health":
-                    self._send_json(200, {"status": "ok"})
+                    if self._body_or_reject() is not None:
+                        self._send_json(200, {"status": "ok"})
                     return
                 if path != "/mcp":
-                    self._send_json(404, {"error": "not found"})
+                    self._reject(404, {"error": "not found"})
                     return
                 if not self._guard():
+                    return
+                raw = self._body_or_reject()
+                if raw is None:
                     return
                 ctype = self.headers.get("Content-Type", "")
                 if ctype and "json" not in ctype.lower():
@@ -526,8 +787,8 @@ class PhonerefMCPServer:
                 hdr_version = self.headers.get("MCP-Protocol-Version")
                 first = payload[0] if isinstance(payload, list) and payload else payload
                 is_init = isinstance(first, dict) and first.get("method") == "initialize"
+                req_id = first.get("id") if isinstance(first, dict) else None
                 if hdr_version and hdr_version not in SUPPORTED_PROTOCOL_VERSIONS and not is_init:
-                    req_id = first.get("id") if isinstance(first, dict) else None
                     self._send_json(400, _err(req_id, UNSUPPORTED_PROTOCOL_VERSION,
                                               f"unsupported protocol version {hdr_version}",
                                               {"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": hdr_version}))
@@ -535,22 +796,38 @@ class PhonerefMCPServer:
 
                 # Transport session: optional for us, but an unknown/terminated id MUST get 404.
                 sid = self.headers.get("Mcp-Session-Id")
+                negotiated = None
                 if sid and not is_init:
-                    with server_self._sessions_lock:
-                        known = sid in server_self.transport_sessions
-                    if not known:
+                    negotiated = server_self._touch_transport(sid)
+                    if negotiated is None:
                         self._send_json(404, _err(None, -32001, "session not found; re-initialize"))
                         return
+                    if hdr_version and hdr_version != negotiated:
+                        self._send_json(400, _err(req_id, -32600,
+                                                  f"MCP-Protocol-Version {hdr_version} does not match the "
+                                                  f"negotiated version {negotiated}"))
+                        return
 
-                if isinstance(payload, list):  # JSON-RPC batch (2025-03-26 only; tolerated)
+                if isinstance(payload, list):  # JSON-RPC batch: 2025-03-26 only
                     if not payload:
                         self._send_json(400, _err(None, -32600, "empty batch"))
                         return
-                    results = [r for r in (server_self._handle(item)[0] for item in payload) if r is not None]
-                    if not results:
-                        self._send(202)
+                    version = negotiated or hdr_version or (
+                        first.get("params", {}).get("protocolVersion") if is_init and isinstance(first.get("params"), dict) else None
+                    ) or LATEST_PROTOCOL_VERSION
+                    if str(version) >= BATCHLESS_PROTOCOL:
+                        self._send_json(400, _err(None, -32600, f"JSON-RPC batches are not supported in protocol {version}"))
                         return
-                    self._send_rpc(results)
+                    results, batch_headers = [], {}
+                    for item in payload:
+                        r, h = server_self._handle(item)
+                        batch_headers.update(h)
+                        if r is not None:
+                            results.append(r)
+                    if not results:
+                        self._send(202, headers=batch_headers)
+                        return
+                    self._send_rpc(results, batch_headers)
                     return
                 result, extra_headers = server_self._handle(payload)
                 if result is None:  # notification or client response: 202, no body
@@ -559,7 +836,9 @@ class PhonerefMCPServer:
                 self._send_rpc(result, extra_headers)
 
         self._httpd = _QuietHTTPServer((host, port), Handler)
+        self._httpd._conn_slots = threading.BoundedSemaphore(max(1, max_connections))
         self._thread: threading.Thread | None = None
+        self._serving = False
         # Expose actual bound address.
         self.port = self._httpd.server_address[1]
         self.host = self._httpd.server_address[0]
@@ -580,16 +859,21 @@ class PhonerefMCPServer:
         return self
 
     def serve_forever(self) -> None:
+        self._serving = True
         try:
             self._httpd.serve_forever()
         finally:
             self.shutdown()
 
     def shutdown(self) -> None:
-        try:
-            self._httpd.shutdown()
-        except Exception:
-            pass
+        for s in list(self.sessions.values()):
+            s.cancel.set()
+        if self._thread is not None or self._serving:  # BaseServer.shutdown() hangs if never served
+            try:
+                self._httpd.shutdown()
+            except Exception:
+                pass
+        self._serving = False
         try:
             self._httpd.server_close()
         except Exception:
@@ -597,6 +881,7 @@ class PhonerefMCPServer:
         if self._thread is not None:
             self._thread.join(timeout=5)
             self._thread = None
+        self._close_backend()
 
     close = shutdown
     stop = shutdown
@@ -608,12 +893,25 @@ class PhonerefMCPServer:
         self.shutdown()
 
     # ------------------------------------------------------------------
-    def _make_backend(self):
+    def _backend(self):
+        """The one backend for the device, created on first use and shared by every session."""
         if self._backend_instance is not None:
             return self._backend_instance
-        if self.backend_factory is not None:
-            return self.backend_factory()
-        return _default_backend_factory()
+        with self._backend_lock:
+            if self._shared_backend is None:
+                factory = self.backend_factory or _default_backend_factory
+                self._shared_backend = factory()
+            return self._shared_backend
+
+    def _close_backend(self) -> None:
+        with self._backend_lock:
+            backend, self._shared_backend = self._shared_backend, None
+        close = getattr(backend, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
 
     def _make_policy(self, task: str):
         if self.policy_factory is not None:
@@ -632,6 +930,26 @@ class PhonerefMCPServer:
         return SafetyGate(policy) if self.confirm_destructive else policy
 
     # ------------------------------------------------------------------
+    def _purge_transport(self, now: float) -> None:
+        """Caller holds _sessions_lock."""
+        ts = self.transport_sessions
+        for sid, (_v, seen) in list(ts.items()):
+            if now - seen > self.transport_ttl_s:
+                del ts[sid]
+        if len(ts) >= MAX_TRANSPORT_SESSIONS:  # evict least recently used
+            for sid, _ in sorted(ts.items(), key=lambda kv: kv[1][1])[: len(ts) - MAX_TRANSPORT_SESSIONS + 1]:
+                del ts[sid]
+
+    def _touch_transport(self, sid: str) -> str | None:
+        now = time.monotonic()
+        with self._sessions_lock:
+            self._purge_transport(now)
+            entry = self.transport_sessions.get(sid)
+            if entry is None:
+                return None
+            entry[1] = now
+            return entry[0]
+
     def _handle(self, payload: Any) -> tuple[dict[str, Any] | None, dict[str, str]]:
         """Return (JSON-RPC response or None for notifications/responses, extra HTTP headers)."""
         if not isinstance(payload, dict) or payload.get("jsonrpc") != "2.0":
@@ -654,8 +972,10 @@ class PhonerefMCPServer:
                 requested = params.get("protocolVersion")
                 version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else LATEST_PROTOCOL_VERSION
                 sid = uuid.uuid4().hex
+                now = time.monotonic()
                 with self._sessions_lock:
-                    self.transport_sessions[sid] = version
+                    self._purge_transport(now)
+                    self.transport_sessions[sid] = [version, now]
                 headers["Mcp-Session-Id"] = sid
                 result: Any = {
                     "protocolVersion": version,
@@ -663,8 +983,9 @@ class PhonerefMCPServer:
                     "serverInfo": {"name": "phoneref", "title": "phoneref iPhone control", "version": SERVER_VERSION},
                     "instructions": (
                         "Drive the user's iPhone with iphone_do. When a result has status waiting_for_user, ask the "
-                        "user the question and pass their answer to iphone_reply. When it has status running, call "
-                        "iphone_status to continue."
+                        "user the question and pass their answer to iphone_reply. A confirmation (confirmation: true) "
+                        "is approved only by iphone_reply with confirm: true and its confirmation_id, after the user "
+                        "agreed. When it has status running, call iphone_status to continue."
                     ),
                 }
             elif method == "server/discover":
@@ -702,7 +1023,7 @@ class PhonerefMCPServer:
             else:
                 payload = self._iphone_cancel(args)
         except _ToolError as exc:
-            msg = {"error": str(exc)}
+            msg = {"error": str(exc), **exc.data}
             return {"content": [{"type": "text", "text": json.dumps(msg)}], "structuredContent": msg, "isError": True}
         return {"content": [{"type": "text", "text": json.dumps(payload)}], "structuredContent": payload, "isError": False}
 
@@ -711,21 +1032,36 @@ class PhonerefMCPServer:
     def _steps_payload(steps: list[StepRecord]) -> list[dict[str, Any]]:
         return [s.to_dict() for s in steps]
 
-    def _result_payload(self, session: _Session, result: EpisodeResult, new_from: int) -> dict[str, Any]:
-        steps = self._steps_payload(result.steps[new_from:])
-        base: dict[str, Any] = {
+    def _base_payload(self, session: _Session, new_from: int) -> dict[str, Any]:
+        return {
             "session_id": session.session_id,
-            "steps": steps,
-            "total_steps": len(result.steps),
+            "steps": self._steps_payload(session.state.steps[new_from:]),
+            "total_steps": len(session.state.steps),
             "max_steps": session.state.max_steps,
             "last_screen": session.state.snapshot.screen if session.state.snapshot else "",
         }
+
+    def _result_payload(self, session: _Session, result: EpisodeResult, new_from: int) -> dict[str, Any]:
+        base = self._base_payload(session, new_from)
+        if session.cancel.is_set() and session.status != "completed":
+            session.status = "cancelled"
+            return {**base, "status": "cancelled", "summary": "cancelled"}
         if result.waiting_for_user:
             session.status = "waiting_for_user"
             session.pending_question = result.pending_question
-            session.confirmation = result.pending_question.startswith("Safety check:")
-            return {**base, "status": "waiting_for_user", "question": result.pending_question,
-                    "confirmation": session.confirmation}
+            session.confirmation = bool(session.gate and session.gate.pending)
+            out = {**base, "status": "waiting_for_user", "question": result.pending_question,
+                   "confirmation": session.confirmation}
+            if session.confirmation:
+                if self.confirm_mode == "local":
+                    out["approval"] = "local"
+                    out["next"] = ("this action can only be approved on the host Mac: call iphone_reply with this "
+                                   "session_id and a native dialog will ask there")
+                else:
+                    out["confirmation_id"] = session.gate.confirmation_id  # type: ignore[union-attr]
+                    out["next"] = ("ask the user; if they agree call iphone_reply with confirm: true and this "
+                                   "confirmation_id, otherwise with confirm: false")
+            return out
         if result.paused:
             session.status = "running"
             return {**base, "status": "running", "summary": result.summary,
@@ -736,17 +1072,34 @@ class PhonerefMCPServer:
         session.status = "failed"
         return {**base, "status": "failed", "summary": result.summary, "loop_detected": result.loop_detected}
 
-    def _advance(self, session: _Session) -> dict[str, Any]:
-        """Run the session for one time budget. Caller holds session.lock."""
+    def _deadline(self) -> float:
+        return time.monotonic() + (self.step_budget_s if self.step_budget_s > 0 else 30.0)
+
+    def _advance(self, session: _Session, deadline: float | None = None) -> dict[str, Any]:
+        """Run the session until `deadline` (lock wait included). Caller holds session.lock."""
         start = len(session.state.steps)
-        session.state.deadline = time.monotonic() + self.step_budget_s if self.step_budget_s > 0 else None
+        deadline = deadline if deadline is not None else self._deadline()
+        session.state.deadline = deadline if self.step_budget_s > 0 else None
+        if not self._device_lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            session.last_seen = time.monotonic()
+            return {**self._base_payload(session, start), "status": session.status,
+                    "note": "the phone is still finishing another call; call iphone_status to continue"}
         try:
-            with self._device_lock:
-                result = _run_state(session.state)
+            # Always act on the current screen: it may have changed while the session was waiting.
+            session.state.snapshot = None
+            result = _run_state(session.state)
+        except _SessionCancelled:
+            session.status = "cancelled"
+            return {**self._base_payload(session, start), "status": "cancelled", "summary": "cancelled"}
         except PolicyTransportError as exc:
             session.status = "running"  # transient: the same session can be resumed with iphone_status
-            raise _ToolError(f"model endpoint error (retry with iphone_status): {exc}")
+            raise _ToolError(f"model endpoint error (retry with iphone_status): {exc}",
+                             session_id=session.session_id, status="running")
+        except Exception as exc:  # noqa: BLE001
+            session.status = "failed"
+            raise _ToolError(f"internal error: {exc}", session_id=session.session_id, status="failed")
         finally:
+            self._device_lock.release()
             session.last_seen = time.monotonic()
         session.result = result
         payload = self._result_payload(session, result, start)
@@ -763,21 +1116,29 @@ class PhonerefMCPServer:
             raise _RPCError(-32602, f"{tool} requires 'session_id'")
         with self._sessions_lock:
             session = self.sessions.get(session_id)
-            cancelled = session_id in self._cancelled
-        if session is None or cancelled:
-            raise _ToolError(f"unknown or cancelled session: {session_id}")
+        if session is None or session.status == "cancelled" or session.cancel.is_set():
+            raise _ToolError(f"unknown or cancelled session: {session_id}", session_id=session_id)
         return session
 
     def _purge_sessions(self) -> None:
+        """Caller holds _sessions_lock."""
         now = time.monotonic()
-        with self._sessions_lock:
-            for sid, s in list(self.sessions.items()):
-                if now - s.last_seen > SESSION_IDLE_TTL_S or (
-                    s.status in ("completed", "failed") and now - s.last_seen > 60
-                ):
-                    self.sessions.pop(sid, None)
+        for sid, s in list(self.sessions.items()):
+            idle = now - s.last_seen
+            if (s.status in FINISHED or s.cancel.is_set()) and idle > 60:
+                self.sessions.pop(sid, None)
+            elif idle > SESSION_IDLE_TTL_S and not s.lock.locked():
+                s.cancel.set()
+                s.status = "cancelled"
+                self.sessions.pop(sid, None)
+
+    def _lock_session(self, session: _Session) -> None:
+        if not session.lock.acquire(timeout=self.step_budget_s + 5 if self.step_budget_s > 0 else 30):
+            raise _ToolError("another call is driving this session; try iphone_status again shortly",
+                             session_id=session.session_id, status=session.status)
 
     def _iphone_do(self, args: dict[str, Any]) -> dict[str, Any]:
+        deadline = self._deadline()
         task = args.get("task")
         if not isinstance(task, str) or not task.strip():
             raise _RPCError(-32602, "iphone_do requires non-empty 'task'")
@@ -787,45 +1148,80 @@ class PhonerefMCPServer:
         except Exception:
             raise _RPCError(-32602, "max_steps must be an integer")
         max_steps = max(1, min(max_steps, self.max_steps_cap))
-        self._purge_sessions()
-        with self._sessions_lock:
-            active = sum(1 for s in self.sessions.values() if s.status in ("running", "waiting_for_user"))
-        if active >= self.max_sessions:
-            raise _ToolError(f"too many open sessions ({active}); cancel one with iphone_cancel first")
-        session_id = uuid.uuid4().hex
-        backend = self._make_backend()
         policy = self._make_policy(task)
-        state = _RunnerState(backend=backend, task=task, policy_fn=policy, max_steps=max_steps)
-        session = _Session(session_id=session_id, task=task, state=state)
-        with self._sessions_lock:
+        gate = policy if isinstance(policy, SafetyGate) else None
+        session_id = uuid.uuid4().hex
+        backend = self._backend()
+        with self._sessions_lock:  # busy check, cap and insert are one atomic step
+            self._purge_sessions()
+            active = [s for s in self.sessions.values() if s.active]
+            if active:
+                busy = active[0]
+                raise _ToolError(
+                    f"phone busy: session {busy.session_id} is {busy.status}; continue it (iphone_status / "
+                    "iphone_reply) or cancel it with iphone_cancel first",
+                    busy=True, active_session_id=busy.session_id, active_status=busy.status)
+            if len(self.sessions) >= max(1, self.max_sessions):
+                raise _ToolError(f"too many open sessions ({len(self.sessions)}); try again in a minute")
+            cancel = threading.Event()
+            state = _RunnerState(backend=backend, task=task, policy_fn=_Cancellable(policy, cancel),
+                                 max_steps=max_steps)
+            session = _Session(session_id=session_id, task=task, state=state, gate=gate, cancel=cancel)
             self.sessions[session_id] = session
-        with session.lock:
-            return self._advance(session)
+            session.lock.acquire()  # nobody else can see the session before its first run starts
+        try:
+            return self._advance(session, deadline)
+        finally:
+            session.lock.release()
 
     def _iphone_reply(self, args: dict[str, Any]) -> dict[str, Any]:
         session = self._get_session(args, "iphone_reply")
-        reply = args.get("reply", "")
-        if not isinstance(reply, str):
-            reply = json.dumps(reply)
-        with session.lock:
-            if session.status != "waiting_for_user":
+        self._lock_session(session)
+        try:
+            if session.status != "waiting_for_user" or session.cancel.is_set():
                 hint = " (use iphone_status to continue it)" if session.status == "running" else ""
-                raise _ToolError(f"session {session.session_id} is not waiting for the user: {session.status}{hint}")
-            # Feed the reply into the last ask_user observation for the policy.
+                raise _ToolError(f"session {session.session_id} is not waiting for the user: {session.status}{hint}",
+                                 session_id=session.session_id, status=session.status)
+            if session.confirmation and session.gate is not None and session.gate.pending:
+                if self.confirm_mode == "local":
+                    # Only the human at the host Mac can approve; remote confirm is ignored.
+                    try:
+                        approved = bool(self.local_confirmer(
+                            f"The phone agent wants to {session.gate.pending['what']}.\n\nTask: {session.task[:200]}"))
+                    except Exception:  # noqa: BLE001
+                        approved = False
+                else:
+                    cid = args.get("confirmation_id")
+                    approved = (args.get("confirm") is True and isinstance(cid, str)
+                                and hmac.compare_digest(cid.encode(), session.gate.confirmation_id.encode()))
+                session.gate.decision = approved
+                observation = "USER_REPLY: approved" if approved else "USER_REPLY: declined; do not do that"
+            else:
+                reply = args.get("reply")
+                if reply is None:
+                    raise _ToolError("iphone_reply needs 'reply' with the user's answer",
+                                     session_id=session.session_id, status=session.status)
+                if not isinstance(reply, str):
+                    reply = json.dumps(reply)
+                observation = f"USER_REPLY: {reply}"
+            # Feed the answer into the last ask_user observation for the policy.
             if session.state.steps and session.state.steps[-1].asked_user:
-                session.state.steps[-1].observation = f"USER_REPLY: {reply}"
+                session.state.steps[-1].observation = observation
             return self._advance(session)
+        finally:
+            session.lock.release()
 
     def _iphone_status(self, args: dict[str, Any]) -> dict[str, Any]:
+        deadline = self._deadline()
         session = self._get_session(args, "iphone_status")
-        if not session.lock.acquire(timeout=self.step_budget_s + 5 if self.step_budget_s > 0 else 30):
-            return {"session_id": session.session_id, "status": "running", "steps": [],
+        if not session.lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            return {"session_id": session.session_id, "status": session.status, "steps": [],
                     "total_steps": len(session.state.steps), "note": "another call is driving this session"}
         try:
             if session.status == "running":
-                return self._advance(session)
+                return self._advance(session, deadline)
             if session.result is None:
-                raise _ToolError(f"session {session.session_id} has no result yet")
+                raise _ToolError(f"session {session.session_id} has no result yet", session_id=session.session_id)
             return self._result_payload(session, session.result, len(session.result.steps))
         finally:
             session.lock.release()
@@ -835,12 +1231,19 @@ class PhonerefMCPServer:
         if not isinstance(session_id, str) or not session_id:
             raise _RPCError(-32602, "iphone_cancel requires 'session_id'")
         with self._sessions_lock:
-            session = self.sessions.pop(session_id, None)
-            if session is not None:
-                session.status = "cancelled"
-                self._cancelled.add(session_id)
+            session = self.sessions.get(session_id)
         if session is None:
-            raise _ToolError(f"unknown session: {session_id}")
+            raise _ToolError(f"unknown session: {session_id}", session_id=session_id)
+        if session.status in ("completed", "failed"):
+            return {"session_id": session_id, "status": session.status, "cancelled": False}
+        session.cancel.set()  # a run in flight stops before its next step
+        if session.lock.acquire(timeout=self.step_budget_s + 5 if self.step_budget_s > 0 else 30):
+            try:
+                if session.status != "completed":
+                    session.status = "cancelled"
+                session.last_seen = time.monotonic()
+            finally:
+                session.lock.release()
         return {"session_id": session_id, "status": "cancelled", "cancelled": True}
 
 

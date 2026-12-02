@@ -306,7 +306,8 @@ class TestMCPOpenAIPolicy(unittest.TestCase):
             def serve_forever(self):
                 pass
 
-        with mock.patch("phoneref.mcp_server.PhonerefMCPServer", FakeServer), mock.patch("phoneref.chat.OpenAICompatPolicy", _FakeOpenAICompatPolicy):
+        with mock.patch("phoneref.mcp_server.PhonerefMCPServer", FakeServer), mock.patch("phoneref.chat.OpenAICompatPolicy", _FakeOpenAICompatPolicy), \
+                mock.patch.dict("os.environ", {"PHONEREF_MCP_TOKEN": "x" * 32}):
             code = main(["mcp", "--policy", "openai", "--base-url", "https://example.invalid/v1", "--model", "mock", "--api-key-env", "MY_KEY"])
         self.assertEqual(code, 0)
         self.assertIn("policy_factory", captured)
