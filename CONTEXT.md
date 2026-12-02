@@ -48,7 +48,7 @@
 6. Push `competition/submission.yaml` and `SUBMISSION.md` to public Halo competition fork
 
 ## Team & Credits (as of Dec 2, 2026)
-- **Dec 2:** all partner credits received except **Modal** (still waiting; Modal is slow). Lines below are the Dec 1 snapshot.
+- **Dec 2:** partner credits received except **Modal** (still waiting) and **NVIDIA Brev** (opens Dec 3, applying then). Nebius Token Factory and Baseten give model-API calls only, no raw GPU, so training GPUs come only from Modal or Brev. Lines below are the Dec 1 snapshot.
 - **Teams:** 2 people (credits poolable; Modal workspace `gshost1`).
 - **In:** OpenRouter ($15), Firecrawl (11,000 credits), Meta (100), OpenAI (100).
 - **Redeem soon:** Mistral $100 + 2 months Vibe (**redeem by Dec 3**).
