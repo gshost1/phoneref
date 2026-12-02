@@ -5,7 +5,8 @@
 
 ## Day 1–2: Unblock Halo, Credits & Real iPhone Capture (Dec 1–2)
 - [x] **(George)** Redeem Mistral $100 + 2 months Vibe before **Dec 3** (done Dec 1)
-- [ ] **(George)** Pool Modal ($200 × 2) into workspace `gshost1`; track Nebius (Dec 2), NVIDIA Brev (Dec 3), Baseten, White Circle ($500 Discord ticket), and Lovable EUR fix
+- [x] **(George)** All partner credits except Modal received (Dec 2)
+- [ ] **(George)** Modal ($200 × 2, pool into workspace `gshost1`): still waiting on Modal as of Dec 2. If not in by Dec 3, run the smoke test on Brev instead
 - [x] **(George)** Create shared GitHub repo (`gshost1/phoneref`, issues `#1–#8`)
 - [ ] **(George)** Run Halo `competition/setup.sh` (creates private `halo-private` + public fork, installs the competition GitHub app: needs you in the browser)
 - [x] **(George)** Inspect Halo repo (`competition/submission.yaml`, `setup.sh`, `agent-docs/models/inkling2.md`, `examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml`, and confirmed `async-grpo` supports custom native-tool-use/MCP environments)
