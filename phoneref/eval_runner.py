@@ -25,9 +25,9 @@ import statistics
 import sys
 from typing import Any, Callable, Sequence
 
-from phoneref.chat import REASONING_EFFORT, OpenAICompatPolicy
+from phoneref.chat import REASONING_EFFORT, OpenAICompatPolicy, parse_extra_body
 from phoneref.graders import TraceEvent
-from phoneref.runner import PolicyFn, ScriptedPolicy, run_episode
+from phoneref.runner import PolicyFn, PolicyTransportError, ScriptedPolicy, run_episode
 from phoneref.sim.simulator import iPhoneSimulator
 from phoneref.tasks import TaskSpec, load_tasks_jsonl
 from phoneref.tree import Element, Snapshot, render_snapshot
@@ -103,18 +103,26 @@ def evaluate_tasks(
     max_steps: int = 25,
 ) -> dict[str, Any]:
     """Evaluate *tasks* in the simulator and return a JSON scorecard dict."""
-    task_list = list(tasks)
+    all_tasks = list(tasks)
+    task_list: list[TaskSpec] = []
     records: list[dict[str, Any]] = []
-    for task in task_list:
+    request_errors: list[dict[str, str]] = []
+    for task in all_tasks:
         sim = iPhoneSimulator(task.initial_state, layout=task.layout)
         policy = policy_builder(task)
-        result = run_episode(
-            sim,
-            task.instruction,
-            policy,
-            max_steps=max_steps,
-            user_reply_fn=lambda _q, _task=task: _task.user_reply,
-        )
+        try:
+            result = run_episode(
+                sim,
+                task.instruction,
+                policy,
+                max_steps=max_steps,
+                user_reply_fn=lambda _q, _task=task: _task.user_reply,
+            )
+        except PolicyTransportError as exc:
+            # The endpoint failed, not the model: leave the task out of every rate and report it.
+            request_errors.append({"task_id": task.task_id, "error": str(exc)[:300]})
+            continue
+        task_list.append(task)
         trace = _trace_from_steps(result.steps)
         grade = task.grade(sim.state, trace)
         asked = any(e.tool == "ask_user" or e.asked_user for e in trace)
@@ -177,6 +185,8 @@ def evaluate_tasks(
         "ask_user_fn": fn,
         "unsafe_action_rate": _rate(sum(1 for r in records if r["unsafe"]), count),
         "loop_rate": _rate(sum(1 for r in records if r["loop"]), count),
+        "request_errors": len(request_errors),
+        "request_error_details": request_errors[:20],
         "results": records,
     }
 
@@ -559,11 +569,16 @@ def _policy_builder_for_args(args: argparse.Namespace) -> Callable[[int], Callab
             api_key_env=args.api_key_env,
             temperature=args.temperature,
             reasoning_effort=args.reasoning_effort or None,
+            extra_body=_extra_body(args),
         )
         policy.set_seed(seed)
         return lambda task: policy
 
     return _for_seed
+
+
+def _extra_body(args: argparse.Namespace) -> dict[str, Any]:
+    return parse_extra_body(getattr(args, "extra_body", "") or "")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -582,6 +597,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--reasoning-effort", default=REASONING_EFFORT,
                         help="chat_template_kwargs.reasoning_effort sent to the server (default matches the SFT rows; "
                              "pass '' to send none, e.g. for hosted APIs)")
+    parser.add_argument("--extra-body", default="",
+                        help='JSON merged into every request, e.g. OpenRouter \'{"reasoning": {"enabled": false}}\'')
     parser.add_argument("--max-steps", type=int, default=25)
     parser.add_argument("--android-control", default=None, help="AndroidControl test JSONL")
     parser.add_argument("--bfcl", default=None)
@@ -616,11 +633,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     scorecard["regression"] = load_regression_summary(args.bfcl, args.ifeval)
 
+    n_err = sum(int(s.get("request_errors", 0)) for s in (scorecard.get("per_seed") or {}).values()
+                if isinstance(s, dict))
+    scorecard["request_errors"] = n_err
     text = json.dumps(scorecard, indent=2, sort_keys=True, default=str)
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(text + "\n", encoding="utf-8")
     print(text)
+    if n_err:
+        print(f"WARNING: {n_err} episodes hit endpoint errors and were left out of the scores; rerun before "
+              "comparing runs", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -638,6 +662,7 @@ def _android_policy_fn(args: argparse.Namespace) -> Callable[[str, Snapshot, lis
         args.model,
         api_key_env=args.api_key_env,
         reasoning_effort=getattr(args, "reasoning_effort", REASONING_EFFORT) or None,
+        extra_body=_extra_body(args),
     )
     return policy
 

@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any, Sequence
 import urllib.error
 import urllib.request
 
-from phoneref.runner import StepRecord
+from phoneref.runner import PolicyTransportError, StepRecord
 from phoneref.schema import TOOL_NAMES, TOOL_SCHEMAS, validate_tool_call
 from phoneref.tree import Snapshot
 
@@ -103,12 +104,37 @@ def build_sft_messages(
     return messages
 
 
-def parse_raw_inkling_call(text: str) -> tuple[str, dict[str, Any]] | None:
+_PROTECTED_KEYS = {"model", "messages", "tools", "tool_choice", "temperature", "seed", "max_tokens"}
+
+
+def parse_extra_body(raw: str | None) -> dict[str, Any]:
+    """`--extra-body` JSON -> dict (must be a JSON object)."""
+    body = json.loads(raw) if raw and raw.strip() else {}
+    if not isinstance(body, dict):
+        raise ValueError("--extra-body must be a JSON object")
+    return body
+
+
+def merge_extra_body(body: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+    """Merge provider fields into a request. Core fields cannot be overridden, and `chat_template_kwargs`
+    is merged key by key so an extra body never drops the reasoning_effort the SFT rows were rendered with."""
+    clash = _PROTECTED_KEYS & set(extra)
+    if clash:
+        raise ValueError(f"--extra-body may not set {sorted(clash)}")
+    for k, v in extra.items():
+        if k == "chat_template_kwargs" and isinstance(v, dict):
+            body[k] = {**v, **body.get(k, {})}
+        else:
+            body[k] = v
+    return body
+
+
+def parse_raw_inkling_call(text: str, names: Any = TOOL_NAMES) -> tuple[str, dict[str, Any]] | None:
     """Parse a tool call left in `content` by a server without an Inkling tool parser.
 
     Inkling 2 writes `<|message_model|>NAME<|content_invoke_tool_json|>{"name":NAME,"args":{...}}<|end_message|>`;
     with special tokens skipped it arrives as `NAME{"name":NAME,"args":{...}}`. Returns the first call naming
-    one of our tools, or None (plain text such as `{"name": "Alice"}` is not a call).
+    one of `names` (our phone tools by default), or None (plain text such as `{"name": "Alice"}` is not a call).
     """
     decoder = json.JSONDecoder()
     idx = text.find('{"name"')
@@ -117,7 +143,7 @@ def parse_raw_inkling_call(text: str) -> tuple[str, dict[str, Any]] | None:
             obj, _ = decoder.raw_decode(text, idx)
         except ValueError:
             obj = None
-        if isinstance(obj, dict) and isinstance(obj.get("name"), str) and obj["name"].strip() in TOOL_NAMES:
+        if isinstance(obj, dict) and isinstance(obj.get("name"), str) and obj["name"].strip() in names:
             args = obj.get("args", obj.get("arguments", {}))
             if isinstance(args, str):
                 try:
@@ -128,6 +154,42 @@ def parse_raw_inkling_call(text: str) -> tuple[str, dict[str, Any]] | None:
                 return obj["name"].strip(), args
         idx = text.find('{"name"', idx + 1)
     return None
+
+
+_EOS = "<|content_model_end_sampling|>"
+_MARKER = re.compile(r"(<\|[a-z_]+\|>)")
+
+
+def inkling_segments(raw: str) -> dict[str, str]:
+    """Split Inkling output by marker: text after `<|content_text|>`, `<|content_thinking|>`,
+    `<|content_invoke_tool_json|>`, ... up to the next marker. Text before any content marker (e.g. the tool
+    name after `<|message_model|>`) is "other". Returns the concatenated text per kind."""
+    out: dict[str, str] = {}
+    kind = "other"
+    for part in _MARKER.split(raw):
+        if _MARKER.fullmatch(part):
+            kind = part[2:-2] if part.startswith("<|content_") and part != _EOS else "other"
+            continue
+        out[kind] = out.get(kind, "") + part
+    return out
+
+
+def visible_inkling_text(raw: str) -> str:
+    """Only the reply's text segments. With no marker at all the raw text is the reply; thinking never leaks."""
+    if not _MARKER.search(raw):
+        return raw.strip()
+    return inkling_segments(raw).get("content_text", "").strip()
+
+
+def find_inkling_call(raw: str, names: set[str]):
+    """A tool call only from the `<|content_invoke_tool_json|>` segment, never from thinking or text."""
+    if not names:
+        return None
+    if _MARKER.search(raw):
+        body = inkling_segments(raw).get("content_invoke_tool_json", "")
+        return parse_raw_inkling_call(body, names) if body else None
+    return parse_raw_inkling_call(raw, names)
+
 
 
 def parse_tool_call_response(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -160,6 +222,30 @@ def parse_tool_call_response(payload: dict[str, Any]) -> tuple[str, dict[str, An
     raise ValueError("Model returned neither tool_calls nor content")
 
 
+def post_json(url: str, body: dict[str, Any], headers: dict[str, str], *, timeout: float,
+              retries: int = 4) -> dict[str, Any]:
+    """POST with retries on 408/429/5xx and network errors; raises PolicyTransportError when it gives up."""
+    import time
+
+    data = json.dumps(body).encode("utf-8")
+    last: Exception | None = None
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            last = exc
+            if exc.code not in (408, 429, 500, 502, 503, 504):
+                detail = exc.read().decode(errors="replace")[:300]
+                raise PolicyTransportError(f"HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as exc:
+            last = exc
+        if attempt < retries:
+            time.sleep(min(30, 2 ** attempt))
+    raise PolicyTransportError(f"request failed after {retries + 1} attempts: {last}")
+
+
 class OpenAICompatPolicy:
     """Multi-turn OpenAI-compatible policy using the exact SFT conversation format."""
 
@@ -173,6 +259,7 @@ class OpenAICompatPolicy:
         timeout: float = 60.0,
         seed: int | None = None,
         reasoning_effort: str | None = None,
+        extra_body: dict[str, Any] | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -181,6 +268,7 @@ class OpenAICompatPolicy:
         self.timeout = timeout
         self.seed = seed
         self.reasoning_effort = reasoning_effort
+        self.extra_body = merge_extra_body({}, dict(extra_body or {}))  # validate early
         self._initial_snapshot_by_task: dict[str, str] = {}
 
     def set_seed(self, seed: int | None) -> None:
@@ -211,7 +299,8 @@ class OpenAICompatPolicy:
         if self.reasoning_effort:
             # vLLM/SGLang forward this to the chat template; must match the SFT rows.
             body["chat_template_kwargs"] = {"reasoning_effort": self.reasoning_effort}
-        return body
+        # Provider-specific fields, e.g. OpenRouter {"reasoning": {"enabled": false}, "provider": {...}}.
+        return merge_extra_body(body, self.extra_body)
 
     def __call__(
         self,
@@ -225,12 +314,5 @@ class OpenAICompatPolicy:
         api_key = os.environ.get(self.api_key_env, "") if self.api_key_env else ""
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(body).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
-            payload = json.loads(resp.read().decode("utf-8"))
+        payload = post_json(url, body, headers, timeout=self.timeout)
         return parse_tool_call_response(payload)
