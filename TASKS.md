@@ -1,27 +1,44 @@
 # Halo Hackathon — Tasks
 
-**Deadline:** Dec 10, 2026, 2:59 PM PT / 11:59 PM CET
+**Deadline:** Dec 10, 2026, 2:59 PM PT / 11:59 PM CET  
+**Plan:** See `PLAN.md`
 
-## Credits & Setup
-- [ ] Redeem Mistral $100 + 2 months Vibe before **Dec 3**
-- [ ] Track Nebius $100 (second batch **Dec 2**) and NVIDIA Brev (opens **Dec 3**)
-- [ ] Follow up on Modal $200 batch, Baseten account review, White Circle $500 promo Discord ticket, and Lovable EUR code fix
-- [ ] Decide when to create a GitHub repo and connect both `keysrs` and `Mac` clones (plus fork the official Halo competition repo)
+## Day 1–2: Unblock Halo, Credits & Real iPhone Capture (Dec 1–2)
+- [ ] **(George)** Redeem Mistral $100 + 2 months Vibe before **Dec 3**
+- [ ] **(George)** Pool Modal ($200 × 2) into workspace `gshost1`; track Nebius (Dec 2), NVIDIA Brev (Dec 3), Baseten, White Circle ($500 Discord ticket), and Lovable EUR fix
+- [ ] **(George)** Create shared GitHub repo for both teammates + run Halo `competition/setup.sh` fork
+- [x] **(George)** Inspect Halo repo (`competition/submission.yaml`, `setup.sh`, `agent-docs/models/inkling2.md`, `examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml`, and confirmed `async-grpo` supports custom native-tool-use/MCP environments)
+- [ ] **(Teammate)** Check host RAM on teammate's Mac/Linux box (confirm 16 GB+ host for local 8.45 GB Ora GGUF demo)
+- [ ] **(Teammate)** Follow `HANDOFF_IPHONE.md`: install `iphone-control` (`IPHONE_CONTROL_LANG=en`), connect iPhone 14 Pro, dump ~25–30 sanitized `iphone_list_elements` snapshots + record 20–30 real task traces
 
-## Scoping & Design
-- [ ] Lock target model (e.g. `Inkling-2-Mini` 26B for Inkling track vs <=9B model)
-- [ ] Lock phone-use accessibility-tree (no-vision) task, action schema, and tool-call efficiency metric
-- [ ] Design eval suite (reproducible one-command runner, 3-seed stability, unseen-item generalization, general-capability regression check)
-- [ ] Design dataset pipeline (reproducible generation/curation code + contamination checks)
+## Scoping & Design (Locked Dec 1)
+- [x] Lock target model: **`thinkingmachines/Inkling-2-Mini`** (`track: "ft-inkling"`; host-side + Halo Inkling Track; confirmed 0 existing phone-use fine-tunes)
+- [x] Lock 3-layer stack & pitch: **Grok Bot** → Cloudflare Tunnel + bearer token → `phoneref mcp` (`iphone_do`, `iphone_reply`) + local `Inkling-2-Mini` (`@eN`-ref 8–10 tool schema) → `Python Sim` or `Derrors/iphone-control`
+- [x] Lock owner split: George owns Halo/sim/generator/eval/MCP/Grok Bot; Teammate owns all real iPhone 14 Pro capture & live runs (`HANDOFF_IPHONE.md`)
+- [x] Lock data & eval strategy: generator-authored balanced optimal trajectories + Nebius/OpenRouter open-weight phrasing enrichment; judge-proof eval (sim + held-out app/layout + `--fresh-seed` + 20–30 real-trace replays + `AndroidControl` external eval + BFCL/IFEval)
 
-## Training & Evaluation
-- [ ] Run baseline eval on chosen base model
-- [ ] Build & verify dataset pipeline
-- [ ] Run Halo post-training (SFT / DPO / GRPO / KTO) on H100/H200/B200 credits with fixed seed and logged exact command
-- [ ] Run base vs post-trained evals (3 seeds) + general-capability regression checks
+## Day 2–4: Simulator, Dataset & Halo Smoke Test (Dec 2–4)
+- [ ] Build Python `iphone-control` accessibility-tree simulator (compact tree format) + strict state-diff code graders (with near-miss grader unit tests)
+- [ ] Replay 20–30 recorded real iPhone 14 Pro traces through the simulator and log fidelity match rate
+- [ ] Build parametric task generator (~4,500 balanced train tasks + 200 eval tasks with held-out app/layout + `--fresh-seed` flag) emitting ground-truth optimal trajectories (balanced must-ask vs don't-ask + outdated distractors + destructive safety gates)
+- [ ] Enrich prompts, message/email text, and reasoning traces via **Nebius Token Factory / OpenRouter** open-weight models; filter for 100% grader pass, zero tool-repeat loops, and decontamination
+- [ ] Wire **`AndroidControl` test split** (accessibility-tree text) into the one-command eval runner as an external zero-shot eval
+- [ ] Run **10-minute Halo smoke test** on 1× H200 (Modal/Brev) with `Inkling-2-Mini` LoRA + fixed seed (by **Dec 3**)
+- [ ] Run baseline 3-seed eval on **base `Inkling-2-Mini`** (simulator splits, held-out app, `AndroidControl`, BFCL + IFEval)
 
-## Submission Artifacts
-- [ ] Publish checkpoint/adapter + model card on Hugging Face
-- [ ] Publish dataset + generation code + dataset card on Hugging Face
-- [ ] Build writeup (HF Space or Lovable) and draft X post
-- [ ] Add `competition/submission.yaml` and `SUBMISSION.md` and push to public competition fork before cutoff
+## Day 4–7: Halo SFT, Optional GRPO Stretch & Real iPhone Demo (Dec 4–7)
+- [ ] **Stage 1 SFT:** Train `Inkling-2-Mini` LoRA in Halo on 1× H200 (fixed seed, logged exact command)
+- [ ] Evaluate SFT checkpoint (3 seeds, tool calls/task, `ask_user` precision/recall, unsafe-action rate, tool-repeat loop rate, `AndroidControl`, BFCL + IFEval)
+- [ ] **Dec 5 Gate:** If SFT is green by end of Dec 5 and Halo supports multi-turn GRPO, run **GRPO stretch** (passing-only efficiency penalty + correct-ask reward / unnecessary-ask penalty + optional White Circle trajectory scoring); otherwise run targeted SFT v2 data fixes
+- [ ] **Dec 7 Freeze:** Lock final checkpoint — no more training after Dec 7
+- [ ] Run **30–50 tasks live on iPhone 14 Pro** (base vs post-trained), save logs, and record side-by-side videos
+- [ ] Wire `iphone_do` MCP server with **Grok Bot** *or* **OpenClaw** (pick one) and record live end-to-end demo
+- [ ] Export quantized host-side GGUF (`2.6bpw` / `Q4_K_M`) and verify local speed + accuracy retention
+
+## Day 8–10: Reproducibility Audit & Submission (Dec 8–10, 2:59 PM PT)
+- [ ] Clean-room test of one-command Linux eval runner (3 seeds + `--fresh-seed`) and fixed-seed Halo recipe
+- [ ] Publish LoRA adapter + quantized GGUF + **Model Card** on Hugging Face
+- [ ] Publish dataset + generator scripts + **Dataset Card** on Hugging Face
+- [ ] Build interactive writeup & trace viewer on **Lovable** (with real iPhone videos & full scorecard)
+- [ ] Draft X launch thread for review
+- [ ] Push `competition/submission.yaml` and `SUBMISSION.md` to public Halo fork at least 6 hours before **Dec 10, 2:59 PM PT**

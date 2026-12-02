@@ -28,3 +28,8 @@ wandb/
 # OS & editors
 .DS_Store
 Thumbs.db
+
+# Node, logs, and trajectory artifacts
+node_modules/
+*.log
+trajectories/
