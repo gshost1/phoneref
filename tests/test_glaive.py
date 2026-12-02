@@ -80,3 +80,11 @@ def test_export_mixes_extra_rows(tmp_path):
     bad.write_text(json.dumps({**general, "task_id": "x"}) + "\n")
     with pytest.raises(ValueError):
         export_halo(train, tmp_path / "out2", max_category_frac=1.0, extra_rows=bad)
+
+
+def test_text_then_call_is_one_assistant_turn():
+    row = _call_row()
+    row["chat"] = row["chat"].replace("ASSISTANT: <functioncall>", "ASSISTANT: Let me check. <|endoftext|>\n\n\nASSISTANT: <functioncall>", 1)
+    msgs = parse_glaive_row(row)[0]["messages"]
+    assert [m["role"] for m in msgs] == ["system", "user", "assistant", "tool", "assistant"]
+    assert msgs[2]["content"] == "Let me check." and msgs[2]["tool_calls"][0]["function"]["name"] == "get_rate"

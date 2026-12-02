@@ -122,6 +122,8 @@ def parse_glaive_row(row: dict[str, Any]) -> tuple[dict[str, Any], str]:
                 raise GlaiveParseError("user turn before the function response")
             if not text:
                 raise GlaiveParseError("empty user turn")
+            if messages[-1]["role"] == "user":
+                raise GlaiveParseError("two user turns in a row")
             messages.append({"role": "user", "content": text})
         elif role == "ASSISTANT":
             if pending:
@@ -139,12 +141,21 @@ def parse_glaive_row(row: dict[str, Any]) -> tuple[dict[str, Any], str]:
                     raise GlaiveParseError(f"{name}: missing required arguments")
                 calls += 1
                 pending = f"call_{calls}"
-                messages.append({"role": "assistant", "content": "", "tool_calls": [{
-                    "id": pending, "type": "function",
-                    "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False, sort_keys=True)}}]})
+                tool_calls = [{"id": pending, "type": "function",
+                               "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False,
+                                                                                  sort_keys=True)}}]
+                prev = messages[-1]
+                if prev["role"] == "assistant" and not prev.get("tool_calls"):
+                    # Glaive often writes "Let me check. <|endoftext|>" and the call as two assistant turns; kept
+                    # apart they would teach the model to end its turn before calling. Merge into one turn.
+                    prev["tool_calls"] = tool_calls
+                else:
+                    messages.append({"role": "assistant", "content": "", "tool_calls": tool_calls})
             else:
                 if not text:
                     raise GlaiveParseError("empty assistant turn")
+                if messages[-1]["role"] == "assistant":
+                    raise GlaiveParseError("two assistant text turns in a row")
                 messages.append({"role": "assistant", "content": text})
         else:  # FUNCTION RESPONSE
             if not pending:

@@ -126,10 +126,10 @@ def _prepare_data(halo_root: str) -> Path:
         _sh(["python", "-m", "phoneref.cli", "export-halo", "--train", str(raw / "train_sft.jsonl"),
              "--out", str(halo / "mix"), "--extra-rows", str(raw / "glaive_slice.jsonl")])
         (halo / "train-mix.jsonl").write_bytes((halo / "mix/train.jsonl").read_bytes())
-        (halo / "manifest-mix.json").write_bytes((halo / "mix/manifest.json").read_bytes())
         (halo / "glaive-slice.manifest.json").write_bytes((raw / "glaive_slice.manifest.json").read_bytes())
         (halo / "manifest-full.json").write_bytes((halo / "full/manifest.json").read_bytes())
         (halo / "manifest-500.json").write_bytes((halo / "500/manifest.json").read_bytes())
+        (halo / "manifest-mix.json").write_bytes((halo / "mix/manifest.json").read_bytes())  # cache sentinel: last
         runs.commit()
     link = Path(halo_root, "data/phoneref")
     link.parent.mkdir(parents=True, exist_ok=True)
