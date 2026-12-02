@@ -33,6 +33,8 @@
 - [ ] Run baseline 3-seed eval on **base `Inkling-2-Mini`** (simulator splits, held-out app, `AndroidControl`, BFCL + IFEval)
 
 ## Day 4–7: Halo SFT, Optional GRPO Stretch & Real iPhone Demo (Dec 4–7)
+- [ ] **Failure-driven data (after base eval):** read base `Inkling-2-Mini` failures per category/check in `phoneref eval` and reweight generator sampling toward them (training mix only; eval splits unchanged)
+- [ ] **General tool-use slice (anti-forgetting):** mix ~300–500 general rows into the full SFT set: open function-calling conversations (incl. "no tool fits" → answer in text) + a little plain chat, same Halo row format, `reasoning_effort: none`. Never BFCL/IFEval items: decontaminate against both (exact + near-duplicate prompt/function-name match) and log it in the manifest. Candidate sources (licenses/overlap not checked yet): `Salesforce/xlam-function-calling-60k`, `glaiveai/glaive-function-calling-v2`. Check with BFCL irrelevance + IFEval that the 500-row run without it vs the full run with it doesn't regress
 - [ ] **Stage 1 SFT:** Train `Inkling-2-Mini` LoRA in Halo on 1× H200 (fixed seed, logged exact command)
 - [ ] Evaluate SFT checkpoint (3 seeds, tool calls/task, `ask_user` precision/recall, unsafe-action rate, tool-repeat loop rate, `AndroidControl`, BFCL + IFEval)
 - [ ] **Dec 5 Gate:** If SFT is green by end of Dec 5, run **GRPO stretch** as *offline* GRPO only (Halo refuses adapter sync / live-rollout GRPO on Inkling-2-Mini) (passing-only efficiency penalty + correct-ask reward / unnecessary-ask penalty + optional White Circle trajectory scoring); otherwise run targeted SFT v2 data fixes
