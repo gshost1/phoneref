@@ -39,10 +39,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 HALO_IMAGE = os.environ.get("HALO_IMAGE", "public.ecr.aws/whitecircle/halo:hopper-1.3.0")
@@ -54,6 +56,8 @@ DEFAULT_MIN_VRAM_GB = 80
 DEFAULT_MIN_DISK_GB = 200
 DEFAULT_CREATE_TIMEOUT = 600
 DEFAULT_INSTANCE_POLL_INTERVAL = 5.0
+DEFAULT_CONTAINER_POLL_INTERVAL = 15.0
+DEFAULT_MAX_SSH_FAILURES = 10
 READY_INSTANCE_STATUSES = frozenset({"RUNNING", "READY"})
 TERMINAL_FAILED_STATUSES = frozenset({"FAILED", "ERROR", "DELETED", "TERMINATED"})
 EXPECTED_SEARCH_KEYS = frozenset(
@@ -386,6 +390,110 @@ def build_rsync_upload_cmd(repo: Path, instance: str, remote_repo: str) -> list[
     return cmd
 
 
+def container_name_for_run(run_name: str) -> str:
+    """Return a valid Docker container name derived from a run name."""
+    cleaned = re.sub(r"[^a-zA-Z0-9_.-]+", "-", run_name).strip("-.")
+    return cleaned or "phoneref-run"
+
+
+def _infer_step_from_run_name(run_name: str) -> str:
+    if run_name.startswith("prep-"):
+        return "prep"
+    if run_name.endswith("-smoke"):
+        return "smoke"
+    return "train"
+
+
+def _safe_rel_path(val: object, default: str) -> str:
+    if not isinstance(val, str):
+        return default
+    cleaned = val.strip().strip("/")
+    if not cleaned or ".." in cleaned.split("/"):
+        return default
+    return cleaned
+
+
+def build_rsync_meta_pull_cmd(instance: str, remote_runs: str, local_logs_dir: Path, run_name: str) -> list[str]:
+    """Build `rsync` command to pull the container-written `<run>.meta.json` manifest first."""
+    r_runs = remote_runs.rstrip("/")
+    return [
+        "rsync",
+        "-az",
+        f"{instance}:{r_runs}/logs/{run_name}.meta.json",
+        f"{str(local_logs_dir)}/",
+    ]
+
+
+def build_rsync_pull_plan(
+    instance: str,
+    remote_runs: str,
+    local_step_dir: Path,
+    step: str,
+    data_hash: str,
+    run_name: str = "",
+    *,
+    data_rel: str = "",
+    log_rel: str = "",
+    ckpt_rel: str = "",
+) -> list[tuple[str, list[str]]]:
+    """Build tagged (`manifest` / `log` / `ckpt`) `rsync` commands to pull step artifacts."""
+    r_runs = remote_runs.rstrip("/")
+    eff_data_rel = _safe_rel_path(data_rel, f"data/{data_hash}/halo")
+    eff_log_rel = _safe_rel_path(log_rel, f"logs/{run_name}.log")
+    eff_ckpt_rel = _safe_rel_path(ckpt_rel, f"ckpt/{run_name}")
+    plan: list[tuple[str, list[str]]] = []
+    # Always pull dataset manifests (small JSON files) when present.
+    plan.append(
+        (
+            "manifest",
+            [
+                "rsync",
+                "-az",
+                "--include=*.json",
+                "--exclude=*",
+                f"{instance}:{r_runs}/{eff_data_rel}/",
+                f"{str(local_step_dir / 'data')}/",
+            ],
+        )
+    )
+    if step == "prep":
+        plan.append(
+            (
+                "log",
+                [
+                    "rsync",
+                    "-az",
+                    f"{instance}:{r_runs}/{eff_log_rel}",
+                    f"{str(local_step_dir / 'logs')}/",
+                ],
+            )
+        )
+    elif step in ("smoke", "train"):
+        plan.append(
+            (
+                "log",
+                [
+                    "rsync",
+                    "-az",
+                    f"{instance}:{r_runs}/{eff_log_rel}",
+                    f"{str(local_step_dir / 'logs')}/",
+                ],
+            )
+        )
+        plan.append(
+            (
+                "ckpt",
+                [
+                    "rsync",
+                    "-az",
+                    f"{instance}:{r_runs}/{eff_ckpt_rel}/",
+                    f"{str(local_step_dir / 'ckpt' / run_name)}/",
+                ],
+            )
+        )
+    return plan
+
+
 def build_rsync_pull_cmds(
     instance: str,
     remote_runs: str,
@@ -393,48 +501,26 @@ def build_rsync_pull_cmds(
     step: str,
     data_hash: str,
     run_name: str = "",
+    *,
+    data_rel: str = "",
+    log_rel: str = "",
+    ckpt_rel: str = "",
 ) -> list[list[str]]:
     """Build `rsync` commands to pull step artifacts back into `runs/brev/<step>/`."""
-    r_runs = remote_runs.rstrip("/")
-    cmds: list[list[str]] = []
-    # Always pull dataset manifests (small JSON files) when present.
-    cmds.append(
-        [
-            "rsync",
-            "-az",
-            "--include=*.json",
-            "--exclude=*",
-            f"{instance}:{r_runs}/data/{data_hash}/halo/",
-            f"{str(local_step_dir / 'data')}/",
-        ]
-    )
-    if step == "prep":
-        cmds.append(
-            [
-                "rsync",
-                "-az",
-                f"{instance}:{r_runs}/logs/{run_name}.log",
-                f"{str(local_step_dir / 'logs')}/",
-            ]
+    return [
+        cmd
+        for _kind, cmd in build_rsync_pull_plan(
+            instance,
+            remote_runs,
+            local_step_dir,
+            step,
+            data_hash,
+            run_name=run_name,
+            data_rel=data_rel,
+            log_rel=log_rel,
+            ckpt_rel=ckpt_rel,
         )
-    elif step in ("smoke", "train"):
-        cmds.append(
-            [
-                "rsync",
-                "-az",
-                f"{instance}:{r_runs}/logs/{run_name}.log",
-                f"{str(local_step_dir / 'logs')}/",
-            ]
-        )
-        cmds.append(
-            [
-                "rsync",
-                "-az",
-                f"{instance}:{r_runs}/ckpt/{run_name}/",
-                f"{str(local_step_dir / 'ckpt' / run_name)}/",
-            ]
-        )
-    return cmds
+    ]
 
 
 def build_docker_run_shell(
@@ -551,9 +637,250 @@ def ssh_cmd(instance: str, remote_script: str) -> list[str]:
         "BatchMode=yes",
         "-o",
         "StrictHostKeyChecking=accept-new",
+        "-o",
+        "ServerAliveInterval=30",
+        "-o",
+        "ServerAliveCountMax=10",
         instance,
         f"bash -c {shlex.quote(remote_script)}",
     ]
+
+
+def build_container_inspect_script(container_name: str, *, tail: int = 5) -> str:
+    """Build remote shell snippet to query detached container state, exit code, and recent log tail."""
+    q = shlex.quote(container_name)
+    return (
+        'set -euo pipefail; DOCKER="docker"; if ! $DOCKER info >/dev/null 2>&1; then DOCKER="sudo docker"; fi; '
+        f'STATE=$($DOCKER inspect --format "{{{{.State.Status}}}} {{{{.State.ExitCode}}}}" {q} 2>/dev/null || echo "missing -1"); '
+        'echo "STATE:$STATE"; '
+        f'if [ "${{STATE%% *}}" != "missing" ]; then $DOCKER logs --tail {int(tail)} {q} 2>&1 || true; fi'
+    )
+
+
+def parse_container_inspect_output(raw: str) -> tuple[str, int, list[str]]:
+    """Parse output of `build_container_inspect_script` into (status, exit_code, log_lines)."""
+    lines = raw.splitlines()
+    status = "unknown"
+    exit_code = -1
+    tail_lines: list[str] = []
+    found_state = False
+    for line in lines:
+        if not found_state and line.startswith("STATE:"):
+            parts = line[len("STATE:") :].strip().split()
+            status = parts[0].lower() if parts else "unknown"
+            try:
+                exit_code = int(parts[1]) if len(parts) > 1 else -1
+            except ValueError:
+                exit_code = -1
+            found_state = True
+        elif found_state:
+            tail_lines.append(line)
+    return status, exit_code, tail_lines
+
+
+def fetch_remote_container_logs(instance: str, container_name: str, *, tail: int = 120) -> str:
+    """Best-effort fetch of recent `docker logs` from a remote container."""
+    q = shlex.quote(container_name)
+    script = (
+        'set -euo pipefail; DOCKER="docker"; if ! $DOCKER info >/dev/null 2>&1; then DOCKER="sudo docker"; fi; '
+        f"$DOCKER logs --tail {int(tail)} {q} 2>&1 || true"
+    )
+    try:
+        return _run_host(
+            ssh_cmd(instance, script),
+            dry_run=False,
+            capture=True,
+            note=f"fetch logs for remote container {container_name!r}",
+        )
+    except Exception as exc:
+        return f"(failed to fetch docker logs for {container_name!r}: {exc})"
+
+
+def poll_detached_container(
+    instance: str,
+    container_name: str,
+    *,
+    poll_interval: float = DEFAULT_CONTAINER_POLL_INTERVAL,
+    max_ssh_failures: int = DEFAULT_MAX_SSH_FAILURES,
+) -> int:
+    """Poll a detached Docker container over SSH until it exits, reconnecting on transient SSH failures."""
+    inspect_script = build_container_inspect_script(container_name, tail=5)
+    consecutive_ssh_failures = 0
+    last_tail_line = ""
+
+    while True:
+        try:
+            out = _run_host(
+                ssh_cmd(instance, inspect_script),
+                dry_run=False,
+                capture=True,
+                note=f"poll container {container_name!r}",
+            )
+            consecutive_ssh_failures = 0
+        except subprocess.CalledProcessError as exc:
+            consecutive_ssh_failures += 1
+            print(
+                f"warning: transient SSH error polling {container_name!r} "
+                f"({consecutive_ssh_failures}/{max_ssh_failures}): {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
+            if consecutive_ssh_failures >= max_ssh_failures:
+                raise ConnectionError(
+                    f"lost SSH connection while polling container {container_name!r} after "
+                    f"{consecutive_ssh_failures} consecutive failures; reattach with: "
+                    f"python3 scripts/brev_halo.py status --instance {instance} --run {container_name} --follow"
+                ) from exc
+            time.sleep(min(poll_interval * consecutive_ssh_failures, 60.0))
+            continue
+
+        status, exit_code, tail_lines = parse_container_inspect_output(out)
+        non_empty = [ln for ln in tail_lines if ln.strip()]
+        if non_empty and non_empty[-1] != last_tail_line:
+            last_tail_line = non_empty[-1]
+            print(f"[{container_name} | {status}] {last_tail_line}", flush=True)
+        else:
+            print(f"[{container_name} | {status}] waiting...", flush=True)
+
+        if status in ("running", "created", "restarting"):
+            time.sleep(poll_interval)
+            continue
+        if status == "exited":
+            if exit_code == 0:
+                return 0
+            logs = fetch_remote_container_logs(instance, container_name, tail=80)
+            if logs.strip():
+                print(f"--- tail of docker logs ({container_name}) ---\n{logs}", file=sys.stderr, flush=True)
+            raise RuntimeError(f"remote container {container_name!r} exited with code {exit_code}")
+        if status == "missing":
+            raise RuntimeError(f"remote container {container_name!r} not found on instance {instance!r}")
+        logs = fetch_remote_container_logs(instance, container_name, tail=80)
+        if logs.strip():
+            print(f"--- tail of docker logs ({container_name}) ---\n{logs}", file=sys.stderr, flush=True)
+        raise RuntimeError(f"remote container {container_name!r} entered status {status!r} (exit_code={exit_code})")
+
+
+def pull_run_artifacts(
+    instance: str,
+    remote_runs: str,
+    out_dir_root: Path,
+    step: str,
+    fallback_data_hash: str,
+    run_name: str,
+    *,
+    dry_run: bool,
+    strict_ckpt: bool = True,
+) -> dict:
+    """Pull `<run>.meta.json` first, then pull dataset manifests, logs, and checkpoints using container paths.
+
+    Manifest pull failures (both `.meta.json` and dataset `*.json`) warn instead of failing the whole step.
+    """
+    if dry_run:
+        resolved_step = _infer_step_from_run_name(run_name) if step == "auto" else step
+        local_step_dir = out_dir_root / resolved_step
+        _run_host(
+            build_rsync_meta_pull_cmd(instance, remote_runs, local_step_dir / "logs", run_name),
+            dry_run=True,
+            note=f"pull container metadata for {run_name} (authoritative data hash & paths)",
+        )
+        for kind, cmd in build_rsync_pull_plan(
+            instance, remote_runs, local_step_dir, resolved_step, fallback_data_hash, run_name=run_name
+        ):
+            _run_host(cmd, dry_run=True, note=f"pull {kind} results to {local_step_dir}/")
+        return {}
+
+    meta: dict = {}
+    meta_bytes: bytes | None = None
+    if step == "auto":
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_logs = Path(tmp_dir)
+            meta_cmd = build_rsync_meta_pull_cmd(instance, remote_runs, tmp_logs, run_name)
+            try:
+                _run_host(meta_cmd, dry_run=False, note=f"pull container metadata for {run_name}")
+                meta_file = tmp_logs / f"{run_name}.meta.json"
+                if meta_file.is_file():
+                    meta_bytes = meta_file.read_bytes()
+                    parsed = json.loads(meta_bytes.decode("utf-8"))
+                    if isinstance(parsed, dict):
+                        meta = parsed
+            except Exception as exc:
+                print(
+                    f"warning: failed to pull/parse {run_name}.meta.json ({exc}); "
+                    f"falling back to local source hash {fallback_data_hash}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        raw_step = str(meta.get("step") or "").strip().lower()
+        resolved_step = raw_step if raw_step in ("prep", "smoke", "train") else _infer_step_from_run_name(run_name)
+        local_step_dir = out_dir_root / resolved_step
+        (local_step_dir / "logs").mkdir(parents=True, exist_ok=True)
+        if meta_bytes is not None:
+            (local_step_dir / "logs" / f"{run_name}.meta.json").write_bytes(meta_bytes)
+    else:
+        resolved_step = step
+        local_step_dir = out_dir_root / resolved_step
+        (local_step_dir / "logs").mkdir(parents=True, exist_ok=True)
+        meta_cmd = build_rsync_meta_pull_cmd(instance, remote_runs, local_step_dir / "logs", run_name)
+        try:
+            _run_host(meta_cmd, dry_run=False, note=f"pull container metadata for {run_name}")
+            meta_file = local_step_dir / "logs" / f"{run_name}.meta.json"
+            if meta_file.is_file():
+                parsed = json.loads(meta_file.read_text())
+                if isinstance(parsed, dict):
+                    meta = parsed
+        except Exception as exc:
+            print(
+                f"warning: failed to pull/parse {run_name}.meta.json ({exc}); "
+                f"falling back to local source hash {fallback_data_hash}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    (local_step_dir / "data").mkdir(parents=True, exist_ok=True)
+    if resolved_step in ("smoke", "train"):
+        (local_step_dir / "ckpt" / run_name).mkdir(parents=True, exist_ok=True)
+
+    eff_hash = str(meta.get("data_hash") or fallback_data_hash)
+    data_rel = str(meta.get("data_rel") or "")
+    log_rel = str(meta.get("log_rel") or "")
+    ckpt_rel = str(meta.get("ckpt_rel") or "")
+
+    for kind, pull_cmd in build_rsync_pull_plan(
+        instance,
+        remote_runs,
+        local_step_dir,
+        resolved_step,
+        eff_hash,
+        run_name=run_name,
+        data_rel=data_rel,
+        log_rel=log_rel,
+        ckpt_rel=ckpt_rel,
+    ):
+        try:
+            _run_host(pull_cmd, dry_run=False, note=f"pull {kind} results to {local_step_dir}/")
+        except Exception as exc:
+            if kind == "manifest":
+                print(
+                    f"warning: dataset manifest pull failed ({exc}); continuing without failing step",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            elif kind == "log":
+                print(
+                    f"warning: run log pull failed ({exc}); continuing",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            elif strict_ckpt:
+                raise
+            else:
+                print(
+                    f"warning: checkpoint pull failed ({exc}); reattach later with: "
+                    f"python3 scripts/brev_halo.py pull --instance {instance} --run {run_name}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+    return meta
 
 
 def describe_inner_commands(
@@ -825,7 +1152,8 @@ def run_step(args: argparse.Namespace) -> None:
     step = args.command
     paths = remote_paths(args.remote_base)
     data_hash = source_hash(REPO)
-    local_step_dir = resolve_out_dir(args.out_dir) / step
+    out_dir_root = resolve_out_dir(args.out_dir)
+    local_step_dir = out_dir_root / step
 
     recipe = ""
     max_steps = 0
@@ -842,7 +1170,19 @@ def run_step(args: argparse.Namespace) -> None:
         max_steps = args.max_steps
         tag = args.tag
         run_name = f"{recipe}-{time.strftime('%Y%m%d-%H%M%S')}{'-' + tag if tag else ''}"
-        inner_args = ["train", "--recipe", recipe, "--run-name", run_name, "--max-steps", str(max_steps), "--tag", tag]
+        inner_args = [
+            "train",
+            "--recipe",
+            recipe,
+            "--run-name",
+            run_name,
+            "--step",
+            "smoke",
+            "--max-steps",
+            str(max_steps),
+            "--tag",
+            tag,
+        ]
         need_gpu = True
     elif step == "train":
         recipe = args.recipe
@@ -850,10 +1190,28 @@ def run_step(args: argparse.Namespace) -> None:
         max_steps = args.max_steps
         tag = args.tag
         run_name = f"{recipe}-{time.strftime('%Y%m%d-%H%M%S')}{'-' + tag if tag else ''}"
-        inner_args = ["train", "--recipe", recipe, "--run-name", run_name, "--max-steps", str(max_steps), "--tag", tag]
+        inner_args = [
+            "train",
+            "--recipe",
+            recipe,
+            "--run-name",
+            run_name,
+            "--step",
+            "train",
+            "--max-steps",
+            str(max_steps),
+            "--tag",
+            tag,
+        ]
         need_gpu = True
     elif step == "list-runs":
         run_list_runs(args, paths)
+        return
+    elif step == "status":
+        run_status(args, paths)
+        return
+    elif step == "pull":
+        run_pull(args, paths)
         return
     elif step == "serve":
         run_serve(args, paths)
@@ -861,16 +1219,19 @@ def run_step(args: argparse.Namespace) -> None:
     else:
         raise SystemExit(f"unknown command: {step}")
 
+    container_name = container_name_for_run(run_name)
+
     if args.dry_run:
         print(f"=== DRY RUN: brev_halo.py {step} (instance={args.instance}, image={args.halo_image}) ===", flush=True)
         hf_state = "set (forwarded via SSH stdin, never printed)" if os.environ.get("HF_TOKEN") else "unset (optional)"
         print(f"# env HF_TOKEN: {hf_state}", flush=True)
         print(f"# source hash: {data_hash} -> remote /runs/data/{data_hash}/halo/", flush=True)
         if run_name:
-            print(f"# run name: {run_name} -> local {local_step_dir}/", flush=True)
+            print(f"# run name: {run_name} (container={container_name}) -> local {local_step_dir}/", flush=True)
 
     instance_exists = False
     body_failed = False
+    container_launched = False
 
     def _mark_exists() -> None:
         nonlocal instance_exists
@@ -888,35 +1249,94 @@ def run_step(args: argparse.Namespace) -> None:
             inner_args,
             use_gpu=need_gpu,
             secret_env_names=secret_names,
+            detach=True,
+            container_name=container_name,
         )
         remote_script = build_remote_env_wrapper(docker_shell, has_secrets=bool(secret_names))
         _run_host(
             ssh_cmd(args.instance, remote_script),
             dry_run=args.dry_run,
             stdin_text=secret_payload or None,
-            note=f"run `{step}` inside Halo container",
+            note=f"launch detached `{step}` container ({container_name})",
         )
+        container_launched = True
 
+        run_exc: BaseException | None = None
         if args.dry_run:
+            _print_cmd(
+                ssh_cmd(args.instance, build_container_inspect_script(container_name)),
+                note=f"poll detached container {container_name!r} until exit (reconnects on transient SSH failure)",
+            )
             print(f"# inner container commands executed by `_remote {inner_args[0]}`:", flush=True)
             for c in describe_inner_commands(step, data_hash, recipe=recipe, run_name=run_name, max_steps=max_steps):
                 print(f"#   {c}", flush=True)
+        else:
+            try:
+                poll_detached_container(args.instance, container_name)
+            except BaseException as exc:
+                run_exc = exc
 
-        if not args.no_pull and step in ("prep", "smoke", "train"):
-            if not args.dry_run:
-                (local_step_dir / "data").mkdir(parents=True, exist_ok=True)
-                (local_step_dir / "logs").mkdir(parents=True, exist_ok=True)
-                if step in ("smoke", "train"):
-                    (local_step_dir / "ckpt" / run_name).mkdir(parents=True, exist_ok=True)
-            for pull_cmd in build_rsync_pull_cmds(
-                args.instance, paths["runs"], local_step_dir, step, data_hash, run_name=run_name
-            ):
-                _run_host(pull_cmd, dry_run=args.dry_run, note=f"pull results to {local_step_dir}/")
+        if not args.no_pull and step in ("prep", "smoke", "train") and (args.dry_run or container_launched):
+            try:
+                pull_run_artifacts(
+                    args.instance,
+                    paths["runs"],
+                    out_dir_root,
+                    step,
+                    data_hash,
+                    run_name,
+                    dry_run=args.dry_run,
+                    strict_ckpt=(run_exc is None),
+                )
+            except Exception as pull_exc:
+                if run_exc is not None:
+                    print(
+                        f"warning: artifact pull failed after run error ({pull_exc}); "
+                        f"reattach later with: python3 scripts/brev_halo.py pull --instance {args.instance} --run {run_name}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                else:
+                    raise
+
+        if run_exc is not None:
+            raise run_exc
     except BaseException:
         body_failed = True
         raise
     finally:
         _finalize_instance(args, instance_exists=instance_exists, body_failed=body_failed)
+
+
+def _require_existing_instance(
+    args: argparse.Namespace,
+    *,
+    action_desc: str,
+    on_instance_exists: Callable[[], None] | None = None,
+    need_rsync: bool = False,
+) -> None:
+    """Verify an existing running Brev instance without creating one, then run `brev refresh`."""
+    instance = args.instance
+    _require_local_bin(
+        "brev",
+        "install Brev CLI: https://docs.nvidia.com/brev/latest/cli/getting-started, then run `brev login`",
+    )
+    _require_local_bin("ssh", "OpenSSH client is required")
+    if need_rsync:
+        _require_local_bin("rsync", "rsync is required to pull artifacts")
+    ls_out = _run_host(brev_ls_cmd(), dry_run=False, capture=True, note="check existing Brev instances")
+    existing = next((w for w in parse_brev_ls_json(ls_out) if w.get("name") == instance), None)
+    if existing is None:
+        raise SystemExit(f"instance {instance!r} not found (cannot {action_desc}; run prep/smoke/train first)")
+    if on_instance_exists is not None:
+        on_instance_exists()
+    status = str(existing.get("status") or "").upper()
+    if status == "STOPPED":
+        raise SystemExit(f"instance {instance!r} is STOPPED; run `brev start {instance}` first to {action_desc}")
+    if status not in READY_INSTANCE_STATUSES:
+        print(f"instance {instance!r} has status={status!r}; waiting for RUNNING...", flush=True)
+        wait_for_instance_running(instance, timeout=args.timeout)
+    _run_host(brev_refresh_cmd(), dry_run=False, note="update ~/.brev/ssh_config")
 
 
 def run_list_runs(args: argparse.Namespace, paths: dict[str, str]) -> None:
@@ -940,21 +1360,167 @@ def run_list_runs(args: argparse.Namespace, paths: dict[str, str]) -> None:
         print_teardown_commands(instance, remote_base=args.remote_base, stopped=False)
         return
 
-    _require_local_bin(
-        "brev",
-        "install Brev CLI: https://docs.nvidia.com/brev/latest/cli/getting-started, then run `brev login`",
-    )
-    _require_local_bin("ssh", "OpenSSH client is required")
-    ls_out = _run_host(brev_ls_cmd(), dry_run=False, capture=True, note="check existing Brev instances")
-    existing = next((w for w in parse_brev_ls_json(ls_out) if w.get("name") == instance), None)
-    if existing is None:
-        raise SystemExit(f"instance {instance!r} not found (no runs to list; run prep/smoke/train first)")
-    status = str(existing.get("status") or "").upper()
-    if status == "STOPPED":
-        raise SystemExit(f"instance {instance!r} is STOPPED; run `brev start {instance}` first to inspect {ckpt_dir}")
-    _run_host(brev_refresh_cmd(), dry_run=False, note="update ~/.brev/ssh_config")
-    _run_host(ssh_cmd(instance, remote_script), dry_run=False, note=f"list runs under {ckpt_dir}")
-    print_teardown_commands(instance, remote_base=args.remote_base, stopped=False)
+    instance_exists = False
+    body_failed = False
+
+    def _mark_exists() -> None:
+        nonlocal instance_exists
+        instance_exists = True
+
+    try:
+        _require_existing_instance(args, action_desc=f"inspect {ckpt_dir}", on_instance_exists=_mark_exists)
+        _run_host(ssh_cmd(instance, remote_script), dry_run=False, note=f"list runs under {ckpt_dir}")
+    except BaseException:
+        body_failed = True
+        raise
+    finally:
+        _finalize_instance(args, instance_exists=instance_exists, body_failed=body_failed)
+
+
+def run_status(args: argparse.Namespace, paths: dict[str, str]) -> None:
+    """Check status of a detached run container by name (or list containers), optionally reattaching with --follow."""
+    instance = args.instance
+    run_name = (args.run or "").strip()
+    out_dir_root = resolve_out_dir(args.out_dir)
+
+    if run_name:
+        container_name = container_name_for_run(run_name)
+        inspect_script = build_container_inspect_script(container_name, tail=args.tail)
+    else:
+        container_name = ""
+        inspect_script = (
+            'set -euo pipefail; DOCKER="docker"; if ! $DOCKER info >/dev/null 2>&1; then DOCKER="sudo docker"; fi; '
+            "$DOCKER ps -a --format 'table {{.Names}}\\t{{.Status}}\\t{{.Image}}'"
+        )
+
+    if args.dry_run:
+        print(f"=== DRY RUN: brev_halo.py status (instance={instance}, run={run_name or '<all>'}) ===", flush=True)
+        _print_cmd(brev_ls_cmd(), note="verify existing instance (does not create one)")
+        _print_cmd(brev_refresh_cmd(), note="sync ~/.brev/ssh_config")
+        _print_cmd(ssh_cmd(instance, inspect_script), note="inspect detached container state and logs")
+        if run_name and args.follow and not args.no_pull:
+            pull_run_artifacts(
+                instance,
+                paths["runs"],
+                out_dir_root,
+                "auto",
+                source_hash(REPO),
+                run_name,
+                dry_run=True,
+            )
+        _finalize_instance(args, instance_exists=True, body_failed=False)
+        return
+
+    instance_exists = False
+    body_failed = False
+
+    def _mark_exists() -> None:
+        nonlocal instance_exists
+        instance_exists = True
+
+    try:
+        _require_existing_instance(
+            args,
+            action_desc="check run status",
+            on_instance_exists=_mark_exists,
+            need_rsync=bool(run_name and args.follow and not args.no_pull),
+        )
+        if not run_name:
+            _run_host(ssh_cmd(instance, inspect_script), dry_run=False, note="list remote containers")
+        elif args.follow:
+            run_exc: BaseException | None = None
+            try:
+                poll_detached_container(instance, container_name)
+            except BaseException as exc:
+                run_exc = exc
+            if not args.no_pull:
+                try:
+                    pull_run_artifacts(
+                        instance,
+                        paths["runs"],
+                        out_dir_root,
+                        "auto",
+                        source_hash(REPO),
+                        run_name,
+                        dry_run=False,
+                        strict_ckpt=(run_exc is None),
+                    )
+                except Exception as pull_exc:
+                    if run_exc is not None:
+                        print(f"warning: artifact pull failed after poll error ({pull_exc})", file=sys.stderr, flush=True)
+                    else:
+                        raise
+            if run_exc is not None:
+                raise run_exc
+        else:
+            out = _run_host(
+                ssh_cmd(instance, inspect_script),
+                dry_run=False,
+                capture=True,
+                note=f"inspect remote container {container_name!r}",
+            )
+            status, exit_code, tail_lines = parse_container_inspect_output(out)
+            print(f"run={run_name} container={container_name} status={status} exit_code={exit_code}", flush=True)
+            if tail_lines:
+                print("\n".join(tail_lines), flush=True)
+    except BaseException:
+        body_failed = True
+        raise
+    finally:
+        _finalize_instance(args, instance_exists=instance_exists, body_failed=body_failed)
+
+
+def run_pull(args: argparse.Namespace, paths: dict[str, str]) -> None:
+    """Pull metadata, manifests, logs, and checkpoints for a run by name from an existing Brev instance."""
+    instance = args.instance
+    run_name = args.run.strip()
+    out_dir_root = resolve_out_dir(args.out_dir)
+
+    if args.dry_run:
+        print(f"=== DRY RUN: brev_halo.py pull (instance={instance}, run={run_name}, step={args.step}) ===", flush=True)
+        _print_cmd(brev_ls_cmd(), note="verify existing instance (does not create one)")
+        _print_cmd(brev_refresh_cmd(), note="sync ~/.brev/ssh_config")
+        pull_run_artifacts(
+            instance,
+            paths["runs"],
+            out_dir_root,
+            args.step,
+            source_hash(REPO),
+            run_name,
+            dry_run=True,
+        )
+        _finalize_instance(args, instance_exists=True, body_failed=False)
+        return
+
+    instance_exists = False
+    body_failed = False
+
+    def _mark_exists() -> None:
+        nonlocal instance_exists
+        instance_exists = True
+
+    try:
+        _require_existing_instance(
+            args,
+            action_desc=f"pull run {run_name!r}",
+            on_instance_exists=_mark_exists,
+            need_rsync=True,
+        )
+        pull_run_artifacts(
+            instance,
+            paths["runs"],
+            out_dir_root,
+            args.step,
+            source_hash(REPO),
+            run_name,
+            dry_run=False,
+            strict_ckpt=True,
+        )
+    except BaseException:
+        body_failed = True
+        raise
+    finally:
+        _finalize_instance(args, instance_exists=instance_exists, body_failed=body_failed)
 
 
 def run_serve(args: argparse.Namespace, paths: dict[str, str]) -> None:
@@ -1181,17 +1747,60 @@ def _prepare_data(halo_root: str, src_root: Path, runs_root: Path = Path("/runs"
     return halo
 
 
+def _write_run_meta(
+    runs_root: Path,
+    run_name: str,
+    *,
+    step: str,
+    data_hash: str,
+    halo_dir: Path,
+    log_path: Path,
+    ckpt_dir: Path | None = None,
+    recipe: str = "",
+    image: str = "",
+) -> Path:
+    """Write `/runs/logs/<run>.meta.json` so the host pulls using the container's actual hash and paths."""
+    meta_path = runs_root / "logs" / f"{run_name}.meta.json"
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "run_name": run_name,
+        "step": step,
+        "data_hash": data_hash,
+        "data_rel": f"data/{data_hash}/halo",
+        "log_rel": f"logs/{run_name}.log",
+        "ckpt_rel": f"ckpt/{run_name}" if ckpt_dir is not None else "",
+        "halo_dir": str(halo_dir),
+        "log_path": str(log_path),
+        "ckpt_dir": str(ckpt_dir) if ckpt_dir is not None else "",
+        "recipe": recipe,
+        "image": image,
+    }
+    meta_path.write_text(json.dumps(payload, indent=2) + "\n")
+    return meta_path
+
+
 def _remote_main(args: argparse.Namespace) -> None:
     src_root = Path(os.environ.get("PHONEREF_SRC", SRC_IN_CONTAINER))
-    runs_root = Path("/runs")
+    runs_root = Path(os.environ.get("PHONEREF_RUNS", "/runs"))
     sub = args.remote_command
 
     if sub == "prep":
         halo_root = _halo_root()
         image = os.environ.get("HALO_IMAGE", HALO_IMAGE)
+        data_hash = source_hash(src_root)
+        halo_dir = runs_root / "data" / data_hash / "halo"
         log = runs_root / "logs" / f"{args.log_name}.log"
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(f"# image {image}\n# halo root {halo_root}\n")
+        _write_run_meta(
+            runs_root,
+            args.log_name,
+            step="prep",
+            data_hash=data_hash,
+            halo_dir=halo_dir,
+            log_path=log,
+            image=image,
+        )
         halo = _prepare_data(halo_root, src_root, runs_root=runs_root, log=log)
         _sh(
             [
@@ -1239,10 +1848,27 @@ def _remote_main(args: argparse.Namespace) -> None:
 
     if sub == "train":
         halo_root = _halo_root()
-        _prepare_data(halo_root, src_root, runs_root=runs_root)
         name = args.run_name
         out = runs_root / "ckpt" / name
         log = runs_root / "logs" / f"{name}.log"
+        image = os.environ.get("HALO_IMAGE", HALO_IMAGE)
+        data_hash = source_hash(src_root)
+        halo_dir = runs_root / "data" / data_hash / "halo"
+        step_label = getattr(args, "step", "") or ("smoke" if args.tag == "smoke" else "train")
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(f"# image {image}\n# halo root {halo_root}\n# run {name}\n")
+        _write_run_meta(
+            runs_root,
+            name,
+            step=step_label,
+            data_hash=data_hash,
+            halo_dir=halo_dir,
+            log_path=log,
+            ckpt_dir=out,
+            recipe=args.recipe,
+            image=image,
+        )
+        _prepare_data(halo_root, src_root, runs_root=runs_root, log=log)
         cmd = [
             sys.executable,
             "scripts/training/sft.py",
@@ -1253,10 +1879,9 @@ def _remote_main(args: argparse.Namespace) -> None:
         if args.max_steps:
             cmd += [f"--max_steps={args.max_steps}", f"--save_steps={args.max_steps}", "--eval_strategy=no"]
         env_line = "CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True"
-        log.parent.mkdir(parents=True, exist_ok=True)
-        image = os.environ.get("HALO_IMAGE", HALO_IMAGE)
         data_dir = Path(halo_root, "data/phoneref").resolve()
-        log.write_text(f"# image {image}\n# halo root {halo_root}\n# data {data_dir}\n# {env_line} {' '.join(cmd)}\n")
+        with log.open("a") as fh:
+            fh.write(f"# data {data_dir}\n# {env_line} {' '.join(cmd)}\n")
         _sh(cmd, log=log, cwd=halo_root)
         adapters = sorted(str(p.relative_to(out)) for p in out.rglob("adapter_model.safetensors"))
         print(f"run {name}: adapters {adapters}", flush=True)
@@ -1380,6 +2005,28 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("list-runs", parents=[common], help="List checkpoints / adapters under /runs/ckpt on the Brev instance")
 
+    p_status = sub.add_parser(
+        "status",
+        parents=[common],
+        help="Check status of a detached run container (or list containers); pass --follow to reattach and pull",
+    )
+    p_status.add_argument("--run", default="", help="Run/container name to inspect (omit to list all containers)")
+    p_status.add_argument("--follow", action="store_true", help="Poll until container exits, then pull artifacts")
+    p_status.add_argument("--tail", type=int, default=40, help="Number of docker log lines to show (default: 40)")
+
+    p_pull = sub.add_parser(
+        "pull",
+        parents=[common],
+        help="Pull metadata, manifests, logs, and checkpoints for a run by name from the Brev instance",
+    )
+    p_pull.add_argument("--run", required=True, help="Run name to pull (e.g. phoneref-sft-full-20261203-120000)")
+    p_pull.add_argument(
+        "--step",
+        choices=("auto", "prep", "smoke", "train"),
+        default="auto",
+        help="Local output step subdirectory (default: auto from run metadata/name)",
+    )
+
     # Internal container-side entrypoint invoked over SSH inside Halo's Docker image.
     p_rem = sub.add_parser("_remote", help=argparse.SUPPRESS)
     rsub = p_rem.add_subparsers(dest="remote_command", required=True)
@@ -1388,6 +2035,7 @@ def build_parser() -> argparse.ArgumentParser:
     r_train = rsub.add_parser("train")
     r_train.add_argument("--recipe", required=True)
     r_train.add_argument("--run-name", required=True)
+    r_train.add_argument("--step", default="train")
     r_train.add_argument("--max-steps", type=int, default=0)
     r_train.add_argument("--tag", default="")
     r_serve = rsub.add_parser("serve")
