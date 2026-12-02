@@ -8,6 +8,7 @@ and every run's data is reproducible from the repo commit.
     modal run scripts/modal_halo.py::smoke            # H200: 5 steps of the 500-row recipe, checks the adapter saved
     modal run scripts/modal_halo.py::train --recipe phoneref-sft-500
     modal run scripts/modal_halo.py::train --recipe phoneref-sft-full
+    modal run scripts/modal_halo.py::train --recipe phoneref-sft-full-mix   # + 400 general tool-use rows (Glaive)
     modal run scripts/modal_halo.py::list_runs        # list runs / adapters on the volume
     modal serve scripts/modal_halo.py                 # HF+PEFT OpenAI-compatible endpoint (base or adapter)
 
@@ -109,7 +110,7 @@ def _prepare_data(halo_root: str) -> Path:
     out = Path("/runs/data") / _source_hash()
     raw, halo = out / "raw", out / "halo"
     print(f"dataset dir {halo}", flush=True)
-    if not (halo / "manifest-full.json").exists():
+    if not (halo / "manifest-mix.json").exists():  # written last
         _sh(["python", "-m", "phoneref.cli", "generate", "--out", str(raw), "--seed", "42"])
         _sh(["python", "-m", "phoneref.cli", "export-halo", "--train", str(raw / "train_sft.jsonl"),
              "--eval", str(raw / "eval_sft.jsonl"), "--out", str(halo / "full")])
@@ -118,8 +119,17 @@ def _prepare_data(halo_root: str) -> Path:
         (halo / "train.jsonl").write_bytes((halo / "full/train.jsonl").read_bytes())
         (halo / "eval.jsonl").write_bytes((halo / "full/eval.jsonl").read_bytes())
         (halo / "train-500.jsonl").write_bytes((halo / "500/train.jsonl").read_bytes())
+        # General tool-use slice (Glaive v2, decontaminated vs BFCL/IFEval) mixed into the full set, for the
+        # full vs full+general comparison against forgetting.
+        _sh(["python", "-m", "phoneref.cli", "glaive-slice", "--out", str(raw / "glaive_slice.jsonl"),
+             "--n", "400", "--cache", "/runs/bench-cache"])
+        _sh(["python", "-m", "phoneref.cli", "export-halo", "--train", str(raw / "train_sft.jsonl"),
+             "--out", str(halo / "mix"), "--extra-rows", str(raw / "glaive_slice.jsonl")])
+        (halo / "train-mix.jsonl").write_bytes((halo / "mix/train.jsonl").read_bytes())
+        (halo / "glaive-slice.manifest.json").write_bytes((raw / "glaive_slice.manifest.json").read_bytes())
         (halo / "manifest-full.json").write_bytes((halo / "full/manifest.json").read_bytes())
         (halo / "manifest-500.json").write_bytes((halo / "500/manifest.json").read_bytes())
+        (halo / "manifest-mix.json").write_bytes((halo / "mix/manifest.json").read_bytes())  # cache sentinel: last
         runs.commit()
     link = Path(halo_root, "data/phoneref")
     link.parent.mkdir(parents=True, exist_ok=True)
@@ -134,6 +144,8 @@ def prep() -> str:
     halo_root = _halo_root()
     halo = _prepare_data(halo_root)
     _sh(["python", f"{SRC}/scripts/check_sft_render.py", "--data", str(halo / "train.jsonl"),
+         "--tokenizer", MODEL_ID, "--max-length", "8192"])
+    _sh(["python", f"{SRC}/scripts/check_sft_render.py", "--data", str(halo / "train-mix.jsonl"),
          "--tokenizer", MODEL_ID, "--max-length", "8192"])
     _sh(["python", f"{SRC}/scripts/check_sft_render.py", "--data", str(halo / "eval.jsonl"),
          "--tokenizer", MODEL_ID, "--max-length", "8192", "--parity-rows", "0"])

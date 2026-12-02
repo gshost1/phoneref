@@ -150,7 +150,9 @@ def export_halo(
     max_category_frac: float = 0.10,
     limit: int | None = None,
     reasoning_effort: str = REASONING_EFFORT,
+    extra_rows: Path | None = None,
 ) -> dict[str, Any]:
+    """`extra_rows`: ready Halo rows (e.g. the Glaive general slice) mixed into train after curation, seeded."""
     out_dir.mkdir(parents=True, exist_ok=True)
     rows, stats = curate(
         _load(train_path),
@@ -167,8 +169,19 @@ def export_halo(
         "limit": limit,
         "reasoning_effort": reasoning_effort,
         "train": stats,
-        "train_sha256": _write(out_dir / "train.jsonl", (to_halo_row(r, reasoning_effort) for r in rows)),
     }
+    train_rows = [to_halo_row(r, reasoning_effort) for r in rows]
+    if extra_rows is not None:
+        extra = _load(extra_rows)
+        for r in extra:
+            if set(r) != {"messages", "tools", "reasoning_effort"} or r["reasoning_effort"] != reasoning_effort:
+                raise ValueError(f"{extra_rows}: extra rows must be Halo rows with reasoning_effort={reasoning_effort!r}")
+        manifest["extra_rows"] = {"path": str(extra_rows), "count": len(extra),
+                                  "sha256": hashlib.sha256(extra_rows.read_bytes()).hexdigest()}
+        train_rows += extra
+        random.Random(seed + 1).shuffle(train_rows)
+    manifest["train_rows_total"] = len(train_rows)
+    manifest["train_sha256"] = _write(out_dir / "train.jsonl", train_rows)
     if eval_path is not None:
         ev = sorted(_load(eval_path), key=lambda r: r["task_id"])
         manifest["eval_rows"] = len(ev)
