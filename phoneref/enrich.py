@@ -22,7 +22,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import urllib.error
 import urllib.request
 from typing import Any, Callable, Sequence
 
@@ -151,8 +155,106 @@ def _dry_run_rewrite(task: TaskSpec) -> str:
 
 # ------------------------------------------------------------- LLM call
 
+class UsageMeter:
+    """Thread-safe token / request accounting for live API calls."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.reset()
+
+    def reset(self) -> None:
+        with self._lock:
+            self.requests = 0
+            self.prompt_tokens = 0
+            self.completion_tokens = 0
+            self.reasoning_tokens = 0
+            self.retries = 0
+            self.finish_reasons: dict[str, int] = {}
+
+    def add(self, usage: dict[str, Any] | None, finish_reason: str | None) -> None:
+        usage = usage or {}
+        with self._lock:
+            self.requests += 1
+            self.prompt_tokens += int(usage.get("prompt_tokens") or 0)
+            self.completion_tokens += int(usage.get("completion_tokens") or 0)
+            details = usage.get("completion_tokens_details") or {}
+            self.reasoning_tokens += int(details.get("reasoning_tokens") or 0)
+            key = finish_reason or "unknown"
+            self.finish_reasons[key] = self.finish_reasons.get(key, 0) + 1
+
+    def add_retry(self) -> None:
+        with self._lock:
+            self.retries += 1
+
+    def cost_usd(self, price_in: float, price_out: float) -> float:
+        with self._lock:
+            return (self.prompt_tokens * price_in + self.completion_tokens * price_out) / 1_000_000.0
+
+    def snapshot(self, price_in: float | None = None, price_out: float | None = None) -> dict[str, Any]:
+        with self._lock:
+            out: dict[str, Any] = {
+                "requests": self.requests,
+                "retries": self.retries,
+                "prompt_tokens": self.prompt_tokens,
+                "completion_tokens": self.completion_tokens,
+                "reasoning_tokens": self.reasoning_tokens,
+                "finish_reasons": dict(self.finish_reasons),
+            }
+        if price_in is not None and price_out is not None:
+            out["cost_usd"] = round(self.cost_usd(price_in, price_out), 4)
+        return out
+
+
+USAGE = UsageMeter()
+
+_RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+_MAX_ATTEMPTS = 5
+# Some reasoning models (GLM) spend completion tokens on hidden thinking; ask the server to skip it.
+# Dropped automatically (once, process-wide) if the endpoint rejects the field with a 400.
+_NO_THINKING = {"chat_template_kwargs": {"enable_thinking": False}}
+_thinking_flag_ok = True
+
+
+def _post_chat(url: str, api_key: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    """POST with retry/backoff on 429/5xx/network errors. Never logs the key."""
+    global _thinking_flag_ok
+    last: Exception | None = None
+    for attempt in range(_MAX_ATTEMPTS):
+        body = dict(payload)
+        if _thinking_flag_ok:
+            body.update(_NO_THINKING)
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:300]
+            except Exception:  # noqa: BLE001
+                pass
+            if exc.code == 400 and _thinking_flag_ok:
+                _thinking_flag_ok = False  # first 400: maybe the endpoint refuses the flag; retry without it
+                USAGE.add_retry()
+                last = RuntimeError(f"HTTP 400: {detail}")
+                continue
+            last = RuntimeError(f"HTTP {exc.code}: {detail}")
+            if exc.code not in _RETRY_STATUS:
+                raise last
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            last = exc
+        USAGE.add_retry()
+        time.sleep(min(30.0, 1.5 * (2 ** attempt)))
+    raise RuntimeError(f"request failed after {_MAX_ATTEMPTS} attempts: {last}")
+
+
 def _call_llm_rewrite(
-    task: TaskSpec, *, provider: str, model: str, timeout: float = 60.0
+    task: TaskSpec, *, provider: str, model: str, timeout: float = 60.0, max_tokens: int = 400
 ) -> str:
     """Paraphrase via an OpenAI-compatible endpoint. Never logs the key."""
     cfg = PROVIDERS.get(provider)
@@ -166,6 +268,7 @@ def _call_llm_rewrite(
     payload = {
         "model": model,
         "temperature": 0.2,
+        "max_tokens": max_tokens,
         "messages": [
             {
                 "role": "system",
@@ -179,18 +282,10 @@ def _call_llm_rewrite(
             {"role": "user", "content": task.instruction},
         ],
     }
-    req = urllib.request.Request(
-        cfg["base_url"] + "/chat/completions",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-        result = json.loads(resp.read().decode("utf-8"))
-    text = result["choices"][0]["message"].get("content") or ""
+    result = _post_chat(cfg["base_url"] + "/chat/completions", api_key, payload, timeout)
+    choice = result["choices"][0]
+    USAGE.add(result.get("usage"), choice.get("finish_reason"))
+    text = choice["message"].get("content") or ""
     return str(text).strip()
 
 
@@ -287,18 +382,51 @@ def enrich_jsonl(
     tasks = load_tasks_jsonl(in_path)
     if limit is not None:
         tasks = tasks[: max(0, limit)]
-    enriched_tasks = [
-        enrich_task_instruction(
-            t, provider=provider, model=model, dry_run=dry_run, rewrite_fn=rewrite_fn
-        )
-        for t in tasks
-    ]
+    live = rewrite_fn is None and not dry_run
+    workers = max(1, int(os.environ.get("PHONEREF_ENRICH_WORKERS", "8"))) if live else 1
+    price_in = float(os.environ.get("PHONEREF_ENRICH_PRICE_IN", "1.40"))   # USD per 1M input tokens
+    price_out = float(os.environ.get("PHONEREF_ENRICH_PRICE_OUT", "4.40"))  # USD per 1M output tokens
+    budget = float(os.environ["PHONEREF_ENRICH_BUDGET_USD"]) if os.environ.get("PHONEREF_ENRICH_BUDGET_USD") else None
+    if live:
+        USAGE.reset()
+    over_budget = threading.Event()
+
+    def _one(t: TaskSpec) -> TaskSpec:
+        if live and budget is not None and (over_budget.is_set() or USAGE.cost_usd(price_in, price_out) >= budget):
+            over_budget.set()
+            # budget exhausted: keep the original untouched (counted as fallback, flagged in metadata)
+            meta = dict(t.metadata or {})
+            meta["enrichment"] = {"provider": provider, "model": model, "dry_run": False,
+                                  "enriched": False, "error": "budget exhausted"}
+            return TaskSpec(task_id=t.task_id, split=t.split, category=t.category, instruction=t.instruction,
+                            initial_state=t.initial_state, layout=t.layout, ask_policy=t.ask_policy,
+                            user_reply=t.user_reply, allowed_domains=list(t.allowed_domains),
+                            checks_spec=list(t.checks_spec), oracle_actions=list(t.oracle_actions), metadata=meta)
+        return enrich_task_instruction(t, provider=provider, model=model, dry_run=dry_run, rewrite_fn=rewrite_fn)
+
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            enriched_tasks = list(pool.map(_one, tasks))  # preserves input order
+    else:
+        enriched_tasks = [_one(t) for t in tasks]
     write_tasks_jsonl(enriched_tasks, out_path)
     enriched_count = sum(
         1 for t in enriched_tasks if (t.metadata.get("enrichment") or {}).get("enriched")
     )
     total = len(enriched_tasks)
     result: dict[str, Any] = {"total": total, "enriched": enriched_count, "fallback_kept": total - enriched_count}
+    if live:
+        result["usage"] = USAGE.snapshot(price_in, price_out)
+        result["price_usd_per_m"] = {"input": price_in, "output": price_out}
+        errors: dict[str, int] = {}
+        for t in enriched_tasks:
+            err = (t.metadata.get("enrichment") or {}).get("error")
+            if err:
+                errors[err[:80]] = errors.get(err[:80], 0) + 1
+        if errors:
+            result["errors"] = errors
+        if over_budget.is_set():
+            result["budget_exhausted"] = True
     if sft_out_path is not None:
         from phoneref.generator import solve_task_optimally  # lazy by design
         from phoneref.tasks import write_trajectories_jsonl  # lazy by design

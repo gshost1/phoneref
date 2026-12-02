@@ -402,3 +402,54 @@ class TestEnrich(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveEnrichMockedTests(unittest.TestCase):
+    """Live path with urlopen mocked: usage accounting, retry, ordered concurrency."""
+
+    def test_usage_retry_and_order(self) -> None:
+        import io
+        import os
+        import urllib.error
+        from unittest import mock
+
+        import phoneref.enrich as enrich
+
+        calls = {"n": 0}
+
+        class _Resp:
+            def __init__(self, body: bytes) -> None:
+                self._b = body
+
+            def read(self) -> bytes:
+                return self._b
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=0):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise urllib.error.HTTPError(req.full_url, 429, "rl", {}, io.BytesIO(b"slow down"))
+            user = json.loads(req.data.decode())["messages"][-1]["content"]
+            body = {"choices": [{"message": {"content": "Please " + user}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 40, "completion_tokens": 10}}
+            return _Resp(json.dumps(body).encode())
+
+        tasks = _tasks()[:3]
+        with tempfile.TemporaryDirectory() as td:
+            src, dst = Path(td) / "in.jsonl", Path(td) / "out.jsonl"
+            write_tasks_jsonl(tasks, src)
+            env = {"NEBIUS_API_KEY": "test-not-a-key", "PHONEREF_ENRICH_WORKERS": "3"}
+            with mock.patch.dict(os.environ, env), mock.patch("urllib.request.urlopen", fake_urlopen), \
+                    mock.patch("phoneref.enrich.time.sleep"):
+                stats = enrich.enrich_jsonl(src, dst, provider="nebius", model="m")
+            out = load_tasks_jsonl(dst)
+        self.assertEqual([t.task_id for t in out], [t.task_id for t in tasks])
+        self.assertEqual(stats["usage"]["prompt_tokens"], 120)
+        self.assertEqual(stats["usage"]["completion_tokens"], 30)
+        self.assertEqual(stats["usage"]["retries"], 1)
+        self.assertEqual(stats["enriched"], 3)
