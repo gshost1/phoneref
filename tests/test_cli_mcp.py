@@ -220,7 +220,7 @@ class TestMCP(unittest.TestCase):
         self.assertEqual(body["result"]["serverInfo"]["name"], "phoneref")
         _, body = _rpc(self.url, "tools/list", {}, token="secret-token")
         names = [t["name"] for t in body["result"]["tools"]]
-        self.assertEqual(names, ["iphone_do", "iphone_reply", "iphone_cancel"])
+        self.assertEqual(names, ["iphone_do", "iphone_reply", "iphone_status", "iphone_cancel"])
 
     def test_do_waiting_reply_completed(self):
         payload = _call_tool(self.url, "iphone_do", {"task": "do thing", "max_steps": 10}, token="secret-token")
@@ -232,7 +232,8 @@ class TestMCP(unittest.TestCase):
         self.assertEqual(payload2["status"], "completed")
         self.assertEqual(payload2["summary"], "finished")
         self.assertEqual(payload2["session_id"], sid)
-        self.assertGreaterEqual(len(payload2["steps"]), 3)
+        self.assertGreaterEqual(payload2["total_steps"], 3)
+        self.assertEqual([s["tool"] for s in payload2["steps"]], ["tap", "done"])  # only this call's steps
 
     def test_cancel(self):
         payload = _call_tool(self.url, "iphone_do", {"task": "do thing"}, token="secret-token")
@@ -240,10 +241,11 @@ class TestMCP(unittest.TestCase):
         cancelled = _call_tool(self.url, "iphone_cancel", {"session_id": sid}, token="secret-token")
         self.assertEqual(cancelled["status"], "cancelled")
         self.assertEqual(cancelled["session_id"], sid)
-        # Reply after cancel must fail (RPC error).
+        # Reply after cancel must fail (tool error the model can see).
         status, body = _rpc(self.url, "tools/call", {"name": "iphone_reply", "arguments": {"session_id": sid, "reply": "yes"}}, token="secret-token")
         self.assertEqual(status, 200)
-        self.assertIn("error", body)
+        self.assertTrue(body["result"]["isError"])
+        self.assertIn("cancelled", body["result"]["content"][0]["text"])
 
 
 class _FakeOpenAICompatPolicy:
