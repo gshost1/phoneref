@@ -1,0 +1,52 @@
+# phoneref SFT: Inkling-2-Mini LoRA on one H200, on the 500-row stratified subset (first run: does the score move?).
+# Based on Halo's examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml (same model, LoRA targets and memory envelope).
+# Data: `phoneref export-halo --limit 500` (stratified by category; ~1.1M tokens).
+# ~34 optimizer steps of ~33k tokens, roughly 10 minutes on one H200.
+# Launch (inside a Halo checkout or image, data at data/phoneref/):
+#   CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this config>
+
+# --- Model ---
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+pad_token: "<|endoftext|>"
+moe_balancing: none
+
+# --- LoRA (attention of the text tower, as the Halo example) ---
+use_peft: true
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+# --- Dataset ---
+dataset: data/phoneref/train-500.jsonl
+conversation_field: messages
+tools_field: tools
+reasoning_effort_field: reasoning_effort   # every row is "none": the served model must get the same level
+assistant_message_template: "<|message_model|>"
+train_on_completions_only: true
+test_size: 0.02
+dataset_num_proc: 8
+
+# --- Sequence ---
+packing: true
+max_length: 8192
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 4
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Optimizer & LR ---
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 4
+num_train_epochs: 1.0
+seed: 42
+data_seed: 42
+
+# --- Checkpointing & eval ---
+output_dir: checkpoints/phoneref-sft-500
+save_strategy: steps
+save_steps: 1000   # final save only
+save_total_limit: 3
+eval_strategy: steps
+eval_steps: 10
+logging_steps: 1

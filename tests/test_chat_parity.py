@@ -111,3 +111,21 @@ class TestChatParity(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_parse_raw_inkling_call_from_content():
+    from phoneref.chat import parse_tool_call_response
+
+    for content in (
+        'tap{"name":"tap","args":{"ref":"@e3"}}',
+        '<|message_model|>tap<|content_invoke_tool_json|>{"name":"tap","args":{"ref":"@e3"}}<|end_message|>',
+    ):
+        payload = {"choices": [{"message": {"role": "assistant", "content": content}}]}
+        assert parse_tool_call_response(payload) == ("tap", {"ref": "@e3"})
+
+
+def test_reasoning_effort_sent_as_chat_template_kwargs():
+    from phoneref.chat import OpenAICompatPolicy
+
+    policy = OpenAICompatPolicy("http://x/v1", "m", reasoning_effort="none")
+    assert policy.reasoning_effort == "none"

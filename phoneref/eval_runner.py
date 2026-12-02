@@ -558,6 +558,7 @@ def _policy_builder_for_args(args: argparse.Namespace) -> Callable[[int], Callab
             args.model,
             api_key_env=args.api_key_env,
             temperature=args.temperature,
+            reasoning_effort=args.reasoning_effort or None,
         )
         policy.set_seed(seed)
         return lambda task: policy
@@ -578,6 +579,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--model", default=os.environ.get("OPENAI_MODEL", ""))
     parser.add_argument("--api-key-env", default="OPENAI_API_KEY")
     parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--reasoning-effort", default="",
+                        help="send chat_template_kwargs.reasoning_effort (use 'none' for Inkling-2 to match SFT rows)")
     parser.add_argument("--max-steps", type=int, default=25)
     parser.add_argument("--android-control", default=None, help="AndroidControl test JSONL")
     parser.add_argument("--bfcl", default=None)
