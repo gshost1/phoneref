@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phoneref"
+version = "0.1.0"
+description = "Compact @eN-ref accessibility-tree phone control schema, stateful iOS simulator, graders, CLI, and MCP server."
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+phoneref = "phoneref.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["phoneref*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

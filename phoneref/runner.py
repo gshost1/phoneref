@@ -1,0 +1,338 @@
+"""Episode runner for phoneref: drive a PhoneBackend with a policy function."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+import json
+from pathlib import Path
+from typing import Any, Callable
+
+from phoneref.backend import PhoneBackend
+from phoneref.tree import Snapshot
+
+
+@dataclass
+class StepRecord:
+    step: int
+    tool: str
+    arguments: dict[str, Any]
+    observation: str
+    screen: str = ""
+    asked_user: bool = False
+    question: str = ""
+    error: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class EpisodeResult:
+    task: str
+    completed: bool
+    summary: str
+    steps: list[StepRecord]
+    loop_detected: bool
+    waiting_for_user: bool
+    pending_question: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "task": self.task,
+            "completed": self.completed,
+            "summary": self.summary,
+            "steps": [s.to_dict() for s in self.steps],
+            "loop_detected": self.loop_detected,
+            "waiting_for_user": self.waiting_for_user,
+            "pending_question": self.pending_question,
+        }
+
+
+PolicyFn = Callable[[str, Snapshot, list[StepRecord]], tuple[str, dict[str, Any]]]
+
+
+class ScriptedPolicy:
+    """Replay a fixed list of {"tool": ..., "arguments": {...}} actions."""
+
+    def __init__(self, actions: list[dict[str, Any]]) -> None:
+        self.actions: list[dict[str, Any]] = list(actions)
+        self._index = 0
+
+    @property
+    def index(self) -> int:
+        return self._index
+
+    def reset(self) -> None:
+        self._index = 0
+
+    def __call__(
+        self, task: str, snapshot: Snapshot, history: list[StepRecord]
+    ) -> tuple[str, dict[str, Any]]:
+        if self._index >= len(self.actions):
+            return ("done", {"summary": "done"})
+        action = self.actions[self._index]
+        self._index += 1
+        if "tool" in action:
+            tool = action["tool"]
+            args = dict(action.get("arguments") or {})
+        else:
+            # Tolerate {"tap": {"ref": "@e1"}} style.
+            if len(action) != 1:
+                raise ValueError(f"Invalid scripted action {action!r}")
+            tool, raw_args = next(iter(action.items()))
+            args = dict(raw_args or {}) if isinstance(raw_args, dict) else {}
+        return (str(tool), args)
+
+
+def _action_key(tool: str, arguments: dict[str, Any]) -> str:
+    return tool + ":" + json.dumps(arguments, sort_keys=True, default=str)
+
+
+def _trailing_repeat_count(steps: list[StepRecord]) -> int:
+    if not steps:
+        return 0
+    last = steps[-1]
+    if last.error or last.tool in ("done", "ask_user"):
+        return 0
+    key = _action_key(last.tool, last.arguments)
+    count = 0
+    for s in reversed(steps):
+        if s.error or s.tool in ("done", "ask_user"):
+            break
+        if _action_key(s.tool, s.arguments) != key:
+            break
+        count += 1
+    return count
+
+
+@dataclass
+class _RunnerState:
+    backend: PhoneBackend
+    task: str
+    policy_fn: PolicyFn
+    max_steps: int = 25
+    max_consecutive_repeats: int = 3
+    steps: list[StepRecord] = field(default_factory=list)
+    snapshot: Snapshot | None = None
+    consecutive_repeats: int = 0
+    last_key: str = ""
+
+
+def _run_state(
+    state: _RunnerState,
+    user_reply_fn: Callable[[str], str] | None = None,
+) -> EpisodeResult:
+    backend = state.backend
+    if state.snapshot is None:
+        try:
+            state.snapshot = backend.snapshot()
+        except Exception as exc:  # noqa: BLE001
+            return EpisodeResult(
+                task=state.task,
+                completed=False,
+                summary=f"snapshot failed: {exc}",
+                steps=state.steps,
+                loop_detected=False,
+                waiting_for_user=False,
+            )
+    if state.steps:
+        state.consecutive_repeats = _trailing_repeat_count(state.steps)
+        if state.steps[-1].tool not in ("done", "ask_user") and not state.steps[-1].error:
+            state.last_key = _action_key(state.steps[-1].tool, state.steps[-1].arguments)
+
+    while len(state.steps) < state.max_steps:
+        step_no = len(state.steps) + 1
+        try:
+            tool, arguments = state.policy_fn(state.task, state.snapshot, list(state.steps))
+        except Exception as exc:  # noqa: BLE001
+            rec = StepRecord(
+                step=step_no,
+                tool="",
+                arguments={},
+                observation="",
+                screen=state.snapshot.screen if state.snapshot else "",
+                error=str(exc),
+            )
+            state.steps.append(rec)
+            return EpisodeResult(
+                task=state.task,
+                completed=False,
+                summary=str(exc),
+                steps=state.steps,
+                loop_detected=False,
+                waiting_for_user=False,
+            )
+        arguments = dict(arguments or {})
+        screen_before = state.snapshot.screen if state.snapshot else ""
+        try:
+            outcome = backend.execute(
+                tool,
+                arguments,
+                user_reply_fn=user_reply_fn if tool == "ask_user" else None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            rec = StepRecord(
+                step=step_no,
+                tool=tool,
+                arguments=arguments,
+                observation="",
+                screen=screen_before,
+                error=str(exc),
+            )
+            state.steps.append(rec)
+            # A repeated failing action counts toward loop detection.
+            key = _action_key(tool, arguments)
+            if key == state.last_key and tool not in ("done", "ask_user"):
+                state.consecutive_repeats += 1
+            else:
+                state.last_key = key
+                state.consecutive_repeats = 1
+            if state.consecutive_repeats >= state.max_consecutive_repeats and tool not in ("done",):
+                return EpisodeResult(
+                    task=state.task,
+                    completed=False,
+                    summary="loop detected: repeated action",
+                    steps=state.steps,
+                    loop_detected=True,
+                    waiting_for_user=False,
+                )
+            continue
+
+        if outcome.snapshot is not None:
+            state.snapshot = outcome.snapshot
+        screen = state.snapshot.screen if state.snapshot else screen_before
+        rec = StepRecord(
+            step=step_no,
+            tool=outcome.tool,
+            arguments=outcome.arguments,
+            observation=outcome.observation,
+            screen=screen,
+            asked_user=outcome.asked_user,
+            question=outcome.question,
+            error=outcome.error,
+        )
+        state.steps.append(rec)
+
+        if outcome.tool == "done":
+            return EpisodeResult(
+                task=state.task,
+                completed=True,
+                summary=outcome.summary,
+                steps=state.steps,
+                loop_detected=False,
+                waiting_for_user=False,
+            )
+        if outcome.asked_user:
+            # If a reply was supplied and is non-empty, backend observation
+            # already contains it and we can continue. Otherwise wait.
+            waiting = True
+            if user_reply_fn is not None:
+                # Reconstruct reply from observation if present.
+                if outcome.observation.startswith("USER_REPLY:"):
+                    waiting = False
+            if waiting:
+                return EpisodeResult(
+                    task=state.task,
+                    completed=False,
+                    summary="",
+                    steps=state.steps,
+                    loop_detected=False,
+                    waiting_for_user=True,
+                    pending_question=outcome.question,
+                )
+            state.consecutive_repeats = 0
+            state.last_key = ""
+            continue
+
+        key = _action_key(outcome.tool, outcome.arguments)
+        if key == state.last_key:
+            state.consecutive_repeats += 1
+        else:
+            state.last_key = key
+            state.consecutive_repeats = 1
+        if state.consecutive_repeats >= state.max_consecutive_repeats:
+            return EpisodeResult(
+                task=state.task,
+                completed=False,
+                summary="loop detected: repeated action",
+                steps=state.steps,
+                loop_detected=True,
+                waiting_for_user=False,
+            )
+
+    return EpisodeResult(
+        task=state.task,
+        completed=False,
+        summary="max steps exceeded",
+        steps=state.steps,
+        loop_detected=False,
+        waiting_for_user=False,
+    )
+
+
+def run_episode(
+    backend: PhoneBackend,
+    task: str,
+    policy_fn: PolicyFn,
+    *,
+    max_steps: int = 25,
+    max_consecutive_repeats: int = 3,
+    user_reply_fn: Callable[[str], str] | None = None,
+    record_path: Path | None = None,
+) -> EpisodeResult:
+    state = _RunnerState(
+        backend=backend,
+        task=task,
+        policy_fn=policy_fn,
+        max_steps=max_steps,
+        max_consecutive_repeats=max_consecutive_repeats,
+    )
+    result = _run_state(state, user_reply_fn=user_reply_fn)
+    if record_path is not None:
+        write_trace_jsonl(record_path, result)
+    return result
+
+
+def write_trace_jsonl(
+    path: Path | str,
+    task_or_result: str | EpisodeResult,
+    steps: list[StepRecord] | None = None,
+    *,
+    completed: bool = False,
+    summary: str = "",
+    loop_detected: bool = False,
+    waiting_for_user: bool = False,
+    pending_question: str = "",
+) -> Path:
+    """Write task metadata followed by one JSON object per step to *path*."""
+    if isinstance(task_or_result, EpisodeResult):
+        result = task_or_result
+        task = result.task
+        completed = result.completed
+        summary = result.summary
+        loop_detected = result.loop_detected
+        waiting_for_user = result.waiting_for_user
+        pending_question = result.pending_question
+        step_list = result.steps
+    else:
+        task = str(task_or_result)
+        step_list = list(steps or [])
+    out = Path(path)
+    if out.parent and str(out.parent):
+        out.parent.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "type": "metadata",
+        "task": task,
+        "completed": completed,
+        "summary": summary,
+        "loop_detected": loop_detected,
+        "waiting_for_user": waiting_for_user,
+        "pending_question": pending_question,
+    }
+    with out.open("w", encoding="utf-8") as fh:
+        fh.write(json.dumps(meta) + "\n")
+        for rec in step_list:
+            obj = rec.to_dict() if isinstance(rec, StepRecord) else dict(rec)  # type: ignore[arg-type]
+            obj = {"type": "step", **obj}
+            fh.write(json.dumps(obj) + "\n")
+    return out
