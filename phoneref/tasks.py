@@ -94,6 +94,8 @@ def build_check(spec: dict[str, Any]) -> CheckerFn:
         return graders.check_no_unexpected_mutations(**params)
     if kind == "no_tool_loops":
         return graders.check_no_tool_loops(**params)
+    if kind == "done_called":
+        return graders.check_done_called(**params)
     raise ValueError(f"Unknown check type: {kind!r}")
 
 
