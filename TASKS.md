@@ -6,10 +6,11 @@
 ## Day 1–2: Unblock Halo, Credits & Real iPhone Capture (Dec 1–2)
 - [ ] **(George)** Redeem Mistral $100 + 2 months Vibe before **Dec 3**
 - [ ] **(George)** Pool Modal ($200 × 2) into workspace `gshost1`; track Nebius (Dec 2), NVIDIA Brev (Dec 3), Baseten, White Circle ($500 Discord ticket), and Lovable EUR fix
-- [ ] **(George)** Create shared GitHub repo for both teammates + run Halo `competition/setup.sh` fork
+- [x] **(George)** Create shared GitHub repo (`gshost1/phoneref`, issues `#1–#8`); remaining: run Halo `competition/setup.sh` fork
 - [x] **(George)** Inspect Halo repo (`competition/submission.yaml`, `setup.sh`, `agent-docs/models/inkling2.md`, `examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml`, and confirmed `async-grpo` supports custom native-tool-use/MCP environments)
+- [x] **(George)** Install `iphone-control 0.3.4` (`IPHONE_CONTROL_LANG=en`), pair iPhone 14 Pro (iOS 27.2.1, native AX+HID), and merge PR #9 with 19 sanitized real iOS snapshots (`data/real_ios/snapshots/`)
 - [ ] **(Teammate)** Check host RAM on teammate's Mac/Linux box (confirm 16 GB+ host for local 8.45 GB Ora GGUF demo)
-- [ ] **(Teammate)** Follow `HANDOFF_IPHONE.md`: install `iphone-control` (`IPHONE_CONTROL_LANG=en`), connect iPhone 14 Pro, dump ~25–30 sanitized `iphone_list_elements` snapshots + record 20–30 real task traces
+- [ ] **(Teammate)** Follow `HANDOFF_IPHONE.md`: record 20–30 real task traces on iPhone 14 Pro
 
 ## Scoping & Design (Locked Dec 1)
 - [x] Lock target model: **`thinkingmachines/Inkling-2-Mini`** (`track: "ft-inkling"`; host-side + Halo Inkling Track; confirmed 0 existing phone-use fine-tunes)
