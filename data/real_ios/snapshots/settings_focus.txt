@@ -1,0 +1,12 @@
+Button "Settings" id="BackButton" @(38,81) 44x44
+StaticText "Focus" @(196,82) 48x21
+Button "Add" @(355,81) 36x36
+Button "Do Not Disturb" id="com.apple.donotdisturb.mode.default" @(196,157) 361x52
+Button "Personal" id="com.apple.focus.personal-time" @(196,209) 361x52
+Button "Sleep" id="com.apple.sleep.sleep-mode" @(196,261) 361x52
+Button "Work" id="com.apple.focus.work" @(196,313) 361x52
+Other "Focus lets you customize your devices and silence calls and …(112 characters)" @(196,359) 361x40
+Switch "Share Across Devices" value="1" @(196,423) 321x28
+Other "Focus is shared across your devices, and turning one on for …(104 characters)" @(196,469) 361x40
+Button "Focus Status, On" id="Focus Status" @(196,533) 361x52
+Other "When you give an app permission, it can share that you have …(100 characters)" @(196,579) 361x40

@@ -1,0 +1,14 @@
+Button "Settings" id="BackButton" @(38,81) 44x44
+StaticText "Battery" @(196,82) 59x21
+StaticText "82%" @(63,166) 54x40
+Button "Info" id="info.circle.fill" @(350,154) 13x13
+StaticText "Charging" @(80,200) 54x14
+StaticText "CHARGE_LIMIT" @(340,200) 34x14
+StaticText "1h" @(350,234) 13x14
+ActivityIndicator "1" value="1" @(196,362) 19x19
+Button "Battery Health & Charging" id="BATTERY_HEALTH_TITLE" @(196,489) 361x52
+StaticText "Battery Percentage" id="BATTERY_PERCENTAGE_IDENTIFIER" value="1" @(196,541) 321x28
+Switch "Battery Percentage" id="BATTERY_PERCENTAGE_IDENTIFIER_SWITCH" value="1" @(326,541) 63x28
+StaticText "Low Power Mode" id="LOW_POWER_MODE_IDENTIFIER" value="0" @(196,592) 321x28
+Switch "Low Power Mode" id="LOW_POWER_MODE_IDENTIFIER_SWITCH" value="0" @(326,592) 63x28
+Other "iPhone will temporarily reduce some background activities, p…(190 characters)" @(196,651) 361x68

@@ -1,0 +1,13 @@
+Button "Settings" id="BackButton" @(38,81) 44x44
+Button "Edit" @(346,81) 55x36
+StaticText "Wi-Fi" @(62,250) 53x25
+StaticText "Connect to Wi-Fi, view available networks, and manage settin…(116 characters)" @(191,298) 310x61
+Switch "Wi-Fi" id="wifiSettings.powerToggle" value="1" @(196,370) 361x51
+Button "HomeWiFi-5G, Secure Network, Signal Strength: 3 of 3 bars" id="wifiSettings.currentNetworkConnected" @(196,422) 361x54
+StaticText "Other Networks" id="wifiSettings.otherNetworksHeader" @(196,486) 361x39
+Button "NeighborWiFi-2G, Secure Network, Signal Strength: 2 of 3 bars" id="wifiSettings.otherNetworkCell" @(196,532) 361x54
+Button "CafeGuest, Secure Network, Signal Strength: 2 of 3 bars" id="wifiSettings.otherNetworkCell" @(196,586) 361x54
+Button "Apartment-5G, Secure Network, Signal Strength: 2 of 3 bars" id="wifiSettings.otherNetworkCell" @(196,640) 361x54
+Button "StudioWiFi, Secure Network, Signal Strength: 3 of 3 bars" id="wifiSettings.otherNetworkCell" @(196,695) 361x54
+Button "OfficeNet-5G, Secure Network, Signal Strength: 2 of 3 bars" id="wifiSettings.otherNetworkCell" @(196,749) 361x54
+Button "LibraryWiFi, Secure Network, Signal Strength: 3 of 3 bars" id="wifiSettings.otherNetworkCell" @(196,803) 361x54

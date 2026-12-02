@@ -1,0 +1,10 @@
+Button "Settings" id="BackButton" @(38,81) 44x44
+StaticText "General" @(74,250) 77x25
+StaticText "Manage your overall setup and preferences for iPhone, such a…(124 characters)" @(194,308) 317x82
+Button "About" id="com.apple.settings.general.about" @(196,426) 361x51
+Button "Software Update" id="com.apple.settings.general.softwareUpdate" @(196,476) 361x51
+Button "iPhone Storage" id="com.apple.settings.general.deviceStorage" @(196,528) 361x51
+Button "AppleCare & Warranty" id="com.apple.settings.general.appleCareAndWarranty" @(196,614) 361x51
+Button "AirDrop" id="com.apple.settings.general.airDrop" @(196,700) 361x51
+Button "AirPlay & Continuity" id="com.apple.settings.general.airPlayAndContinuity" @(196,750) 361x51
+Button "Picture in Picture" id="com.apple.settings.general.pictureInPicture" @(196,802) 361x51

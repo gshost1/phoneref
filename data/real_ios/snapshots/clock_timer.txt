@@ -1,0 +1,16 @@
+Button "Edit" @(346,81) 54x36
+StaticText "Timers" @(68,138) 105x40
+PickerWheel "0" value="0" @(90,296) 105x291
+PickerWheel "3" value="3" @(200,296) 105x291
+PickerWheel "0" value="0" @(310,296) 105x291
+Button "Close" @(56,478) 72x72
+Button "play" @(337,478) 72x72
+StaticText "Label" @(196,560) 353x52
+TextField "Timer" value="Timer" @(220,560) 265x22
+Button "Sound, Radar" @(196,612) 353x52
+Other "Recents" @(196,682) 393x43
+StaticText "three minutes" id="recent-timer-0" @(196,748) 393x90
+Button "World Clock" value="0" @(75,800) 100x54
+Button "Alarms" value="0" @(156,800) 100x54
+Button "Stopwatch" value="0" @(237,800) 100x54
+Button "Timers" value="1" @(318,800) 100x54

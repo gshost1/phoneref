@@ -1,0 +1,12 @@
+Button "Settings" id="BackButton" @(38,81) 44x44
+StaticText "Display & Brightness" @(196,82) 165x21
+Other "Brightness" @(196,140) 361x53
+Slider "Screen brightness" id="BRIGHTNESS" value="59%" @(196,191) 361x50
+Switch "True Tone" id="WHITE_BALANCE" value="1" @(196,242) 321x28
+Other "Automatically adapt iPhone display based on ambient lighting…(131 characters)" @(196,295) 361x54
+Button "Night Shift, 22:00 to 07:00" id="BLUE_LIGHT_REDUCTION" @(196,366) 361x52
+Button "Auto-Lock, 30 seconds" id="AUTOLOCK" @(196,453) 361x52
+Switch "Raise to Wake" id="RAISE_TO_WAKE" value="1" @(196,505) 321x28
+Button "Always On Display, Off" id="ALWAYS_ON" @(196,592) 361x52
+Other "Always On Display dims the Lock Screen while keeping informa…(131 characters)" @(196,645) 361x54
+Button "More in Accessibility Settings…" id="MORE_IN_ACCESSIBILITY_SETTINGS" @(196,716) 361x52

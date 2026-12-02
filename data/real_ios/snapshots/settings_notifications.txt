@@ -1,0 +1,16 @@
+Button "Settings" id="BackButton" @(38,81) 44x44
+StaticText "Notifications" @(196,82) 101x21
+Other "Display As" @(196,131) 361x36
+StaticText "NOTIFICATION_LIST_DISPLAY_STYLE_CELL" @(196,230) 361x163
+Button "Count" @(76,230) 120x163
+Other "Stack" @(196,230) 120x163
+Button "List" @(317,230) 120x163
+Other "Choose the default for how notifications appear." @(196,325) 361x26
+Button "Scheduled Summary, Off" id="SCHEDULED_DELIVERY_ID" @(196,382) 361x52
+Button "Show Previews, When Unlocked" id="SHOW_PREVIEW_GROUP_ID" @(196,434) 361x52
+Button "Screen Sharing, Notifications Off" id="SCREENSHARING_ID" @(196,486) 361x52
+Button "Announce Notifications, On" id="SPOKEN_NOTIFICATIONS_ID" @(196,573) 361x52
+Button "Suggestion Notifications, On" id="SIRI_SUGGESTIONS_ID" @(196,625) 361x52
+Other "Notification Style" @(196,686) 361x36
+Button "Adobe Scan" id="com.adobe.scan.ios" value="Banners" @(196,734) 361x59
+Button "Amazon" id="com.amazon.Amazon" value="Off" @(196,792) 361x59

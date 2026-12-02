@@ -1,0 +1,22 @@
+Button "Activate to dismiss pop-up window." @(196,30) 393x59
+Button "Cancel" id="cancel-button" @(38,97) 36x36
+Button "Event" value="1" @(134,97) 125x48
+Button "Reminder" value="0" @(260,97) 125x48
+Button "Done" id="add-button" @(355,97) 36x36
+TextView "Title" id="title-field" @(206,166) 326x34
+StaticText "Starts" id="start-date-picker-cell" @(74,228) 43x19
+Button "Dec 1, 2026" id="start-date-picker-cell" @(230,228) 111x33
+Button "21:00" id="start-date-picker-cell" @(324,228) 65x33
+StaticText "Ends" id="end-date-picker-cell" @(70,278) 36x19
+Button "Dec 1, 2026" id="end-date-picker-cell" @(228,278) 111x34
+Button "22:00" id="end-date-picker-cell" @(324,278) 67x34
+Switch "All-day" id="all-day-switch-cell" value="0" @(204,328) 305x28
+Button "Repeat, Never" id="repeat-cell" @(204,378) 305x34
+StaticText "Location" @(196,448) 361x39
+Button "Location or Video Call" @(196,494) 361x51
+Button "I" @(56,546) 111x44
+Button "The" @(166,546) 111x44
+Button "I’m" @(278,546) 111x44
+Button "Dictate with Hex" @(364,546) 59x44
+Button "Next keyboard" value="English (US)" @(42,818) 68x69
+Button "Dictate" id="dictation" @(350,818) 68x69

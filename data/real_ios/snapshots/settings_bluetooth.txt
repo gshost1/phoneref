@@ -1,0 +1,15 @@
+Button "Settings" id="BackButton" @(38,81) 44x44
+StaticText "Bluetooth" @(197,82) 78x21
+StaticText "Bluetooth" @(84,234) 96x25
+StaticText "Connect to accessories you can use for activities such as st…(118 characters)" @(192,282) 313x61
+Switch "Bluetooth" id="BLUETOOTH" value="1" @(196,353) 321x28
+Other "This iPhone is discoverable as “Alex’s iPhone” while Blue…(83 characters)" @(196,399) 361x40
+Other "My Devices" @(196,438) 361x36
+Button "Alex’s AirPods Pro" id="00:00:00:00:00:00" value="Connected" @(196,480) 361x51
+Button "Desk Speaker" id="00:00:00:00:00:00" value="Not Connected" @(196,532) 361x51
+Button "DAC Adapter" id="00:00:00:00:00:00" value="Not Connected" @(196,582) 361x51
+Button "Alex’s Apple Watch" id="00000000-0000-0000-0000-000000000000" value="Not Connected" @(196,634) 361x51
+Button "Car Audio" id="00:00:00:00:00:00" value="Not Connected" @(196,684) 361x51
+Button "Bluetooth Speaker" id="00:00:00:00:00:00" value="Not Connected" @(196,736) 361x51
+Button "Portable Speaker" id="00:00:00:00:00:00" value="Not Connected" @(196,786) 361x51
+Button "Living Room Speaker" id="00:00:00:00:00:00" value="Not Connected" @(196,832) 361x51
