@@ -41,8 +41,10 @@ __all__ = [
     "required_entities",
     "forbidden_tokens",
     "preserves_entities",
+    "is_assistant_voice",
     "enrich_task_instruction",
     "enrich_jsonl",
+    "refilter_jsonl",
 ]
 
 PROVIDERS: dict[str, dict[str, str]] = {
@@ -201,6 +203,56 @@ def preserves_entities(task: TaskSpec, candidate: str) -> bool:
         if token.lower() in lowered and token.lower() not in original:
             return False
     return True
+
+
+# ------------------------------------------- assistant-voice / refusal filter
+
+_Q = "['\u2019]"  # straight or curly apostrophe
+# First-person assistant talk, refusals and meta commentary. A real user instruction never says these about
+# itself ("I can't delete ... without live access", "here is the paraphrase", "as an AI").
+_ASSISTANT_VOICE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        rf"\bI(?:{_Q}m| am) (?:unable|not able|sorry|afraid|an? (?:ai|assistant|language model|text))\b",
+        rf"\bI (?:can(?:{_Q}t|not)|can not|couldn{_Q}t|could not) ",
+        rf"\bI (?:don{_Q}t|do not|doesn{_Q}t|have no|lack|only have) (?:have )?(?:any )?(?:access|tools?|ability|capabilit|permission|way|live|real-time|memory)",
+        r"\bI (?:can|could) only\b",
+        r"\bI apologi[sz]e\b",
+        r"\bas an? (?:ai|assistant|language model|llm)\b",
+        r"\b(?:live|direct|real-time) access\b",
+        r"\b(?:no|without) (?:tools|access)\b",
+        r"\bfrom memory\b",
+        r"\b(?:access|connect(?:ed|ion)?) to your (?:calendar|phone|device|contacts|messages|mail|notes|reminders|iphone)\b",
+        r"\bwhat I can do\b",
+        r"\b(?:paraphras|restat|rephras|reword|rewrit)(?:e|es|ed|ing)\b",
+        r"\bparaphrase\b",
+        r"\bhere(?:'s| is| are)\b",
+        r"^\s*(?:sure|certainly|of course|okay|ok|absolutely)\b[,!.:]",
+        r"^\s*(?:paraphrased|rewritten|revised|reworded|rephrased)(?: (?:instruction|version|task))?\s*:",
+        r"\bsorry\b",
+    )
+)
+
+
+def is_assistant_voice(task: TaskSpec, candidate: str) -> bool:
+    """True iff *candidate* reads like an assistant refusal / meta reply instead of a user instruction.
+
+    Text that is a required entity (e.g. a message body "I can't make it") or that the original instruction
+    already contained is exempt, so legitimate instructions that quote such words are never rejected.
+    """
+    entities = sorted((e for e in required_entities(task) if e), key=len, reverse=True)
+
+    def _strip(value: str) -> str:
+        for entity in entities:
+            value = re.sub(re.escape(entity), " ", value, flags=re.IGNORECASE)
+        return value
+
+    text = _strip(candidate or "")
+    original = _strip(task.instruction or "")
+    for pat in _ASSISTANT_VOICE_PATTERNS:
+        if pat.search(text) and not pat.search(original):
+            return True
+    return False
 
 
 # ------------------------------------------------------------- dry-run
@@ -435,6 +487,9 @@ def enrich_task_instruction(
         candidate = ""
 
     enriched = bool(candidate) and candidate != task.instruction and preserves_entities(task, candidate)
+    if enriched and is_assistant_voice(task, candidate):
+        enriched = False
+        error = error or "rejected: assistant-voice/refusal output"
     metadata = dict(task.metadata or {})
     metadata["enrichment"] = {
         "provider": provider,
@@ -556,3 +611,90 @@ def enrich_jsonl(
         result["sft_written"] = len(samples)
         result["sft_out_path"] = str(sft_out_path)
     return result
+
+
+# ------------------------------------------------- re-filter existing output
+
+def refilter_jsonl(
+    in_path: str | Path,
+    out_path: str | Path,
+    *,
+    sft_out_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Re-apply the entity and assistant-voice filters to an existing enriched tasks file, with no API calls.
+
+    Every enriched task whose instruction now fails a filter goes back to its ``metadata["original_instruction"]``
+    (flagged ``enriched=False`` with the reason). When *sft_out_path* is given, the SFT trajectories are rebuilt
+    from the filtered tasks, like ``enrich_jsonl(sft_out_path=...)`` does.
+    """
+    tasks = load_tasks_jsonl(in_path)
+    out: list[TaskSpec] = []
+    reverted: list[str] = []
+    for t in tasks:
+        meta = dict(t.metadata or {})
+        enr = dict(meta.get("enrichment") or {})
+        original = meta.get("original_instruction")
+        if enr.get("enriched") and original and t.instruction != original:
+            probe = TaskSpec(
+                task_id=t.task_id, split=t.split, category=t.category, instruction=original,
+                initial_state=t.initial_state, layout=t.layout, ask_policy=t.ask_policy, user_reply=t.user_reply,
+                allowed_domains=list(t.allowed_domains), checks_spec=list(t.checks_spec),
+                oracle_actions=list(t.oracle_actions), metadata=meta,
+            )
+            reason = ""
+            if not preserves_entities(probe, t.instruction):
+                reason = "rejected on refilter: entities not preserved"
+            elif is_assistant_voice(probe, t.instruction):
+                reason = "rejected on refilter: assistant-voice/refusal output"
+            if reason:
+                meta.pop("original_instruction", None)
+                enr.update({"enriched": False, "error": reason})
+                meta["enrichment"] = enr
+                t = TaskSpec(
+                    task_id=t.task_id, split=t.split, category=t.category, instruction=original,
+                    initial_state=t.initial_state, layout=t.layout, ask_policy=t.ask_policy, user_reply=t.user_reply,
+                    allowed_domains=list(t.allowed_domains), checks_spec=list(t.checks_spec),
+                    oracle_actions=list(t.oracle_actions), metadata=meta,
+                )
+                reverted.append(t.task_id)
+        out.append(t)
+    write_tasks_jsonl(out, out_path)
+    enriched = sum(1 for t in out if (t.metadata.get("enrichment") or {}).get("enriched"))
+    result: dict[str, Any] = {
+        "total": len(out), "enriched": enriched, "fallback_kept": len(out) - enriched,
+        "reverted": len(reverted), "reverted_task_ids": reverted[:50],
+    }
+    if sft_out_path is not None:
+        from phoneref.generator import solve_task_optimally  # lazy by design
+        from phoneref.tasks import write_trajectories_jsonl  # lazy by design
+
+        samples = []
+        for t in out:
+            try:
+                samples.append(solve_task_optimally(t))
+            except Exception:
+                continue
+        write_trajectories_jsonl(samples, sft_out_path)
+        result["sft_written"] = len(samples)
+        result["sft_out_path"] = str(sft_out_path)
+    return result
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """`python -m phoneref.enrich refilter --in tasks.jsonl --out tasks.filtered.jsonl [--sft-out sft.jsonl]`."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python -m phoneref.enrich")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("refilter", help="Re-apply entity + refusal filters to an enriched tasks file (no API calls)")
+    p.add_argument("--in", dest="input_path", required=True)
+    p.add_argument("--out", dest="output_path", required=True)
+    p.add_argument("--sft-out", dest="sft_out_path", default=None)
+    args = parser.parse_args(argv)
+    stats = refilter_jsonl(args.input_path, args.output_path, sft_out_path=args.sft_out_path)
+    print(json.dumps(stats, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
