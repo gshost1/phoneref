@@ -419,6 +419,16 @@
     "screen_points": "393x852"
   },
   {
+    "file": "settings_appearance.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_appearance",
+    "element_count": 12,
+    "captured_at": "2026-12-03T07:35:36Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "settings_battery.txt",
     "bundle_id": "com.apple.Preferences",
     "screen": "settings_battery",
@@ -435,6 +445,16 @@
     "captured_at": "2026-12-02T04:37:55Z",
     "iOS": "27.2.1",
     "screen_points": "393x852"
+  },
+  {
+    "file": "settings_bluetooth_no_devices.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_bluetooth_no_devices",
+    "element_count": 7,
+    "captured_at": "2026-12-03T07:35:55Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
   },
   {
     "file": "settings_cellular_no_sim.txt",
@@ -601,11 +621,31 @@
     "screen_points": "393x852"
   },
   {
+    "file": "settings_wifi_networks.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_wifi_networks",
+    "element_count": 12,
+    "captured_at": "2026-12-03T07:35:03Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "share_sheet_note.txt",
     "bundle_id": "com.apple.mobilenotes",
     "screen": "share_sheet_note",
     "element_count": 9,
     "captured_at": "2026-12-03T07:14:08Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "spotlight_contact_and_event_results.txt",
+    "bundle_id": "com.apple.Spotlight",
+    "screen": "spotlight_contact_and_event_results",
+    "element_count": 15,
+    "captured_at": "2026-12-03T07:25:45Z",
     "iOS": "27",
     "screen_points": "393x852",
     "source": "mobilerun-cloud"
@@ -641,6 +681,16 @@
     "source": "mobilerun-cloud"
   },
   {
+    "file": "spotlight_message_address_picker.txt",
+    "bundle_id": "com.apple.Spotlight",
+    "screen": "spotlight_message_address_picker",
+    "element_count": 4,
+    "captured_at": "2026-12-03T07:26:14Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "system_alert_notification_permission.txt",
     "bundle_id": "com.apple.springboard",
     "screen": "system_alert_notification_permission",
@@ -656,6 +706,16 @@
     "screen": "system_alert_restore_app",
     "element_count": 4,
     "captured_at": "2026-12-03T06:58:29Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "system_alert_turn_off_bluetooth.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "system_alert_turn_off_bluetooth",
+    "element_count": 4,
+    "captured_at": "2026-12-03T07:34:16Z",
     "iOS": "27",
     "screen_points": "393x852",
     "source": "mobilerun-cloud"

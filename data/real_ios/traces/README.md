@@ -22,5 +22,9 @@ Each `*.jsonl` file is one task. Each line is one step:
   - Settings reopens on the last page you visited.
   - A notification-permission prompt appears the first time Calendar launches.
   - Settings search ranks "Bluetooth, Privacy & Security" above the main Bluetooth page.
+  - Turning Bluetooth off asks for confirmation first ("Turn off Bluetooth?").
+  - The Notes editor's back button is labelled "Search" after you open a note from search.
+  - Phone search shows "No Results" before you type anything.
+- **Scrubbing:** real nearby Wi-Fi names are replaced with `Example-WiFi`, `Example-WiFi-2`, and so on.
 
 Rebuild a trace from recorded states with `scripts/build_mobilerun_trace.py` (see its docstring).

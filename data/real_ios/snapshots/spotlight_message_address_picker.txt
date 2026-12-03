@@ -1,0 +1,4 @@
+StaticText "Messages" @(133,304)
+Button "mobile, (555) 010-0102" @(133,352)
+Button "home, taylor.chen@example.com" @(133,421)
+Button "Dismiss context menu" @(197,426)

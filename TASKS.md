@@ -12,8 +12,10 @@
 - [x] **(George)** Inspect Halo repo (`competition/submission.yaml`, `setup.sh`, `agent-docs/models/inkling2.md`, `examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml`, and confirmed `async-grpo` supports custom native-tool-use/MCP environments)
 - [x] **(George)** Install `iphone-control 0.3.4` (`IPHONE_CONTROL_LANG=en`), pair iPhone 14 Pro (iOS 27.2.1, native AX+HID), and merge PR #9 with 19 sanitized real iOS snapshots (`data/real_ios/snapshots/`)
 - [ ] **(Teammate)** Check host RAM on teammate's Mac/Linux box (confirm 16 GB+ host for local 8.45 GB Ora GGUF demo)
-- [ ] **(Teammate)** Follow `HANDOFF_IPHONE.md`: record 20–30 real task traces on iPhone 14 Pro (held out of training as real-phone test set)
-- [ ] **(Teammate)** Dump ~50 more distinct screens, Messages + Mail first (`HANDOFF_IPHONE.md` Phase 1 step 4)
+- [x] **(Teammate)** Follow `HANDOFF_IPHONE.md`: record 20–30 real task traces on iPhone 14 Pro (held out of training as real-phone test set)
+  - Dec 3: 20 traces / 60 steps in `data/real_ios/traces/` (issue #3), recorded on a **Mobilerun cloud iPhone (iOS 27)**, not the iPhone 14 Pro, dummy contacts only. Gaps: no Mail/Maps (stubs on the cloud device), no Messages threads with content (would need real SMS), focused fields read `•••`, no element sizes. Re-record a few on the 14 Pro if sizes matter for replay.
+- [x] **(Teammate)** Dump ~50 more distinct screens, Messages + Mail first (`HANDOFF_IPHONE.md` Phase 1 step 4)
+  - Dec 3: 57 new Mobilerun-cloud screens (`"source": "mobilerun-cloud"` in `manifest.json`, issue #2): Messages, Contacts, Calendar, Notes, Settings sub-pages, Spotlight, Clock, alerts and odd states. Mail could not be captured (stub app on the cloud device).
 
 ## Scoping & Design (Locked Dec 1)
 - [x] Lock target model: **`thinkingmachines/Inkling-2-Mini`** (`track: "ft-inkling"`; host-side + Halo Inkling Track; confirmed 0 existing phone-use fine-tunes)
