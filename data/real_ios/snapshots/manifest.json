@@ -1,5 +1,45 @@
 [
   {
+    "file": "calendar_day_overlapping_events.txt",
+    "bundle_id": "com.apple.mobilecal",
+    "screen": "calendar_day_overlapping_events",
+    "element_count": 28,
+    "captured_at": "2026-12-03T07:06:53Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "calendar_delete_confirmation.txt",
+    "bundle_id": "com.apple.mobilecal",
+    "screen": "calendar_delete_confirmation",
+    "element_count": 2,
+    "captured_at": "2026-12-03T07:07:14Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "calendar_edit_event.txt",
+    "bundle_id": "com.apple.mobilecal",
+    "screen": "calendar_edit_event",
+    "element_count": 16,
+    "captured_at": "2026-12-03T07:08:40Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "calendar_event_detail.txt",
+    "bundle_id": "com.apple.mobilecal",
+    "screen": "calendar_event_detail",
+    "element_count": 18,
+    "captured_at": "2026-12-03T07:07:07Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "calendar_main.txt",
     "bundle_id": "com.apple.mobilecal",
     "screen": "calendar_main",
@@ -9,6 +49,16 @@
     "screen_points": "393x852"
   },
   {
+    "file": "calendar_month_view.txt",
+    "bundle_id": "com.apple.mobilecal",
+    "screen": "calendar_month_view",
+    "element_count": 39,
+    "captured_at": "2026-12-03T07:09:14Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "calendar_new_event.txt",
     "bundle_id": "com.apple.mobilecal",
     "screen": "calendar_new_event",
@@ -16,6 +66,26 @@
     "captured_at": "2026-12-02T04:37:55Z",
     "iOS": "27.2.1",
     "screen_points": "393x852"
+  },
+  {
+    "file": "calendar_search_results.txt",
+    "bundle_id": "com.apple.mobilecal",
+    "screen": "calendar_search_results",
+    "element_count": 10,
+    "captured_at": "2026-12-03T07:09:32Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "calendar_whats_new.txt",
+    "bundle_id": "com.apple.mobilecal",
+    "screen": "calendar_whats_new",
+    "element_count": 4,
+    "captured_at": "2026-12-03T07:05:44Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
   },
   {
     "file": "clock_alarms.txt",
@@ -54,6 +124,36 @@
     "screen_points": "393x852"
   },
   {
+    "file": "contacts_detail.txt",
+    "bundle_id": "com.apple.mobilephone",
+    "screen": "contacts_detail",
+    "element_count": 17,
+    "captured_at": "2026-12-03T07:01:45Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "contacts_edit.txt",
+    "bundle_id": "com.apple.mobilephone",
+    "screen": "contacts_edit",
+    "element_count": 20,
+    "captured_at": "2026-12-03T07:02:31Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "contacts_list.txt",
+    "bundle_id": "com.apple.mobilephone",
+    "screen": "contacts_list",
+    "element_count": 10,
+    "captured_at": "2026-12-03T07:03:43Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "contacts_new.txt",
     "bundle_id": "com.apple.MobileAddressBook",
     "screen": "contacts_new",
@@ -61,6 +161,36 @@
     "captured_at": "2026-12-02T04:37:55Z",
     "iOS": "27.2.1",
     "screen_points": "393x852"
+  },
+  {
+    "file": "contacts_new_name_filled.txt",
+    "bundle_id": "com.apple.mobilephone",
+    "screen": "contacts_new_name_filled",
+    "element_count": 16,
+    "captured_at": "2026-12-03T07:01:18Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "contacts_new_scrolled_fields.txt",
+    "bundle_id": "com.apple.mobilephone",
+    "screen": "contacts_new_scrolled_fields",
+    "element_count": 16,
+    "captured_at": "2026-12-03T07:01:06Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "contacts_search_two_alex.txt",
+    "bundle_id": "com.apple.mobilephone",
+    "screen": "contacts_search_two_alex",
+    "element_count": 11,
+    "captured_at": "2026-12-03T07:03:57Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
   },
   {
     "file": "home_springboard.txt",
@@ -72,6 +202,96 @@
     "screen_points": "393x852"
   },
   {
+    "file": "lock_screen_notification.txt",
+    "bundle_id": "com.apple.springboard",
+    "screen": "lock_screen_notification",
+    "element_count": 6,
+    "captured_at": "2026-12-03T07:00:10Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "messages_compose_draft_ready_to_send.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_compose_draft_ready_to_send",
+    "element_count": 13,
+    "captured_at": "2026-12-03T07:05:01Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "messages_compose_new.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_compose_new",
+    "element_count": 9,
+    "captured_at": "2026-12-03T06:57:43Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "messages_compose_new_keyboard_tip.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_compose_new_keyboard_tip",
+    "element_count": 9,
+    "captured_at": "2026-12-03T06:57:28Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "messages_compose_recipient_selected.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_compose_recipient_selected",
+    "element_count": 11,
+    "captured_at": "2026-12-03T07:04:41Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "messages_contact_picker_two_alex.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_contact_picker_two_alex",
+    "element_count": 8,
+    "captured_at": "2026-12-03T07:04:27Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "messages_empty_list.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_empty_list",
+    "element_count": 8,
+    "captured_at": "2026-12-03T06:57:12Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "messages_filter_menu.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_filter_menu",
+    "element_count": 5,
+    "captured_at": "2026-12-03T07:05:20Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "messages_shared_with_you_sheet.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_shared_with_you_sheet",
+    "element_count": 7,
+    "captured_at": "2026-12-03T06:56:58Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "notes_main.txt",
     "bundle_id": "com.apple.mobilenotes",
     "screen": "notes_main",
@@ -79,6 +299,26 @@
     "captured_at": "2026-12-02T04:37:55Z",
     "iOS": "27.2.1",
     "screen_points": "393x852"
+  },
+  {
+    "file": "phone_contacts_empty.txt",
+    "bundle_id": "com.apple.mobilephone",
+    "screen": "phone_contacts_empty",
+    "element_count": 10,
+    "captured_at": "2026-12-03T07:00:40Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "phone_recents_empty.txt",
+    "bundle_id": "com.apple.mobilephone",
+    "screen": "phone_recents_empty",
+    "element_count": 8,
+    "captured_at": "2026-12-03T07:00:40Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
   },
   {
     "file": "reminders_main.txt",
@@ -169,5 +409,15 @@
     "captured_at": "2026-12-02T04:37:55Z",
     "iOS": "27.2.1",
     "screen_points": "393x852"
+  },
+  {
+    "file": "system_alert_restore_app.txt",
+    "bundle_id": "com.apple.springboard",
+    "screen": "system_alert_restore_app",
+    "element_count": 4,
+    "captured_at": "2026-12-03T06:58:29Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
   }
 ]
