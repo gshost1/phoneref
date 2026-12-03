@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NVIDIA Brev launcher for phoneref: Halo SFT of Inkling-2-Mini on 1x H200 (fallback 1x H100), plus eval serve.
+"""NVIDIA Brev launcher for phoneref: Halo SFT of Inkling-2-Mini on 1x H200 (any 1x GPU with >= 96 GB), plus eval serve.
 
 Parity launcher with scripts/modal_halo.py: same subcommands (prep / smoke / train / serve / list-runs),
 same Halo recipes (recipes/phoneref-sft-*.yaml), same seeded data export (seed 42), same Halo container image
@@ -51,8 +51,10 @@ HALO_IMAGE = os.environ.get("HALO_IMAGE", "public.ecr.aws/whitecircle/halo:hoppe
 MODEL_ID = "thinkingmachines/Inkling-2-Mini"
 DEFAULT_SEED = 42
 DEFAULT_INSTANCE = "phoneref-halo"
-DEFAULT_GPUS = "H200,H100"
-DEFAULT_MIN_VRAM_GB = 80
+DEFAULT_GPUS = "H200"
+# Packed 8,192-token blocks peak near 85 GiB (Halo: 49 GiB weights + ~4.4 GiB per 1k tokens; 7,326 tokens = 81.5 GiB),
+# so an 80 GB H100 runs out of memory and a 94 GB H100 NVL (87.5 GiB) has no headroom. --min-vram lower at your own risk.
+DEFAULT_MIN_VRAM_GB = 96
 DEFAULT_MIN_DISK_GB = 200
 DEFAULT_CREATE_TIMEOUT = 600
 DEFAULT_INSTANCE_POLL_INTERVAL = 5.0
@@ -355,7 +357,7 @@ def select_single_gpu_types(
             if vram_tier == 1:
                 warnings.append(
                     f"fallback type {inst_type} ({gpu_label}) has {vram:.0f} GB VRAM "
-                    "(UNVERIFIED: may be tight for Inkling-2-Mini max_length=8192; H200 141 GB or H100 96 GB preferred)"
+                    "(likely out of memory: Inkling-2-Mini packed max_length=8192 peaks near 85 GiB; H200 141 GB preferred)"
                 )
 
     return selected, warnings
@@ -991,7 +993,7 @@ def ensure_instance(
     *,
     on_instance_exists: Callable[[], None] | None = None,
 ) -> None:
-    """Reuse an existing Brev instance by name, start it if stopped, or create a 1x H200 (fallback 1x H100)."""
+    """Reuse an existing Brev instance by name, start it if stopped, or create a 1x H200 (>= 96 GB VRAM)."""
     instance = args.instance
     gpu_list = [g.strip() for g in args.gpu.split(",") if g.strip()]
 
@@ -2108,7 +2110,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     ap = argparse.ArgumentParser(
         prog="brev_halo.py",
-        description="Launch phoneref Halo SFT (prep / smoke / train / serve / list-runs) on an NVIDIA Brev 1x H200/H100.",
+        description="Launch phoneref Halo SFT (prep / smoke / train / serve / list-runs) on an NVIDIA Brev 1x H200.",
     )
     sub = ap.add_subparsers(dest="command", required=True)
 
