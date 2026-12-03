@@ -1,0 +1,45 @@
+Button "Select" @(332,81) 83x36
+Button "All Mailboxes" value="1" @(106,131) 181x36
+Button "Current Mailbox" value="0" @(288,131) 181x36
+Other "Top Results" id="Mail.searchSuggestions.Header" @(196,178) 393x57
+Cell "Taylor Chen, Lunch Tue 12:30?, 4:32 AM, https://example.com/" id="Mail.messageList.cell" @(196,270) 393x128
+Other "Suggestions" id="Mail.searchSuggestions.Header" @(196,362) 393x57
+Cell "Subject contains: lunch" id="Mail.searchSuggestions.cell.suggestion.message" @(196,420) 393x59
+Cell "lunch tue 12" id="Mail.searchSuggestions.cell.suggestion.none" @(196,480) 393x59
+SearchField "Mail.messageList.searchBar.searchTextField" value="lunch" @(166,492) 317x37
+Button "Clear text" @(298,492) 27x27
+Button "close" @(361,492) 38x38
+Key "q" @(24,602) 38x54
+Key "w" @(62,602) 39x54
+Key "e" @(102,602) 39x54
+Key "r" @(140,602) 39x54
+Key "t" @(178,602) 39x54
+Key "y" @(217,602) 38x54
+Key "u" @(256,602) 39x54
+Key "i" @(294,602) 39x54
+Key "o" @(332,602) 39x54
+Key "p" @(372,602) 39x54
+Key "a" @(44,656) 39x54
+Key "s" @(82,656) 39x54
+Key "d" @(120,656) 39x54
+Key "f" @(160,656) 39x54
+Key "g" @(197,656) 38x54
+Key "h" @(236,656) 39x54
+Key "j" @(274,656) 39x54
+Key "k" @(314,656) 39x54
+Key "l" @(352,656) 39x54
+Key "shift" @(30,710) 50x54
+Key "z" @(82,710) 39x54
+Key "x" @(120,710) 39x54
+Key "c" @(160,710) 39x54
+Key "v" @(197,710) 38x54
+Key "b" @(236,710) 39x54
+Key "n" @(274,710) 39x54
+Key "m" @(314,710) 39x54
+Key "delete" @(365,710) 50x54
+Key "numbers" id="more" @(29,764) 48x54
+Key "Emoji" id="emoji" @(77,764) 48x54
+Key "space" @(198,764) 193x54
+Key "search" id="Search" @(342,764) 97x54
+Button "Next keyboard" value="Emoji" @(42,818) 68x69
+Button "Dictate" id="dictation" @(350,818) 68x69

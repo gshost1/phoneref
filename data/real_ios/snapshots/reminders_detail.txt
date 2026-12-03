@@ -1,0 +1,16 @@
+Button "Cancel" @(38,97) 36x36
+StaticText "Details" @(196,96) 66x25
+Button "Done" @(355,97) 36x36
+Button "Describe Reminder" @(196,161) 341x26
+TextView "Describe Reminder" id="magic-compose-field" @(196,162) 341x24
+TextView "Describe Reminder" value="Bread" @(219,206) 272x24
+StaticText "Describe Reminder" @(58,206) 41x23
+TextView "Notes" id="Notes text view" @(196,276) 321x29
+Other "Date & Time" @(196,346) 361x48
+Other "Date" value="Off, Collapsed" @(196,400) 361x59
+Other "Time" value="Off, Collapsed" @(196,458) 361x59
+Other "Organization" @(196,527) 361x48
+Button "List" value="Reminders, List badge, Blue" @(196,580) 361x59
+Other "Priority" value="None" @(196,646) 361x59
+Other "Places & People" @(196,716) 361x48
+Other "Location" value="Off, Collapsed" @(196,770) 361x59

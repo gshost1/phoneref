@@ -1,0 +1,7 @@
+Button "Edit" @(343,81) 60x36
+StaticText "Mailboxes" @(110,145) 187x48
+StaticText "Updated Just Now" id="MailStatusBar" @(196,177) 361x20
+Cell "Inbox" id="Mail.mailboxList.cell.isCollapsed" value="1 Unread Message" @(196,226) 361x59
+Cell "VIP" id="Mail.mailboxList.cell.isCollapsed" @(196,286) 361x59
+Cell "Gmail" id="Mail.mailboxList.cell.account.isCollapsed" value="1 Unread Message" @(196,358) 361x51
+Button "Compose" id="Mail.mailboxList.composeButton" @(341,800) 38x38

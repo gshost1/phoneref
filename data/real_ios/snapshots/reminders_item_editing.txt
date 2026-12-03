@@ -1,0 +1,48 @@
+Button "Back" id="BackButton" @(38,81) 44x44
+StaticText "Reminders" @(196,80) 103x25
+Button "More" id="TopOverflowBarButtonItem" @(299,81) 36x36
+Button "Done" @(355,81) 36x36
+Other "Eggs, Incomplete" @(196,186) 393x49
+TextView "Title" value="Bread" @(200,236) 273x29
+TextView "Notes" id="Notes text view" value="Add Note" @(220,265) 314x26
+Button "Edit Details" @(365,235) 44x44
+Button "Date" @(84,308) 43x43
+Button "Location" @(136,308) 43x43
+Button "Circle" @(34,235) 44x44
+Button "“Bread”" @(116,546) 111x44
+Button "Breadcrumbs" @(226,546) 111x44
+Button "Breaded" @(338,546) 111x44
+Key "q" @(24,602) 38x54
+Key "w" @(62,602) 39x54
+Key "e" @(102,602) 39x54
+Key "r" @(140,602) 39x54
+Key "t" @(178,602) 39x54
+Key "y" @(217,602) 38x54
+Key "u" @(256,602) 39x54
+Key "i" @(294,602) 39x54
+Key "o" @(332,602) 39x54
+Key "p" @(372,602) 39x54
+Key "a" @(44,656) 39x54
+Key "s" @(82,656) 39x54
+Key "d" @(120,656) 39x54
+Key "f" @(160,656) 39x54
+Key "g" @(197,656) 38x54
+Key "h" @(236,656) 39x54
+Key "j" @(274,656) 39x54
+Key "k" @(314,656) 39x54
+Key "l" @(352,656) 39x54
+Key "shift" @(30,710) 50x54
+Key "z" @(82,710) 39x54
+Key "x" @(120,710) 39x54
+Key "c" @(160,710) 39x54
+Key "v" @(197,710) 38x54
+Key "b" @(236,710) 39x54
+Key "n" @(274,710) 39x54
+Key "m" @(314,710) 39x54
+Key "delete" @(365,710) 50x54
+Key "numbers" id="more" @(29,764) 48x54
+Key "Emoji" id="emoji" @(77,764) 48x54
+Key "space" @(198,764) 193x54
+Key "return" id="Return" @(342,764) 97x54
+Button "Next keyboard" value="Emoji" @(42,818) 68x69
+Button "Dictate" id="dictation" @(350,818) 68x69

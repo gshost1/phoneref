@@ -1,0 +1,11 @@
+StaticText "Weather" @(91,81) 150x46
+PopUpButton "More" @(354,81) 33x36
+StaticText "Stay Informed" @(161,143) 146x28
+Button "Close" id="xmark.circle.fill" @(350,140) 26x26
+StaticText "See notifications and widgets about weather in locations significant to you." @(212,200) 248x77
+Button "Turn On" @(196,289) 329x58
+Button "Seattle, My Location, Home, 44°, Cloudy, High: 47°, Low: 38°" @(196,412) 393x131
+Button "Chicago, 6:45 AM, 29°, Partly Cloudy, High: 34°, Low: 25°" @(196,554) 393x131
+Button "Denver, 5:45 AM, 31°, Clear, High: 41°, Low: 22°" @(196,698) 393x131
+SearchField "Search for a city or airport" value="Search for a city or airport" @(196,800) 337x33
+Button "Dictate" @(339,800) 22x26
