@@ -1,0 +1,15 @@
+Other "412 Oak St" id="VKPointFeature" @(199,292) 30x30
+Button "Card controller" id="Card grabber" value="Half screen" @(197,484) 96x23
+Button "cloudy, 46 degrees, Air Quality, 22, Good" id="WeatherStackView" @(60,88) 76x57
+Button "3D mode" id="ModeButton3D" @(46,333) 48x48
+Button "Look Around" id="LookAroundPreview" @(86,413) 128x96
+Button "Map Modes" id="SettingsButton.Driving" @(347,389) 48x48
+Button "Tracking" id="UserLocationButton" value="Off" @(347,437) 48x48
+Button "Share" @(44,514) 35x35
+Button "close" @(348,514) 35x35
+Other "412 Oak St" id="PlaceHeaderView" @(196,502) 377x51
+Button "8 min, driving" id="ActionRowItemTypeDirections" @(196,580) 346x65
+Other "Details" id="PlaceDetailsSectionHeader" @(196,651) 346x40
+Button "add" id="AddButton" @(136,794) 43x36
+Button "favorite" id="FavoriteButton" @(196,794) 49x36
+Button "More" id="MoreButton" @(256,794) 43x36

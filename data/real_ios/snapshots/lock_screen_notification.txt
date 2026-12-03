@@ -1,0 +1,6 @@
+Other "100% battery power" @(333,30)
+StaticText "Thu Dec 3" @(197,92)
+StaticText "7:00 AM" @(197,155)
+Button "DEVICE HUB, now, Device Hub, This device was viewed remotely from Mac" @(197,685)
+Button "Flashlight" @(75,773)
+Button "Show Notifications" @(25,852)

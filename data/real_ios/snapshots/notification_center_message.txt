@@ -1,0 +1,10 @@
+Alert "Thu Dec 3" @(196,447) 365x746
+StaticText "Thu Dec 3" @(196,92) 341x36
+StaticText "4:52 AM" @(195,155) 284x138
+Button "MESSAGES, 2 minutes ago, Alex Rivera, On my way" id="ListCell" @(196,262) 365x75
+Button "MESSAGES, 24 minutes ago, Taylor Chen, See you at 7 tonight" id="ListCell" @(196,358) 365x99
+ScrollView "GMAIL, Grouped, 18 minutes ago, Taylor Chen, Lunch Tue 12:30?, 2 more notifications" id="ListCell" @(196,510) 365x189
+Button "PASSWORDS, 21 minutes ago, Password Saved, Your password for example.com was saved to Passwords." id="ListCell" @(197,639) 356x120
+Button "DEVICE HUB, 28 minutes ago, Device Hub, This device was viewed remotely from Mac" id="ListCell" @(196,682) 305x83
+Button "Flashlight" id="flashlight-orb-button" value="Off" @(75,773) 94x94
+Button "Camera" id="camera-orb-button" @(318,773) 94x94

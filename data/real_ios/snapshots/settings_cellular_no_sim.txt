@@ -1,0 +1,5 @@
+Button "Settings" @(38,81)
+StaticText "Cellular" @(197,81)
+StaticText "Cellular" @(72,235)
+StaticText "Find out how much data you’re using, set data restrictions, and manage carrier settings such as eSIM and Wi-Fi calling.…" @(191,295)
+Button "Set Up Cellular" @(89,415)

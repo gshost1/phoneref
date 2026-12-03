@@ -1,0 +1,3 @@
+StaticText "Delete Contact" @(196,634) 180x28
+StaticText "Are you sure you want to delete this contact?" @(196,694) 180x77
+Button "Delete" @(196,778) 208x48

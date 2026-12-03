@@ -1,0 +1,14 @@
+Button "Inbox Gmail, 1 unread message" id="BackButton" @(53,81) 74x44
+Button "Next message" @(292,81) 44x36
+Button "Previous message" @(351,81) 44x36
+Button "Summarize" value="1 Message" @(196,130) 393x35
+Button "Contact photo for Taylor Chen" @(56,205) 64x64
+Button "Taylor Chen, Address" @(163,186) 146x33
+StaticText "‎To:‌⁨alexrivera@exampl…" @(223,214) 250x25
+StaticText "4:32 AM" @(331,188) 76x26
+StaticText "Lunch Tue 12:30?" @(140,278) 231x34
+Link "https://example.com/lunch-menu" @(141,357) 234x58
+Button "Archive" id="Mail.conversationView.Toolbar.ArchiveButton" @(66,800) 49x38
+Button "Move" id="Mail.conversationView.Toolbar.MoveButton" @(130,800) 53x38
+Button "More actions" id="Mail.conversationView.Toolbar.RevealActionButton" @(196,800) 50x38
+Button "Compose" id="Mail.conversationView.Toolbar.ComposeButton" @(333,800) 38x38

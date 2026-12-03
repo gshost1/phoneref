@@ -1,0 +1,7 @@
+Button "Settings" @(38,81)
+StaticText "Bluetooth" @(82,235)
+StaticText "Connect to accessories you can use for activities such as streaming music, making phone calls, and gaming. Learn more…" @(197,284)
+Switch "Bluetooth" value="1" @(197,358)
+Other "This iPhone is discoverable as “iPhone” while Bluetooth Settings is open." @(197,407)
+StaticText "Devices" @(64,453)
+Other "In progress" @(115,453)

@@ -1,0 +1,20 @@
+Button "Back" id="BackButton" @(38,81) 44x44
+StaticText "Inbox Gmail" @(128,71) 112x26
+Button "Select" @(276,81) 83x36
+Button "More" id="TopOverflowBarButtonItem" @(355,81) 36x36
+Other "Updated Just Now" id="MailStatusBar" @(145,94) 146x16
+Cell "Primary" @(82,144) 133x46
+Cell "Transactions" @(192,144) 70x46
+Cell "Updates" value="Messages Unread" @(270,144) 70x46
+Cell "Promotions" @(348,144) 70x46
+StaticText "Mail Categories" @(200,213) 339x28
+StaticText "Find the messages that matter most in Primary and organize everything else." @(200,272) 339x77
+StaticText "Tap the  menu to learn more." @(200,332) 339x25
+Button "Try Categories" @(200,392) 339x36
+Button "Turn Off" @(200,443) 339x32
+Cell "Unread, Taylor Chen, Q4 product datasheet, 4:34 AM, Has attachments, Attachment:" id="Mail.messageList.cell" @(196,552) 393x128
+Cell "Taylor Chen, Lunch Tue 12:30?, 4:32 AM, https://example.com/" id="Mail.messageList.cell" @(196,680) 393x128
+Button "Toggle Filtering" @(52,800) 38x38
+SearchField "Mail.messageList.searchBar.searchTextField" value="Search" @(196,800) 217x33
+Button "Dictate" @(279,800) 22x26
+Button "Compose" id="Mail.messageList.composeButton" @(341,800) 38x38

@@ -1,0 +1,5 @@
+Button "Messages" selected @(252,90)
+Button "Spam" @(252,132)
+Button "Recently Deleted" @(252,174)
+Button "Manage Filtering" @(252,237)
+Button "Dismiss context menu" @(197,426)

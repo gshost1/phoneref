@@ -1,0 +1,7 @@
+StaticText "Shared with You" @(197,166)
+StaticText "Content shared in Messages can automatically appear in apps such as Music, Photos, Safari, and more." @(197,236)
+Other "Atelier Schwimmer" @(179,326)
+Other "azuremagazine.com" @(179,342)
+Other @(197,679)
+Button "OK" @(197,726)
+Button "Edit in Settings" @(197,788)

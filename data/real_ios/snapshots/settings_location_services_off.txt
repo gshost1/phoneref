@@ -1,0 +1,5 @@
+Button "Privacy & Security" @(38,81)
+StaticText "Location Services" @(197,81)
+Switch "Location Services" value="0" @(197,157)
+Button "Location Alerts" @(197,211)
+Button "Share My Location" disabled @(197,361)

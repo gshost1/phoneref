@@ -1,0 +1,6 @@
+Button "View as Gallery" @(252,90)
+Button "Select Notes" @(252,153)
+Button "Sort By, Default (Date Edited)" @(252,204)
+Button "Group By Date, Default (On)" @(252,264)
+Button "View Attachments" @(252,315)
+Button "Dismiss context menu" @(197,426)

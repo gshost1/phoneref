@@ -1,0 +1,7 @@
+Button "Back" id="BackButton" @(38,81) 44x44
+StaticText "Reminders" @(196,80) 103x25
+Button "More" id="TopOverflowBarButtonItem" @(290,81) 43x36
+Button "Search" @(350,81) 46x36
+Other "Eggs, Completed" @(196,186) 393x49
+Other "Bread, Incomplete" @(196,236) 393x49
+Button "New Reminder" @(341,800) 38x38
