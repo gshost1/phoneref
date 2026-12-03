@@ -2,13 +2,13 @@ StaticText "Search" @(82,81) 124x46
 Button "My Account" id="AppStore.accountButton" @(355,81) 44x44
 SearchField "AppStore.searchField" value="Games, Apps, and More" @(196,142) 353x58
 Button "Dictate" @(345,142) 24x29
-Button "⁦⁨Suggested⁩ ⁩" id="AppStore.shelf.header[parentId=E78231A6-…" @(196,206) 353x50
+Button "⁦⁨Suggested⁩ ⁩" id="AppStore.shelf.header[parentId=00000000-…" @(196,206) 353x50
 Cell "Advertisement, Waymo, Autonomous ride-hailing, ​" id="AppStore.shelfItem.smallLockup[id=134352…" @(196,272) 353x82
 StaticText "Advertisement" id="AppStore.shelfItemSubComponent.advertisement" @(112,300) 39x23
 Button "Get" id="AppStore.offerButton[state=get]" @(336,272) 74x82
-Cell "Lords Mobile: Kingdom Wars, Rule your Dominion!" id="AppStore.shelfItem.smallLockup[id=107197…" @(196,370) 353x82
+Cell "Numbers: Spreadsheets, Make spreadsheets with ease" id="AppStore.shelfItem.smallLockup[id=361304…" @(196,370) 353x82
 Button "Get, In‑App Purchases" id="AppStore.offerButton[state=get]" @(336,370) 74x82
-Cell "Kiddopia: Kids Learning Games, 3000+ Learning games for kids" id="AppStore.shelfItem.smallLockup[id=122339…" @(196,469) 353x82
+Cell "Pages: Documents, Create beautiful documents" id="AppStore.shelfItem.smallLockup[id=361309…" @(196,469) 353x82
 Button "Get, In‑App Purchases" id="AppStore.offerButton[state=get]" @(336,469) 74x82
 Button "⁦⁨Browse⁩ ⁩" id="AppStore.shelf.header[parentId=R8803-11:…" @(196,577) 353x50
 Cell "Top Downloaded Apps" id="AppStore.shelfItem.searchChartsAndCatego…" @(106,650) 172x96

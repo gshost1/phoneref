@@ -16,6 +16,6 @@ Button "Photos" @(348,492) 48x38
 Button "I" @(56,546) 111x44
 Button "The" @(166,546) 111x44
 Button "I’m" @(278,546) 111x44
-Button "Dictate with Hex" @(364,546) 59x44
+Button "Dictate" @(364,546) 59x44
 Button "Next keyboard" value="English (US)" @(42,818) 68x69
 Button "Dictate" id="dictation" @(350,818) 68x69

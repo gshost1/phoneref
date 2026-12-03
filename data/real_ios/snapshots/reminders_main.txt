@@ -7,7 +7,7 @@ Button "All, 7 reminders" @(104,246) 177x79
 Button "Flagged, 0 reminders" @(288,246) 177x79
 Button "Urgent, 0 reminders" @(104,334) 177x79
 Button "Completed" @(288,334) 177x79
-Cell "My Lists" id="<x-apple-reminderkit://REMCDAccount/B306…" @(196,414) 361x45
-Cell "Reminders, 7 reminders" id="<x-apple-reminderkit://REMCDList/5C92A08…" value="List badge, bright orange" @(196,467) 361x62
-Cell "grocery, 0 reminders" id="<x-apple-reminderkit://REMCDList/E567784…" value="List badge, Blue" @(196,529) 361x62
+Cell "My Lists" id="<x-apple-reminderkit://REMCDAccount/A0000000…" @(196,414) 361x45
+Cell "Reminders, 7 reminders" id="<x-apple-reminderkit://REMCDList/B0000000…" value="List badge, bright orange" @(196,467) 361x62
+Cell "grocery, 0 reminders" id="<x-apple-reminderkit://REMCDList/B0000001…" value="List badge, Blue" @(196,529) 361x62
 Button "New Reminder" @(341,800) 38x38

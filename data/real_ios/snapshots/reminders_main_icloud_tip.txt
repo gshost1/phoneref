@@ -9,6 +9,6 @@ StaticText "Sync Reminders with iCloud" @(175,364) 174x57
 Button "Close" id="xmark.circle.fill" @(350,347) 26x26
 StaticText "To access your reminders on all of your devices, sign into i…(87 characters)" @(220,448) 265x103
 Button "Go to Settings" @(196,551) 329x58
-Cell "My Lists" id="<x-apple-reminderkit://REMCDAccount/3B24…" @(196,640) 361x54
-Cell "Reminders, 0 reminders" id="<x-apple-reminderkit://REMCDList/3C8C2A7…" value=", Blue" @(196,698) 361x62
+Cell "My Lists" id="<x-apple-reminderkit://REMCDAccount/A0000001…" @(196,640) 361x54
+Cell "Reminders, 0 reminders" id="<x-apple-reminderkit://REMCDList/B0000002…" value=", Blue" @(196,698) 361x62
 Button "New Reminder" @(341,800) 38x38
