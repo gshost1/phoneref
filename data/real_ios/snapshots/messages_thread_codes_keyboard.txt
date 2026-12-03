@@ -1,0 +1,48 @@
+Button "3 unread" id="BackButton" @(58,81) 83x44
+Button "Contact photo for Alex Rivera" @(197,89) 60x60
+Button "FaceTime" @(354,81) 31x36
+Button "Alex" id="ConversationTitle" value="Hide Conversation Details" @(196,132) 79x37
+Other "Alex Rivera, Yeah I remember that, I still have it, 4:07 AM" id="Sticker" @(146,181) 259x82
+Link "Your iMessage, Dinner Fri 7:30pm, 412 Oak St?, 4:24 AM" id="Sticker" @(248,272) 259x82
+Link "Your iMessage, Your code is 482193, 4:25 AM" id="Sticker" @(260,340) 234x55
+Link "Your iMessage, New code: 482913, 4:25 AM" id="Sticker" @(268,394) 218x55
+StaticText "Delivered" @(320,434) 75x20
+Button "add" @(36,484) 40x40
+TextView "Message" id="messageBodyField" value="iMessage" @(206,484) 254x48
+Button "Record audio" @(356,484) 22x22
+Button "Write with Siri" @(172,546) 345x44
+Button "Open text effects" id="Text Effects Button" @(369,546) 48x44
+Key "q" @(24,602) 38x54
+Key "w" @(62,602) 39x54
+Key "e" @(102,602) 39x54
+Key "r" @(140,602) 39x54
+Key "t" @(178,602) 39x54
+Key "y" @(217,602) 38x54
+Key "u" @(256,602) 39x54
+Key "i" @(294,602) 39x54
+Key "o" @(332,602) 39x54
+Key "p" @(372,602) 39x54
+Key "a" @(44,656) 39x54
+Key "s" @(82,656) 39x54
+Key "d" @(120,656) 39x54
+Key "f" @(160,656) 39x54
+Key "g" @(197,656) 38x54
+Key "h" @(236,656) 39x54
+Key "j" @(274,656) 39x54
+Key "k" @(314,656) 39x54
+Key "l" @(352,656) 39x54
+Key "shift" @(30,710) 50x54
+Key "z" @(82,710) 39x54
+Key "x" @(120,710) 39x54
+Key "c" @(160,710) 39x54
+Key "v" @(197,710) 38x54
+Key "b" @(236,710) 39x54
+Key "n" @(274,710) 39x54
+Key "m" @(314,710) 39x54
+Key "delete" @(365,710) 50x54
+Key "numbers" id="more" @(29,764) 48x54
+Key "Emoji" id="emoji" @(77,764) 48x54
+Key "space" @(198,764) 193x54
+Key "return" id="Return" @(342,764) 97x54
+Button "Next keyboard" value="简体拼音" @(42,818) 68x69
+Button "Dictate" id="dictation" @(350,818) 68x69

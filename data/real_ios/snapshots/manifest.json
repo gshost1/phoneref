@@ -1,5 +1,25 @@
 [
   {
+    "file": "appstore_search.txt",
+    "bundle_id": "com.apple.AppStore",
+    "screen": "appstore_search",
+    "element_count": 22,
+    "captured_at": "2026-12-03T12:45:55Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "appstore_today.txt",
+    "bundle_id": "com.apple.AppStore",
+    "screen": "appstore_today",
+    "element_count": 14,
+    "captured_at": "2026-12-03T12:45:46Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
     "file": "calendar_main.txt",
     "bundle_id": "com.apple.mobilecal",
     "screen": "calendar_main",
@@ -54,6 +74,16 @@
     "screen_points": "393x852"
   },
   {
+    "file": "contacts_delete_confirmation.txt",
+    "bundle_id": "com.apple.MobileAddressBook",
+    "screen": "contacts_delete_confirmation",
+    "element_count": 3,
+    "captured_at": "2026-12-03T12:46:51Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
     "file": "contacts_new.txt",
     "bundle_id": "com.apple.MobileAddressBook",
     "screen": "contacts_new",
@@ -72,6 +102,166 @@
     "screen_points": "393x852"
   },
   {
+    "file": "mail_actions_sheet.txt",
+    "bundle_id": "com.apple.mobilemail",
+    "screen": "mail_actions_sheet",
+    "element_count": 6,
+    "captured_at": "2026-12-03T12:40:00Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "mail_compose_new.txt",
+    "bundle_id": "com.apple.mobilemail",
+    "screen": "mail_compose_new",
+    "element_count": 47,
+    "captured_at": "2026-12-03T12:40:40Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "mail_compose_recipient_suggestion.txt",
+    "bundle_id": "com.apple.mobilemail",
+    "screen": "mail_compose_recipient_suggestion",
+    "element_count": 44,
+    "captured_at": "2026-12-03T12:40:51Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "mail_empty_folder.txt",
+    "bundle_id": "com.apple.mobilemail",
+    "screen": "mail_empty_folder",
+    "element_count": 9,
+    "captured_at": "2026-12-03T12:41:37Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "mail_inbox_categories_tip.txt",
+    "bundle_id": "com.apple.mobilemail",
+    "screen": "mail_inbox_categories_tip",
+    "element_count": 20,
+    "captured_at": "2026-12-03T12:39:44Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "mail_mailboxes.txt",
+    "bundle_id": "com.apple.mobilemail",
+    "screen": "mail_mailboxes",
+    "element_count": 7,
+    "captured_at": "2026-12-03T12:39:35Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "mail_mailboxes_account_expanded.txt",
+    "bundle_id": "com.apple.mobilemail",
+    "screen": "mail_mailboxes_account_expanded",
+    "element_count": 13,
+    "captured_at": "2026-12-03T12:41:28Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "mail_open_email_attachment.txt",
+    "bundle_id": "com.apple.mobilemail",
+    "screen": "mail_open_email_attachment",
+    "element_count": 14,
+    "captured_at": "2026-12-03T12:40:32Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "mail_open_email_link.txt",
+    "bundle_id": "com.apple.mobilemail",
+    "screen": "mail_open_email_link",
+    "element_count": 14,
+    "captured_at": "2026-12-03T12:39:54Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "mail_reply_send_later_tip.txt",
+    "bundle_id": "com.apple.mobilemail",
+    "screen": "mail_reply_send_later_tip",
+    "element_count": 50,
+    "captured_at": "2026-12-03T12:40:10Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "mail_search_results.txt",
+    "bundle_id": "com.apple.mobilemail",
+    "screen": "mail_search_results",
+    "element_count": 45,
+    "captured_at": "2026-12-03T12:41:14Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "maps_place_from_message_address.txt",
+    "bundle_id": "com.apple.Maps",
+    "screen": "maps_place_from_message_address",
+    "element_count": 15,
+    "captured_at": "2026-12-03T12:36:32Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "messages_conversation_details.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_conversation_details",
+    "element_count": 15,
+    "captured_at": "2026-12-03T12:35:59Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "messages_thread_codes_keyboard.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_thread_codes_keyboard",
+    "element_count": 48,
+    "captured_at": "2026-12-03T12:36:18Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "messages_thread_codes_received.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_thread_codes_received",
+    "element_count": 17,
+    "captured_at": "2026-12-03T12:49:56Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "messages_thread_open.txt",
+    "bundle_id": "com.apple.MobileSMS",
+    "screen": "messages_thread_open",
+    "element_count": 13,
+    "captured_at": "2026-12-03T12:12:11Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
     "file": "notes_main.txt",
     "bundle_id": "com.apple.mobilenotes",
     "screen": "notes_main",
@@ -81,6 +271,66 @@
     "screen_points": "393x852"
   },
   {
+    "file": "notification_center_message.txt",
+    "bundle_id": "com.apple.springboard",
+    "screen": "notification_center_message",
+    "element_count": 10,
+    "captured_at": "2026-12-03T12:52:56Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "photos_library_grid.txt",
+    "bundle_id": "com.apple.mobileslideshow",
+    "screen": "photos_library_grid",
+    "element_count": 46,
+    "captured_at": "2026-12-03T12:46:12Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "reminders_detail.txt",
+    "bundle_id": "com.apple.reminders",
+    "screen": "reminders_detail",
+    "element_count": 16,
+    "captured_at": "2026-12-03T12:45:09Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "reminders_item_editing.txt",
+    "bundle_id": "com.apple.reminders",
+    "screen": "reminders_item_editing",
+    "element_count": 48,
+    "captured_at": "2026-12-03T12:44:47Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "reminders_list_empty.txt",
+    "bundle_id": "com.apple.reminders",
+    "screen": "reminders_list_empty",
+    "element_count": 6,
+    "captured_at": "2026-12-03T12:44:31Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "reminders_list_with_completed.txt",
+    "bundle_id": "com.apple.reminders",
+    "screen": "reminders_list_with_completed",
+    "element_count": 7,
+    "captured_at": "2026-12-03T12:44:59Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
     "file": "reminders_main.txt",
     "bundle_id": "com.apple.reminders",
     "screen": "reminders_main",
@@ -88,6 +338,16 @@
     "captured_at": "2026-12-02T04:37:55Z",
     "iOS": "27.2.1",
     "screen_points": "393x852"
+  },
+  {
+    "file": "reminders_main_icloud_tip.txt",
+    "bundle_id": "com.apple.reminders",
+    "screen": "reminders_main_icloud_tip",
+    "element_count": 14,
+    "captured_at": "2026-12-03T12:44:23Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
   },
   {
     "file": "reminders_new.txt",
@@ -169,5 +429,25 @@
     "captured_at": "2026-12-02T04:37:55Z",
     "iOS": "27.2.1",
     "screen_points": "393x852"
+  },
+  {
+    "file": "weather_current_location.txt",
+    "bundle_id": "com.apple.weather",
+    "screen": "weather_current_location",
+    "element_count": 20,
+    "captured_at": "2026-12-03T12:45:26Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
+  },
+  {
+    "file": "weather_location_list.txt",
+    "bundle_id": "com.apple.weather",
+    "screen": "weather_location_list",
+    "element_count": 11,
+    "captured_at": "2026-12-03T12:45:34Z",
+    "iOS": "27.2.1",
+    "screen_points": "393x852",
+    "source": "real-iphone15pro"
   }
 ]

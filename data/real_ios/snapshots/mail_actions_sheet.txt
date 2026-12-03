@@ -1,0 +1,6 @@
+Cell "Taylor Chen, https://example.com/" @(177,449) 308x76
+Button "close" @(348,440) 35x35
+Cell "Reply" id="Mail.ActionsViewController.Reply" @(107,562) 168x97
+Cell "Reply All" id="Mail.ActionsViewController.ReplyAll" @(285,562) 168x97
+Cell "Forward" id="Mail.ActionsViewController.Foward" @(107,678) 168x97
+Cell "Archive Message" id="Mail.ActionsViewController.ArchiveMessage" @(285,678) 168x97

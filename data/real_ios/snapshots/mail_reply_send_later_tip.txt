@@ -1,0 +1,52 @@
+Button "Sheet Grabber" value="Expanded" @(197,67) 100x24
+Button "Minimize draft" @(196,56) 393x5
+Button "Cancel" id="Mail.cancelSendButton" @(38,97) 36x36
+StaticText "Re: Lunch Tue 12:30?" @(196,96) 204x25
+Button "Send" id="Mail.sendButton" @(355,97) 36x36
+StaticText "Send Later" @(210,153) 241x28
+Button "Close" @(351,151) 26x24
+StaticText "Touch and hold the Send button to schedule a time to send this message." @(210,210) 241x77
+StaticText "Cc/Bcc, From:" @(80,58) 128x25
+StaticText "alex@example.com" @(272,58) 246x25
+TextView "Subject:" id="subjectField" value="Re: Lunch Tue 12:30?" @(196,122) 393x65
+TextField "Message Body" value="Sent from my iPhone
+
+On Dec 3, 2026, at 4:32 AM, Taylor Chen " @(196,504) 393x793
+Button "Format Text" @(232,490) 31x20
+Button "Insert Attachment Actions" @(289,490) 26x28
+Button "Insert Drawing" @(348,490) 32x32
+Button "Write with Siri" @(196,546) 393x44
+Key "q" @(24,602) 38x54
+Key "w" @(62,602) 39x54
+Key "e" @(102,602) 39x54
+Key "r" @(140,602) 39x54
+Key "t" @(178,602) 39x54
+Key "y" @(217,602) 38x54
+Key "u" @(256,602) 39x54
+Key "i" @(294,602) 39x54
+Key "o" @(332,602) 39x54
+Key "p" @(372,602) 39x54
+Key "a" @(44,656) 39x54
+Key "s" @(82,656) 39x54
+Key "d" @(120,656) 39x54
+Key "f" @(160,656) 39x54
+Key "g" @(197,656) 38x54
+Key "h" @(236,656) 39x54
+Key "j" @(274,656) 39x54
+Key "k" @(314,656) 39x54
+Key "l" @(352,656) 39x54
+Key "shift" @(30,710) 50x54
+Key "z" @(82,710) 39x54
+Key "x" @(120,710) 39x54
+Key "c" @(160,710) 39x54
+Key "v" @(197,710) 38x54
+Key "b" @(236,710) 39x54
+Key "n" @(274,710) 39x54
+Key "m" @(314,710) 39x54
+Key "delete" @(365,710) 50x54
+Key "numbers" id="more" @(29,764) 48x54
+Key "Emoji" id="emoji" @(77,764) 48x54
+Key "space" @(198,764) 193x54
+Key "return" id="Return" @(342,764) 97x54
+Button "Next keyboard" value="简体拼音" @(42,818) 68x69
+Button "Dictate" id="dictation" @(350,818) 68x69

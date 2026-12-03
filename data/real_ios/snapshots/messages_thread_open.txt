@@ -1,0 +1,13 @@
+Button "3 unread" id="BackButton" @(56,81) 81x44
+Button "Contact photo for Alex Rivera" @(197,89) 60x60
+Button "FaceTime" @(354,81) 31x36
+Button "Alex" id="ConversationTitle" value="Show Conversation Details" @(196,132) 79x37
+Other "Your iMessage, How’s your dog doing these days? Send me some…(111 characters)" id="Sticker" @(243,169) 268x136
+Other "Your iMessage, Do you still have that baseball bat you used …(241 characters)" id="Sticker" @(241,395) 272x298
+StaticText "Delivered" @(320,557) 75x20
+Other "Alex Rivera, Yeah, let’s do the dinner, 4:06 AM" id="Sticker" @(147,604) 262x55
+Other "Alex Rivera, He’s doing okay, 4:07 AM" id="Sticker" @(108,658) 184x55
+Other "Alex Rivera, Yeah I remember that, I still have it, 4:07 AM" id="Sticker" @(146,726) 259x82
+Button "add" @(48,800) 40x40
+TextView "Message" id="messageBodyField" value="iMessage" @(206,800) 230x48
+Button "Record audio" @(344,800) 22x22

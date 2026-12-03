@@ -1,0 +1,15 @@
+Button "Back" @(38,81) 36x36
+Button "Edit" @(343,81) 60x36
+StaticText "Alex Rivera" id="DetailsHeaderTitle" @(196,133) 111x26
+Button "Info" @(122,188) 62x41
+Button "Backgrounds" @(227,188) 148x41
+Button "email, RECENT, alex@example.com" id="ContactCardLabeledPropertyView" @(196,84) 361x85
+Switch "Hide Alerts" value="0" @(196,176) 361x59
+Switch "Send Read Receipts" value="1" @(196,236) 361x59
+Switch "Show in Shared with You" value="1" @(196,294) 361x59
+Switch "Share Focus Status" value="0" @(196,354) 361x59
+Switch "Automatically Translate" value="0" @(196,432) 361x59
+Button "Show in Contacts" @(196,512) 361x59
+Button "Block Contact" @(196,590) 361x59
+Button "Turn On Contact Key Verification" @(196,670) 361x59
+StaticText "All iMessage conversations are securely encrypted end-to-end…(131 characters)" @(196,750) 361x103

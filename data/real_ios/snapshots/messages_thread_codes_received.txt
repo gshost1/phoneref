@@ -1,0 +1,17 @@
+Button "3 unread" id="BackButton" @(58,81) 83x44
+Button "Contact photo for Alex Rivera" @(197,89) 60x60
+Button "FaceTime" @(354,81) 31x36
+Button "Alex" id="ConversationTitle" value="Show Conversation Details" @(196,132) 79x37
+Other "Alex Rivera, He’s doing okay, 4:07 AM" id="Sticker" @(108,188) 184x55
+Other "Alex Rivera, Yeah I remember that, I still have it, 4:07 AM" id="Sticker" @(146,255) 259x82
+Link "Your iMessage, Dinner Fri 7:30pm, 412 Oak St?, 4:24 AM" id="Sticker" @(248,346) 259x82
+Link "Your iMessage, Your code is 482193, 4:25 AM" id="Sticker" @(260,414) 234x55
+Link "Your iMessage, New code: 482913, 4:25 AM" id="Sticker" @(268,468) 218x55
+StaticText "Delivered" @(320,508) 75x20
+Link "Alex Rivera, Dinner Fri 7:30pm, 412 Oak St?, 4:48 AM" id="Sticker" @(146,569) 259x82
+Button "Open in Maps" @(106,626) 141x30
+Link "Alex Rivera, Your code is 482193, 4:48 AM" id="Sticker" @(133,686) 234x55
+Link "Alex Rivera, New code: 482913, 4:48 AM" id="Sticker" @(125,740) 218x55
+Button "add" @(48,800) 40x40
+TextView "Message" id="messageBodyField" value="iMessage" @(206,800) 230x48
+Button "Record audio" @(344,800) 22x22

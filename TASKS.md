@@ -11,6 +11,7 @@
 - [ ] **(George)** Run Halo `competition/setup.sh` (creates private `halo-private` + public fork, installs the competition GitHub app: needs you in the browser)
 - [x] **(George)** Inspect Halo repo (`competition/submission.yaml`, `setup.sh`, `agent-docs/models/inkling2.md`, `examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml`, and confirmed `async-grpo` supports custom native-tool-use/MCP environments)
 - [x] **(George)** Install `iphone-control 0.3.4` (`IPHONE_CONTROL_LANG=en`), pair iPhone 14 Pro (iOS 27.2.1, native AX+HID), and merge PR #9 with 19 sanitized real iOS snapshots (`data/real_ios/snapshots/`)
+- [x] **(Teammate, Dec 3)** 28 more real-phone snapshots on an iPhone 15 Pro (iOS 27.2.1, same 393x852 points): Messages threads with received codes/time/address, Mail (11 screens), Reminders, Weather, App Store, Photos, Maps from a message address, Contacts delete confirmation, Notification Center. Tagged `"source": "real-iphone15pro"`; fills the Messages/Mail/Maps gaps the Mobilerun cloud batch (PR #24) couldn't. Banners aren't exposed to the accessibility tree, so Notification Center stands in for them
 - [ ] **(Teammate)** Check host RAM on teammate's Mac/Linux box (confirm 16 GB+ host for local 8.45 GB Ora GGUF demo)
 - [ ] **(Teammate)** Follow `HANDOFF_IPHONE.md`: record 20–30 real task traces on iPhone 14 Pro (held out of training as real-phone test set)
 - [ ] **(Teammate)** Dump ~50 more distinct screens, Messages + Mail first (`HANDOFF_IPHONE.md` Phase 1 step 4)

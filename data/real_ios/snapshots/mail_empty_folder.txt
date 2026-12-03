@@ -1,0 +1,9 @@
+Button "Back" id="BackButton" @(38,81) 44x44
+Button "Select" @(332,81) 83x36
+StaticText "Junk" @(62,145) 92x48
+StaticText "Updated Just Now" id="MailStatusBar" @(196,177) 361x20
+StaticText "No Messages" @(196,426) 176x34
+Button "Toggle Filter" value="off" @(52,800) 38x38
+SearchField "Mail.messageList.searchBar.searchTextField" value="Search" @(196,800) 217x33
+Button "Dictate" @(279,800) 22x26
+Button "Compose" id="Mail.messageList.composeButton" @(341,800) 38x38

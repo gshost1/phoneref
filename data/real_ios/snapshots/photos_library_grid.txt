@@ -1,0 +1,46 @@
+Other "Library, 8,056 Items" @(78,81) 124x92
+Button "Sort and Filter" id="sortFilterButton" @(250,81) 39x36
+Button "Select" @(332,81) 83x36
+Image "Live Photo" id="PXGGridLayout-Info" @(38,168) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(118,168) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(196,168) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(276,168) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(354,168) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(38,246) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(118,246) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(196,246) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(276,246) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(354,246) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(38,326) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(118,326) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(196,326) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(276,326) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(354,326) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(38,404) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(118,404) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(196,404) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(276,404) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(354,404) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(38,484) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(118,484) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(196,484) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(276,484) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(354,484) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(38,562) 77x77
+Image "Photo" id="PXGGridLayout-Info" @(118,562) 77x77
+Image "Screenshot" id="PXGGridLayout-Info" @(196,562) 77x77
+Image "Photo" id="PXGGridLayout-Info" @(276,562) 77x77
+Image "Screenshot" id="PXGGridLayout-Info" @(354,562) 77x77
+Image "Photo" id="PXGGridLayout-Info" @(38,642) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(118,642) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(196,642) 77x77
+Image "Photo" id="PXGGridLayout-Info" @(276,642) 77x77
+Image "Video" id="PXGGridLayout-Info" @(354,642) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(38,720) 77x77
+Image "Live Photo" id="PXGGridLayout-Info" @(118,720) 77x77
+Image "Video" id="PXGGridLayout-Info" @(196,720) 77x77
+Image "Video" id="PXGGridLayout-Info" @(276,720) 77x77
+Image "Photo" id="PXGGridLayout-Info" @(354,720) 77x77
+Button "Library" id="LibraryTab" value="1" @(73,800) 96x54
+Button "Collections" id="CollectionsTab" value="0" @(161,800) 96x54
+Button "Search" id="SearchTab" value="0" @(341,800) 62x62

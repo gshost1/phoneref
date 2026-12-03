@@ -1,0 +1,14 @@
+StaticText "Today" @(73,81) 106x46
+Button "My Account" id="AppStore.accountButton" @(355,81) 44x44
+StaticText "NOW AVAILABLE" id="AppStore.shelfItemSubComponent.textLabel" @(116,134) 165x25
+Other "LIMITED TIME, Deck the Halls in Toca Boca World, Holiday dec…(111 characters)" @(196,351) 313x158
+Button "Toca Boca World: Game & Play, Create & Roleplay Family Life" @(196,498) 313x71
+Button "Get, In‑App Purchases" id="AppStore.offerButton[state=get]" @(316,497) 74x64
+Button "Advertisement, ChatGPT, ​Your everyday AI assistant" @(196,652) 353x175
+StaticText "Advertisement" id="AppStore.shelfItemSubComponent.advertisement" @(60,706) 39x23
+Button "Update" id="AppStore.offerButton[state=update]" @(310,692) 87x64
+Button "Today" id="AppStore.tabBar.today" value="1" @(68,800) 85x54
+Button "Games" id="AppStore.tabBar.games" value="0" @(132,800) 85x54
+Button "Apps" id="AppStore.tabBar.apps" value="0" @(196,800) 85x54
+Button "Arcade" id="AppStore.tabBar.arcade" value="0" @(262,800) 85x54
+Button "Search" id="AppStore.tabBar.search" value="0" @(326,800) 85x54

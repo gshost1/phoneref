@@ -1,0 +1,14 @@
+Button "Add List" @(218,81) 37x36
+Button "Edit" @(287,81) 60x36
+Button "Search" @(355,81) 36x36
+Button "Today, 0 reminders, December 3" @(104,163) 177x88
+Button "Scheduled, 0 reminders" @(288,163) 177x88
+Button "All, 0 reminders" @(104,259) 177x88
+Button "Completed" @(288,259) 177x88
+StaticText "Sync Reminders with iCloud" @(175,364) 174x57
+Button "Close" id="xmark.circle.fill" @(350,347) 26x26
+StaticText "To access your reminders on all of your devices, sign into i…(87 characters)" @(220,448) 265x103
+Button "Go to Settings" @(196,551) 329x58
+Cell "My Lists" id="<x-apple-reminderkit://REMCDAccount/3B24…" @(196,640) 361x54
+Cell "Reminders, 0 reminders" id="<x-apple-reminderkit://REMCDList/3C8C2A7…" value=", Blue" @(196,698) 361x62
+Button "New Reminder" @(341,800) 38x38
