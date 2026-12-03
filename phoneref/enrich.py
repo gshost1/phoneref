@@ -273,18 +273,30 @@ _RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 _MAX_ATTEMPTS = 5
 # Some reasoning models (GLM) spend completion tokens on hidden thinking; ask the server to skip it.
 # Dropped automatically (once, process-wide) if the endpoint rejects the field with a 400.
-_NO_THINKING = {"chat_template_kwargs": {"enable_thinking": False}}
-_thinking_flag_ok = True
+_NO_THINKING_BY_PROVIDER: dict[str, dict[str, Any]] = {
+    "nebius": {"chat_template_kwargs": {"enable_thinking": False}},
+    "openrouter": {"reasoning": {"enabled": False}},
+}
+_NO_THINKING = _NO_THINKING_BY_PROVIDER["nebius"]
+_thinking_flag_disabled: set[str] = set()
 
 
-def _post_chat(url: str, api_key: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+def _post_chat(
+    url: str,
+    api_key: str,
+    payload: dict[str, Any],
+    timeout: float,
+    *,
+    provider: str = "nebius",
+) -> dict[str, Any]:
     """POST with retry/backoff on 429/5xx/network errors. Never logs the key."""
-    global _thinking_flag_ok
     last: Exception | None = None
+    no_think = _NO_THINKING_BY_PROVIDER.get(provider, _NO_THINKING)
     for attempt in range(_MAX_ATTEMPTS):
         body = dict(payload)
-        if _thinking_flag_ok:
-            body.update(_NO_THINKING)
+        use_no_think = provider not in _thinking_flag_disabled
+        if use_no_think:
+            body.update(no_think)
         req = urllib.request.Request(
             url,
             data=json.dumps(body).encode("utf-8"),
@@ -300,8 +312,8 @@ def _post_chat(url: str, api_key: str, payload: dict[str, Any], timeout: float) 
                 detail = exc.read().decode("utf-8", "replace")[:300]
             except Exception:  # noqa: BLE001
                 pass
-            if exc.code == 400 and _thinking_flag_ok:
-                _thinking_flag_ok = False  # first 400: maybe the endpoint refuses the flag; retry without it
+            if exc.code == 400 and use_no_think:
+                _thinking_flag_disabled.add(provider)  # first 400: endpoint may refuse the flag; retry without it
                 USAGE.add_retry()
                 last = RuntimeError(f"HTTP 400: {detail}")
                 continue
@@ -344,7 +356,7 @@ def _call_llm_rewrite(
             {"role": "user", "content": task.instruction},
         ],
     }
-    result = _post_chat(cfg["base_url"] + "/chat/completions", api_key, payload, timeout)
+    result = _post_chat(cfg["base_url"] + "/chat/completions", api_key, payload, timeout, provider=provider)
     choice = result["choices"][0]
     USAGE.add(result.get("usage"), choice.get("finish_reason"))
     text = choice["message"].get("content") or ""
