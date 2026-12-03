@@ -82,6 +82,75 @@ class TestRealIOSSnapshots(unittest.TestCase):
         self.assertIn("Urgent", filtered.text)
         self.assertNotIn("Cancel", filtered.text)
 
+    def test_disabled_and_selected_flags_render(self) -> None:
+        raw = (SNAPSHOTS_DIR / "calendar_edit_event.txt").read_text(encoding="utf-8")
+        snap = render_snapshot(raw, bundle_id="com.apple.mobilecal", screen="calendar_edit_event")
+        done = [ln for ln in snap.text.splitlines() if 'Button "Done"' in ln]
+        self.assertEqual(len(done), 1)
+        self.assertTrue(done[0].endswith(" [disabled]"), done[0])
+        ref = done[0].split()[0]
+        self.assertTrue(snap.refs[ref].disabled)
+
+        raw = (SNAPSHOTS_DIR / "settings_main_signed_out.txt").read_text(encoding="utf-8")
+        snap = render_snapshot(raw, bundle_id="com.apple.Preferences")
+        self.assertIn('Button "Personal Hotspot, Off" [disabled]', snap.text)
+
+        sel = render_snapshot('Button "Contacts" selected @(162,800)\nStaticText "Today" selected @(252,152)\n')
+        self.assertIn('Button "Contacts" [selected]', sel.text)
+        self.assertIn('text "Today" [selected]', sel.text)
+        both = render_snapshot('Button "Alarm" value="1" selected disabled @(1,2)\n')
+        self.assertIn('Button "Alarm" [selected] [disabled]', both.text)  # no duplicate [selected]
+        self.assertEqual(both.text.count("[selected]"), 1)
+        plain = render_snapshot('Button "Done" @(355,97)\n')
+        self.assertNotIn("[", plain.text)
+
+    def test_keyboard_keys_are_noise(self) -> None:
+        raw = (SNAPSHOTS_DIR / "mail_search_results.txt").read_text(encoding="utf-8")
+        self.assertGreater(sum(1 for e in parse_raw_tree(raw) if e.kind == "Key"), 25)
+        snap = render_snapshot(raw, bundle_id="com.apple.mobilemail")
+        for k in ('"space"', '"shift"', '"return"', '"search"', '"q"'):
+            self.assertNotIn(k, snap.text)
+        self.assertTrue(all(e.kind != "Key" for e in snap.elements))
+        kept = render_snapshot(raw, bundle_id="com.apple.mobilemail", drop_noise=False)
+        self.assertIn('"space"', kept.text)
+
+    def test_all_real_snapshots_drop_every_key(self) -> None:
+        total = 0
+        for path in SNAPSHOTS_DIR.glob("*.txt"):
+            raw = path.read_text(encoding="utf-8")
+            total += sum(1 for e in parse_raw_tree(raw) if e.kind == "Key")
+            snap = render_snapshot(raw)
+            self.assertFalse(any(e.kind == "Key" for e in snap.elements), path.name)
+        self.assertGreater(total, 150)
+
+    def test_links_are_tappable_refs(self) -> None:
+        raw = (SNAPSHOTS_DIR / "mail_open_email_link.txt").read_text(encoding="utf-8")
+        snap = render_snapshot(raw, bundle_id="com.apple.mobilemail")
+        link = [ln for ln in snap.text.splitlines() if 'Link "https://example.com/lunch-menu"' in ln]
+        self.assertEqual(len(link), 1)
+        self.assertTrue(link[0].startswith("@e"), link[0])
+        el = snap.refs[link[0].split()[0]]
+        self.assertEqual((el.kind, el.x, el.y), ("Link", 141, 357))
+
+    def test_simulator_and_real_render_paths_agree(self) -> None:
+        """The simulator renders with drop_noise=False, the real backend with True: same text on sim screens."""
+        from phoneref.sim.simulator import iPhoneSimulator
+
+        for layout in ("default", "compact_alt"):
+            sim = iPhoneSimulator(layout=layout)
+            screens = 0
+            for app in ("Settings", "Contacts", "Calendar", "Reminders", "Notes", "Messages", "Mail", "Clock"):
+                try:
+                    sim.open_app(app)
+                except Exception:  # an app the simulator doesn't model
+                    continue
+                raw, *_ = sim._build_screen()
+                a = render_snapshot(raw, bundle_id=sim.bundle_id, drop_noise=False).text
+                b = render_snapshot(raw, bundle_id=sim.bundle_id, drop_noise=True).text
+                self.assertEqual(a, b, f"{layout}/{app}")
+                screens += 1
+            self.assertGreaterEqual(screens, 5)
+
 
 if __name__ == "__main__":
     unittest.main()

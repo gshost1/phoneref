@@ -41,6 +41,7 @@ INTERACTIVE_KINDS = frozenset(
         "Slider",
         "PickerWheel",
         "Cell",
+        "Link",
     }
 )
 
@@ -58,6 +59,10 @@ NOISE_LABELS = frozenset(
     }
 )
 NOISE_IDS = frozenset({"dictation"})
+# Software keyboard keys (q..p, space, shift, return, ...). The agent never taps them: text goes through
+# `type` (with submit=true to press Return), and the simulator has no keyboard, so dropping every Key keeps
+# real and simulated screens identical (~30 lines per keyboard screen).
+NOISE_KINDS = frozenset({"Key"})
 KEYBOARD_SUGGESTIONS = frozenset({"I", "The", "I’m", "I'm"})
 
 
@@ -138,6 +143,8 @@ class Snapshot:
 
 
 def _is_noise(el: Element) -> bool:
+    if el.kind in NOISE_KINDS:
+        return True
     if el.label in NOISE_LABELS:
         return True
     if el.element_id in NOISE_IDS:
@@ -201,6 +208,16 @@ def parse_raw_tree(raw_text: str) -> list[Element]:
             )
         )
     return elements
+
+
+def _format_flags(el: Element, rendered_value: str) -> str:
+    """` [disabled]` / ` [selected]`, skipping `selected` when the value already rendered it."""
+    out = ""
+    if el.selected and "[selected]" not in rendered_value:
+        out += " [selected]"
+    if el.disabled:
+        out += " [disabled]"
+    return out
 
 
 def _format_value(el: Element) -> str:
@@ -279,14 +296,17 @@ def render_snapshot(
                 element_id=el.element_id,
                 value=el.value,
                 ref=ref,
+                selected=el.selected,
+                disabled=el.disabled,
             )
             refs[ref] = el_with_ref
             out_elements.append(el_with_ref)
-            lines.append(f'{ref} {el.kind} "{el.label}"{_format_value(el)}')
+            val_s = _format_value(el)
+            lines.append(f'{ref} {el.kind} "{el.label}"{val_s}{_format_flags(el, val_s)}')
         else:
             out_elements.append(el)
             val_s = _format_value(el)
-            lines.append(f'text "{el.label}"{val_s}')
+            lines.append(f'text "{el.label}"{val_s}{_format_flags(el, val_s)}')
 
     return Snapshot(
         bundle_id=bundle_id,

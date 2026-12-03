@@ -12,5 +12,5 @@ Button "Screen Sharing, Notifications Off" id="SCREENSHARING_ID" @(196,486) 361x
 Button "Announce Notifications, On" id="SPOKEN_NOTIFICATIONS_ID" @(196,573) 361x52
 Button "Suggestion Notifications, On" id="SIRI_SUGGESTIONS_ID" @(196,625) 361x52
 Other "Notification Style" @(196,686) 361x36
-Button "Adobe Scan" id="com.adobe.scan.ios" value="Banners" @(196,734) 361x59
-Button "Amazon" id="com.amazon.Amazon" value="Off" @(196,792) 361x59
+Button "App Store" id="com.apple.AppStore" value="Banners" @(196,734) 361x59
+Button "Books" id="com.apple.iBooks" value="Off" @(196,792) 361x59

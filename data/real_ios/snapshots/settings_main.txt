@@ -2,7 +2,7 @@ StaticText "Settings" @(80,138) 129x40
 Button "Alex Rivera, Apple Account, iCloud+, and more" id="com.apple.settings.primaryAppleAccount" @(196,210) 361x90
 Button "Family" id="com.apple.settings.family" @(196,286) 361x63
 Button "Services Included with Purchase" id="com.apple.settings.followUpGroupAsItem.c…" @(196,344) 361x53
-Button "Alex’s AirPods Pro" id="com.apple.settings.connectedHeadphone.D0…" @(196,432) 361x51
+Button "Alex’s AirPods Pro" id="com.apple.settings.connectedHeadphone.00…" @(196,432) 361x51
 Switch "Airplane Mode" id="com.apple.settings.airplaneMode" value="0" @(196,518) 361x51
 Button "Wi-Fi, HomeWiFi-5G" id="com.apple.settings.wifi" @(196,568) 361x51
 Button "Bluetooth, On" id="com.apple.settings.bluetooth" @(196,620) 361x51
