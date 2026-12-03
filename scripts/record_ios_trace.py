@@ -16,7 +16,7 @@ Workflow (state is kept in a work dir between calls):
 
   record_ios_trace.py start  ID "Task text"          # records the starting screen
   record_ios_trace.py tap    ID @e4
-  record_ios_trace.py type   ID @e3 "Milk" [--clear] [--submit]
+  record_ios_trace.py type   ID @e3 "Milk" [--clear] [--submit] [--no-tap]
   record_ios_trace.py swipe  ID up|down|left|right
   record_ios_trace.py open_app ID Messages
   record_ios_trace.py back   ID
@@ -149,7 +149,7 @@ def print_screen(elements: list[str]) -> None:
     print("\n".join(elements))
 
 
-def run_action(trace_id: str, action: str, args: dict[str, Any]) -> None:
+def run_action(trace_id: str, action: str, args: dict[str, Any], no_tap: bool = False) -> None:
     data = load(trace_id)
     before = data["current"]
     phone_action = action not in ("ask_user", "done")
@@ -157,8 +157,9 @@ def run_action(trace_id: str, action: str, args: dict[str, Any]) -> None:
         if action == "tap":
             tap_xy(m, *center(before, args["ref"]))
         elif action == "type":
-            tap_xy(m, *center(before, args["ref"]))
-            time.sleep(0.6)
+            if not no_tap:  # skip when the field already has focus: a tap moves the cursor
+                tap_xy(m, *center(before, args["ref"]))
+                time.sleep(0.6)
             payload: dict[str, Any] = {"text": args["text"]}
             if args.get("clear"):
                 payload["replace"] = True
@@ -236,6 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("tap"); s.add_argument("id"); s.add_argument("ref")
     s = sub.add_parser("type"); s.add_argument("id"); s.add_argument("ref"); s.add_argument("text")
     s.add_argument("--clear", action="store_true"); s.add_argument("--submit", action="store_true")
+    s.add_argument("--no-tap", action="store_true", help="type at the current cursor (field already focused)")
     s = sub.add_parser("swipe"); s.add_argument("id"); s.add_argument("direction", choices=VALID_SWIPE_DIRECTIONS)
     s = sub.add_parser("open_app"); s.add_argument("id"); s.add_argument("app")
     s = sub.add_parser("ask_user"); s.add_argument("id"); s.add_argument("question")
@@ -276,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
             args["question"] = a.question
         if a.cmd == "done":
             args["summary"] = a.summary
-        run_action(a.id, a.cmd, args)
+        run_action(a.id, a.cmd, args, no_tap=getattr(a, "no_tap", False))
     return 0
 
 
