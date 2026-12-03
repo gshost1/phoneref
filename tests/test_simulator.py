@@ -62,7 +62,8 @@ class TestiPhoneSimulator(unittest.TestCase):
         snap = sim.tap(_find_ref(snap, "Done"))
         self.assertTrue(any(e.title == "Design Review" and e.start_time == "14:00" for e in sim.state.calendar_events))
 
-        # Delete the created event
+        # Delete the created event: month grid -> day -> event
+        snap = sim.tap(_find_ref(snap, "December 4"))
         snap = sim.tap(_find_ref(snap, "Design Review"))
         snap = sim.tap(_find_ref(snap, "Delete Event"))
         self.assertTrue(any(e.title == "Design Review" for e in sim.state.calendar_events))  # confirm sheet first

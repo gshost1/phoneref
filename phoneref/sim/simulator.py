@@ -14,6 +14,8 @@ inside an app or with a background app parked on a sub-page.
 
 from __future__ import annotations
 
+import datetime as _dt
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -31,7 +33,7 @@ from phoneref.sim.state import (
     Reminder,
     default_phone_state,
 )
-from phoneref.tree import Element, Snapshot, render_snapshot
+from phoneref.tree import Element, Snapshot, _is_noise, render_snapshot
 
 SPRINGBOARD = "com.apple.springboard"
 
@@ -170,6 +172,10 @@ class _Builder:
         self.inputs: set[tuple[str, str, str, int, int]] = set()
         self.scroll_hint = ""
         self.y = 130
+
+    def __iter__(self):
+        # Older callers (tests/test_tree.py) unpack ``raw, *_ = sim._build_screen()``.
+        return iter((self.elements, self.taps, self.types))
 
     def add(
         self,
@@ -458,6 +464,9 @@ class iPhoneSimulator(PhoneBackend):
         fn(b, params)
         if params.get("_kb"):
             self._keyboard(b, "search" if params.get("_kb_search") else "return")
+        # Raw screens carry real-phone noise (Dictate, keyboard keys); the backend renders with
+        # drop_noise=True, so strip it here and both render paths agree.
+        b.elements = [e for e in b.elements if not _is_noise(e)]
         return b
 
     # ==================== HOME + SPOTLIGHT ====================
@@ -854,33 +863,111 @@ class iPhoneSimulator(PhoneBackend):
 
     # ==================== CALENDAR ====================
 
-    def _s_calendar_main(self, b: _Builder, params: dict[str, Any]) -> None:
-        q = str(params.get("query", ""))
-        b.add("Button", "December", element_id="BackButton", x=50, y=81, w=90, h=44)
-        b.add("StaticText", "Calendar - December 2026", element_id="current-month-year", x=200, y=82, w=200, h=36)
-        b.add("Button", "Search", x=300, y=81, w=36, h=36)
+    # Real Calendar opens on the month grid: one Button per day ("Saturday, December 5" (1 event)),
+    # ~38 refs. A day opens the day view; "Search" and "Details" (list) are the other ways in.
+    def _event_label(self, ev: CalendarEvent) -> str:
+        when = "all-day" if ev.all_day else f"from {ev.start_time} to {ev.end_time}"
+        return f"{ev.title}, {when}, {ev.location or 'Calendar'}"
+
+    def _month_days(self) -> list[_dt.date]:
+        today = _dt.date.fromisoformat(self.state.current_date)
+        first = today.replace(day=1)
+        nxt = (first.replace(day=28) + _dt.timedelta(days=4)).replace(day=1)
+        return [first + _dt.timedelta(days=i) for i in range((nxt - first).days)]
+
+    def _day_label(self, d: _dt.date) -> str:
+        lbl = f"{d.strftime('%A')}, {d.strftime('%B')} {d.day}"
+        return ("Today, " + lbl) if d.isoformat() == self.state.current_date else lbl
+
+    def _calendar_tabs(self, b: _Builder) -> None:
+        b.add("Button", "Today", x=40, y=800, w=60, h=38)
+        b.add("Button", "Calendars", x=196, y=800, w=90, h=38)
+        b.add("Button", "Inbox", x=350, y=800, w=60, h=38)
+
+    def _calendar_header(self, b: _Builder, back_label: str) -> None:
+        b.add("Button", back_label, element_id="BackButton", x=50, y=81, w=90, h=44, on_tap=self._pop)
+        b.add("Button", "Details", x=246, y=81, w=36, h=36, on_tap=lambda: self._push("calendar_list"))
+        b.add("Button", "Search", x=300, y=81, w=36, h=36, on_tap=lambda: self._push("calendar_search", query="", _kb=True))
         b.add("Button", self._lbl("Add", "New Event"), element_id="add-plus-button", x=354, y=81, w=37, h=36,
               on_tap=lambda: self._push("calendar_new", title="", date=self.state.current_date, start_time="09:00",
                                         end_time="10:00", all_day=False, location=""))
-        for i, (dn, dd) in enumerate(zip("SMTWTFS", (29, 30, 1, 2, 3, 4, 5))):
-            b.add("StaticText", f"{dn} {dd}", x=28 + i * 56, y=150, w=40, h=40)
-        b.add("SearchField", "Search", value=q or "Search", y=200, h=36, on_type=self._writer(params, "query"))
-        b.y = 250
+
+    def _s_calendar_main(self, b: _Builder, params: dict[str, Any]) -> None:
+        self._calendar_header(b, str(_dt.date.fromisoformat(self.state.current_date).year))
+        days = self._month_days()
+        b.add("StaticText", days[0].strftime("%B"), x=60, y=140, w=120, h=30)
+        counts = Counter(e.date for e in self.state.calendar_events)
+        for i, d in enumerate(days):
+            n = counts.get(d.isoformat(), 0)
+            b.add("Button", self._day_label(d), value="No events" if not n else f"{n} event{'s' if n > 1 else ''}",
+                  x=28 + (d.weekday() + 1) % 7 * 56, y=200 + ((d.day - 1 + (days[0].weekday() + 1) % 7) // 7) * 80, w=48, h=72,
+                  on_tap=lambda iso=d.isoformat(): self._push("calendar_day", date=iso))
+        self._calendar_tabs(b)
+
+    def _s_calendar_day(self, b: _Builder, params: dict[str, Any]) -> None:
+        day = _dt.date.fromisoformat(str(params["date"]))
+        self._calendar_header(b, day.strftime("%B"))
+        sunday = day - _dt.timedelta(days=(day.weekday() + 1) % 7)
+        for i in range(7):
+            d = sunday + _dt.timedelta(days=i)
+            if d == day:
+                b.add("StaticText", self._day_label(d), x=28 + i * 56, y=140, w=48, h=48)
+            else:
+                b.add("Button", self._day_label(d), x=28 + i * 56, y=140, w=48, h=48,
+                      on_tap=lambda iso=d.isoformat(): params.__setitem__("date", iso))
+        b.add("StaticText", f"{day.strftime('%A')} – {day.strftime('%b')} {day.day}, {day.year}", y=200, h=24)
+        evs = sorted((e for e in self.state.calendar_events if e.date == day.isoformat()), key=lambda e: e.start_time)
+        for ev in [e for e in evs if e.all_day]:
+            b.add("Button", self._event_label(ev), element_id=f"event-{ev.id}", h=40,
+                  on_tap=lambda eid=ev.id: self._push("calendar_detail", event_id=eid))
+        for h in range(8, 19):
+            b.add("StaticText", f"{h:02d}:00", x=40, w=60, h=20)
+            for ev in [e for e in evs if not e.all_day and e.start_time[:2].isdigit() and int(e.start_time[:2]) == h]:
+                b.add("Button", self._event_label(ev), element_id=f"event-{ev.id}", x=230, h=40,
+                      on_tap=lambda eid=ev.id: self._push("calendar_detail", event_id=eid))
+        for ev in [e for e in evs if not e.all_day and not (e.start_time[:2].isdigit() and 8 <= int(e.start_time[:2]) <= 18)]:
+            b.add("Button", self._event_label(ev), element_id=f"event-{ev.id}", x=230, h=40,
+                  on_tap=lambda eid=ev.id: self._push("calendar_detail", event_id=eid))
+        self._calendar_tabs(b)
+
+    def _s_calendar_search(self, b: _Builder, params: dict[str, Any]) -> None:
+        q = str(params.get("query", ""))
+        b.add("SearchField", "Search", value=q or "Search", x=169, y=80, w=300, h=36, on_type=self._writer(params, "query"))
+        if q:
+            b.add("Button", "Clear text", x=310, y=80, w=30, h=30, on_tap=lambda: params.__setitem__("query", ""))
+        b.add("Button", "Close", element_id="BackButton", x=360, y=80, w=50, h=36, on_tap=self._pop)
+        b.y = 140
+        if not q:
+            return
         ql = q.lower()
-        filtered = [e for e in self.state.calendar_events
-                    if not ql or ql in e.title.lower() or ql in e.location.lower() or q in e.date]
-        filtered.sort(key=lambda e: (e.date, e.start_time))
-        page, b.scroll_hint = self._paginate(filtered, 8)
+        hits = sorted((e for e in self.state.calendar_events
+                       if ql in e.title.lower() or ql in e.location.lower() or q in e.date),
+                      key=lambda e: (e.date, e.start_time))
+        last = ""
+        for ev in hits[:8]:
+            if ev.date != last:
+                b.add("StaticText", self._day_label(_dt.date.fromisoformat(ev.date)).replace("Today, ", ""), h=20)
+                last = ev.date
+            b.add("Button", self._event_label(ev), element_id=f"event-{ev.id}", h=50,
+                  on_tap=lambda eid=ev.id: self._push("calendar_detail", event_id=eid))
+        if not hits:
+            b.add("StaticText", "No Results")
+
+    def _s_calendar_list(self, b: _Builder, params: dict[str, Any]) -> None:
+        """List mode ("Details"): every event with its date, scrollable."""
+        b.add("Button", "December", element_id="BackButton", x=50, y=81, w=90, h=44, on_tap=self._pop)
+        b.add("StaticText", "Calendar - December 2026", element_id="current-month-year", x=200, y=82, w=200, h=36)
+        b.y = 150
+        evs = sorted(self.state.calendar_events, key=lambda e: (e.date, e.start_time))
+        page, b.scroll_hint = self._paginate(evs, 8)
         for ev in page:
             when = "All-day" if ev.all_day else f"{ev.start_time}-{ev.end_time}"
             loc = f" @ {ev.location}" if ev.location else ""
             b.add("Button", f"{ev.date} {when}: {ev.title}{loc}", element_id=f"event-{ev.id}", h=50,
                   on_tap=lambda eid=ev.id: self._push("calendar_detail", event_id=eid))
-        if not filtered:
+        if not evs:
             b.add("StaticText", "No Events")
-        b.add("Button", "Today", x=40, y=800, w=60, h=38)
-        b.add("Button", "Calendars", x=196, y=800, w=90, h=38)
-        b.add("Button", "Inbox", x=350, y=800, w=60, h=38)
+        self._calendar_tabs(b)
 
     def _s_calendar_detail(self, b: _Builder, params: dict[str, Any]) -> None:
         ev = next((e for e in self.state.calendar_events if e.id == params["event_id"]), None)

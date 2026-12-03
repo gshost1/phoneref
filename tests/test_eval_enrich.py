@@ -113,7 +113,7 @@ def _tasks() -> list[TaskSpec]:
             ],
             oracle_actions=[
                 {"tool": "open_app", "arguments": {"app": "Calendar"}},
-                {"tool": "tap", "arguments": {"ref": "@e3"}},  # Add
+                {"tool": "tap", "arguments": {"ref": "@e4"}},  # Add
                 {"tool": "type", "arguments": {"ref": "@e3", "text": "Flight to NYC"}},
                 {"tool": "type", "arguments": {"ref": "@e6", "text": "2026-12-04", "clear": True}},
                 {"tool": "tap", "arguments": {"ref": "@e2"}},  # Done

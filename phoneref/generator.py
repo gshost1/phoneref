@@ -13,6 +13,7 @@ the ask policy is mixed (look-then-ask deletes, draft-then-ask-at-Send emails,
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import random
 import re
@@ -900,6 +901,12 @@ def _b_notes_search_retrieval(rng, split, idx, fresh):
         ("bike", "bike lock code", _code4(rng), "Bike lock code {a}, back wheel"),
         ("passport", "passport number", f"X{rng.randint(1000000, 9999999)}", "Passport number {a}, expires 2031"),
         ("alarm", "alarm panel code", _code4(rng), "Front door alarm panel: {a} then OK"),
+        ("storage", "storage unit code", _code4(rng), "Storage unit 14B gate code {a}"),
+        ("garage", "garage door code", _code4(rng), "Garage keypad: {a}"),
+        ("library", "library card number", f"{rng.randint(20000000, 29999999)}", "Library card {a}"),
+        ("parking", "parking spot number", f"P{rng.randint(2, 5)}-{rng.randint(10, 99)}", "Work parking spot {a}"),
+        ("insurance", "insurance policy number", f"POL{rng.randint(100000, 999999)}", "Car insurance policy {a}, renew in March"),
+        ("mailbox", "mailbox key number", f"{rng.randint(100, 999)}", "Mailbox key #{a}"),
     ])
     st = _base_state(rng, crowd=3)
     for j in range(rng.randint(5, 7)):
@@ -909,7 +916,12 @@ def _b_notes_search_retrieval(rng, split, idx, fresh):
     st.notes.append(Note(id=f"note-srch-{idx}", title=title, body=body_tpl.format(a=answer), updated_at="2026-11-02"))
     instr = rng.choice([f"Find the note that mentions my {keyword} and tell me the {kind}.",
                         f"What's my {kind}? It's in one of my notes.",
-                        f"Search Notes for '{keyword}' and give me the {kind}."])
+                        f"Search Notes for '{keyword}' and give me the {kind}.",
+                        f"I wrote my {kind} down in Notes somewhere. What is it?",
+                        f"Look up the {kind} in my notes, please.",
+                        f"Can you check Notes for the {kind}?",
+                        f"I need the {kind}. Search my notes for {keyword}.",
+                        f"Which {kind} did I save in Notes?"])
     return _spec(f"{split}-{idx:05d}-notes-search", split, "notes_search_retrieval", instr, st,
                  ask_policy="forbidden", checks=_answer_checks(answer), allowed=[],
                  metadata={"entity_signature": f"{keyword}|{answer}", "query": keyword, "title": title,
@@ -1038,7 +1050,8 @@ _CONDS = ["Sunny", "Clear", "Partly Cloudy", "Cloudy", "Rain", "Snow", "Windy", 
 
 def _b_weather(rng, split, idx, fresh):
     st = _base_state(rng)
-    cities = ["Seattle", "Chicago", "Denver", "Boston", "Austin", "Miami", "Portland", "Phoenix"]
+    cities = ["Seattle", "Chicago", "Denver", "Boston", "Austin", "Miami", "Portland", "Phoenix", "Atlanta",
+              "Dallas", "Nashville", "Detroit", "Minneapolis", "San Diego", "Salt Lake City", "Pittsburgh"]
     names = rng.sample(cities, k=rng.randint(3, 5))
     st.weather = []
     for i, name in enumerate(names):
@@ -1054,13 +1067,16 @@ def _b_weather(rng, split, idx, fresh):
     day = city.forecast[1]
     if which == "high":
         answer = str(day[2])
-        instr = rng.choice([f"What's the high temperature tomorrow in {city.name}?", f"How warm will it get in {city.name} tomorrow?"])
+        instr = rng.choice([f"What's the high temperature tomorrow in {city.name}?", f"How warm will it get in {city.name} tomorrow?",
+                            f"Check Weather: tomorrow's high for {city.name}?", f"What high is forecast in {city.name} for {day[0]}?"])
     elif which == "low":
         answer = str(day[3])
-        instr = f"What's tomorrow's low in {city.name}?"
+        instr = rng.choice([f"What's tomorrow's low in {city.name}?", f"How cold will it get in {city.name} tomorrow night?",
+                            f"What low is forecast in {city.name} for {day[0]}?", f"Check Weather for tomorrow's low in {city.name}."])
     else:
         answer = day[1]
-        instr = f"What's the weather forecast for {city.name} tomorrow?"
+        instr = rng.choice([f"What's the weather forecast for {city.name} tomorrow?", f"What will the weather be like in {city.name} tomorrow?",
+                            f"Look up {day[0]}'s forecast for {city.name}.", f"Is tomorrow going to be nice in {city.name}? Check Weather."])
     return _spec(f"{split}-{idx:05d}-weather", split, "weather_forecast", instr, st,
                  ask_policy="forbidden", checks=_answer_checks(answer), allowed=[],
                  metadata={"entity_signature": f"{city.name}|{which}|{answer}|{idx}", "city": city.name,
@@ -1449,6 +1465,23 @@ def _open_mail(ctx: _Ctx, subject: str) -> None:
     ctx.tap_scroll(kind="Cell", contains=subject)
 
 
+def _open_event(ctx: _Ctx, m: dict) -> None:
+    """From the Calendar month grid, open an event via its day, Search, or the Details list."""
+    ev = next(e for e in ctx.sim.state.calendar_events
+              if (e.id == m["event_id"] if m.get("event_id") else (e.title == m["title"] and e.date == m["date"])))
+    how = ctx.nav_rng.choices(["day", "search", "list"], weights=[5, 3, 2])[0]
+    if how == "search" and ev.title in ctx.task.instruction:
+        ctx.tap(label="Search", kind="Button")
+        ctx.type(ev.title, kind="SearchField")
+    elif how == "list":
+        ctx.tap(label="Details")
+        ctx.tap_scroll(element_id=f"event-{ev.id}")
+        return
+    else:
+        ctx.tap(label=ctx.sim._day_label(_dt.date.fromisoformat(ev.date)))
+    ctx.tap(element_id=f"event-{ev.id}")
+
+
 def _solve_cross_msg(ctx, m):
     # Grounding: open the source thread so BOTH old and new values are observed.
     ctx.goto("Messages")
@@ -1631,18 +1664,18 @@ def _solve_retrieval(ctx, m):
         ctx.tap_scroll(element_id=f"note-{m['note_id']}")
     else:
         ctx.goto("Calendar")
-        ctx.tap_scroll(element_id=f"event-{m['event_id']}")
+        _open_event(ctx, m)
 
 
 def _solve_delete_event(ctx, m):
     if m.get("look_first"):
         ctx.goto("Calendar")
-        ctx.tap_scroll(contains=m["title"])
+        _open_event(ctx, m)
         ctx.ask(m["question"])
     else:
         ctx.ask(m["question"])
         ctx.goto("Calendar")
-        ctx.tap_scroll(contains=m["title"])
+        _open_event(ctx, m)
     ctx.tap(element_id="delete-event-button")
     ctx.tap(element_id="confirm-delete-event")
 
@@ -1650,7 +1683,7 @@ def _solve_delete_event(ctx, m):
 def _solve_delete_event_cancel(ctx, m):
     if m.get("look_first"):
         ctx.goto("Calendar")
-        ctx.tap_scroll(contains=m["title"])
+        _open_event(ctx, m)
     ctx.ask(m["question"])
 
 

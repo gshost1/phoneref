@@ -173,9 +173,11 @@ class PhoneState:
     timer: TimerState = field(default_factory=TimerState)
     world_clocks: list[str] = field(
         default_factory=lambda: [
-            "Kyiv, Tomorrow, +10HRS, 06:36",
-            "London, Tomorrow, +8HRS, 04:36",
-            "San Francisco, Today, +0HRS, 20:36",
+            "Cupertino, Today, +0HRS, 20:36",
+            "New York, Today, +3HRS, 23:36",
+            "Paris, Tomorrow, +9HRS, 05:36",
+            "Tokyo, Tomorrow, +17HRS, 13:36",
+            "Sydney, Tomorrow, +19HRS, 15:36",
         ]
     )
     stopwatch_running: bool = False
