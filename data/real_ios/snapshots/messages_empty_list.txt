@@ -1,0 +1,8 @@
+Button "Edit" @(47,81)
+Button "filter" @(355,81)
+StaticText "Messages" @(97,137)
+StaticText "No Messages" @(197,490)
+StaticText "Messages you send or receive will appear here." @(197,515)
+SearchField "Search" @(167,800)
+Button "Dictate" @(282,800)
+Button "Compose" @(341,800)

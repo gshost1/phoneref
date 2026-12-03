@@ -1,0 +1,8 @@
+Button "Edit" @(47,81)
+StaticText "Calls" @(197,81)
+Button "filter" @(355,81)
+StaticText "No Recents" @(197,442)
+Button "Calls" selected @(73,800)
+Button "Contacts" @(162,800)
+Button "Keypad" @(250,800)
+Button "Search" @(341,800)

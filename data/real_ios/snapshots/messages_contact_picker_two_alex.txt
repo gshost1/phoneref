@@ -1,0 +1,8 @@
+Button "New Message" @(197,97)
+Button "Cancel" @(355,97)
+TextField "•••" @(199,163)
+Button "Add Contact" @(352,163)
+Button "Alex Morgan, ‎(555) 010-0103, mobile" @(197,223)
+Button "Alex Rivera, ‎(555) 010-0101, mobile" @(197,278)
+Button "Emoji" @(43,818)
+Button "Dictate" @(351,818)

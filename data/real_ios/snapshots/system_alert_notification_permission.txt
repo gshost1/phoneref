@@ -1,0 +1,4 @@
+StaticText "“Calendar” Would Like to Send You Notifications" @(197,375)
+StaticText "Notifications may include alerts, sounds, and icon badges. These can be configured in Settings." @(197,432)
+Button "Don’t Allow" @(123,506)
+Button "Allow" @(271,506)

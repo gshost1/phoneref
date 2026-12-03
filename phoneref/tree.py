@@ -18,11 +18,16 @@ from phoneref.schema import BUNDLE_TO_APP_NAME
 #   Button "Wi-Fi, HomeWiFi-5G" id="com.apple.settings.wifi" @(196,568) 361x51
 #   Switch "Airplane Mode" id="com.apple.settings.airplaneMode" value="0" @(196,518) 361x51
 #   StaticText "Settings" @(80,138) 129x40
+# Mobilerun cloud-phone dumps (scripts/convert_mobilerun_snapshot.py) give centers only and may carry
+# `selected` / `disabled` flags:
+#   Button "Done" disabled @(355,97)
+# A missing size parses as 0x0, meaning unknown; a missing label parses as "".
 RAW_LINE_RE = re.compile(
-    r'^(?P<kind>[A-Za-z0-9_]+)\s+"(?P<label>(?:[^"\\]|\\.)*)"'
+    r'^(?P<kind>[A-Za-z0-9_]+)(?:\s+"(?P<label>(?:[^"\\]|\\.)*)")?'
     r'(?:\s+id="(?P<element_id>(?:[^"\\]|\\.)*)")?'
     r'(?:\s+value="(?P<value>(?:[^"\\]|\\.)*)")?'
-    r'\s+@\((?P<x>-?\d+),(?P<y>-?\d+)\)\s+(?P<w>\d+)x(?P<h>\d+)\s*$'
+    r'(?P<flags>(?:\s+(?:selected|disabled))*)'
+    r'\s+@\((?P<x>-?\d+),(?P<y>-?\d+)\)(?:\s+(?P<w>\d+)x(?P<h>\d+))?\s*$'
 )
 
 INTERACTIVE_KINDS = frozenset(
@@ -69,6 +74,8 @@ class Element:
     element_id: str = ""
     value: str = ""
     ref: str = ""
+    selected: bool = False
+    disabled: bool = False
 
     @property
     def interactive(self) -> bool:
@@ -101,7 +108,12 @@ class Element:
         if self.value != "":
             esc_val = self.value.replace('"', '\\"')
             parts.append(f'value="{esc_val}"')
-        parts.append(f"@({self.x},{self.y}) {self.w}x{self.h}")
+        if self.selected:
+            parts.append("selected")
+        if self.disabled:
+            parts.append("disabled")
+        pos = f"@({self.x},{self.y})"
+        parts.append(f"{pos} {self.w}x{self.h}" if self.w or self.h else pos)
         return " ".join(parts)
 
 
@@ -152,13 +164,15 @@ def parse_raw_tree(raw_text: str) -> list[Element]:
         elements.append(
             Element(
                 kind=m.group("kind"),
-                label=m.group("label").replace('\\"', '"'),
+                label=(m.group("label") or "").replace('\\"', '"'),
                 element_id=(m.group("element_id") or "").replace('\\"', '"'),
                 value=(m.group("value") if m.group("value") is not None else "").replace('\\"', '"'),
                 x=int(m.group("x")),
                 y=int(m.group("y")),
-                w=int(m.group("w")),
-                h=int(m.group("h")),
+                w=int(m.group("w") or 0),
+                h=int(m.group("h") or 0),
+                selected="selected" in m.group("flags").split(),
+                disabled="disabled" in m.group("flags").split(),
             )
         )
     return elements

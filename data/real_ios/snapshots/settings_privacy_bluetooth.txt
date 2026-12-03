@@ -1,0 +1,4 @@
+Button "Privacy & Security" @(38,81)
+StaticText "Bluetooth" @(197,81)
+Button "App Clips, 0" @(197,158)
+Other "Applications that have requested the ability to use Bluetooth will appear here." @(197,207)

@@ -1,0 +1,8 @@
+Button "Folders" @(38,81)
+Button "More" @(355,81)
+StaticText "Notes" @(63,145)
+StaticText "No Notes" @(197,174)
+StaticText "No Notes" @(197,513)
+SearchField "Search" @(167,800)
+Button "Dictate" @(282,800)
+Button "New note" @(341,800)

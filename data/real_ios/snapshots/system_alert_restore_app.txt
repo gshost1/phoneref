@@ -1,0 +1,4 @@
+StaticText "Restore “Contacts”?" @(197,357)
+StaticText "To continue, download “Contacts” from the App Store." @(197,393)
+Button "Show in App Store" @(197,457)
+Button "Cancel" @(197,513)
