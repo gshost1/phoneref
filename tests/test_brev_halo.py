@@ -36,8 +36,7 @@ def _fail_subprocess(*args, **kwargs):
             ["prep", "--dry-run"],
             [
                 "$ brev ls --json",
-                "$ brev search --gpu-name H200",
-                "$ brev search --gpu-name H100",
+                "$ brev search --gpu-name H200 --min-vram 96",
                 "$ brev create phoneref-halo",
                 "$ brev refresh",
                 "--exclude .git/",
@@ -187,7 +186,12 @@ def test_select_single_gpu_types_enforces_1x_and_priority():
         min_disk_gb=200,
     )
     assert types == ["h200-1x-cheap", "h200-1x-expensive", "h100-1x-96gb", "h100-1x-80gb"]
-    assert any("h100-1x-80gb" in w and "UNVERIFIED" in w for w in warnings)
+    assert any("h100-1x-80gb" in w and "out of memory" in w for w in warnings)
+
+    # The default floor drops every 80 GB card: Inkling-2-Mini's packed 8,192-token blocks peak near 85 GiB.
+    types, _ = brev_halo.select_single_gpu_types([("H200", h200_results), ("H100", h100_results)], min_disk_gb=200)
+    assert types == ["h200-1x-cheap", "h200-1x-expensive", "h100-1x-96gb"]
+    assert brev_halo.DEFAULT_GPUS == "H200" and brev_halo.DEFAULT_MIN_VRAM_GB >= 96
 
 
 def test_parse_brev_ls_json():

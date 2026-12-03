@@ -38,6 +38,7 @@
 - [ ] Connect Grok Bot to https://phoneref.etiage.dev/mcp (check it can send a Bearer header; OAuth-only would need work), then base Inkling via Nebius as the policy
 - [ ] `AndroidControl`: adapter exists but no test data is downloaded (official release is large GCS TFRecords); decide whether to convert a small slice or drop it
 - [ ] Run **10-minute Halo smoke test** on 1× H200 (Modal/Brev) with `Inkling-2-Mini` LoRA + fixed seed (by **Dec 3**)
+- [x] **Dec 2 check (Halo staff notes via Discord):** (1) GPU: Brev now needs ≥ 96 GB (H200 only). 80 GB H100 would OOM on packed 8,192-token blocks (~85 GiB), 94 GB H100 NVL has no headroom. Modal already pins H200; RTX PRO 6000 never runs Mini. (2) "Inkling now trains on thinking and tool calls": no such commit or PR found on `whitecircle/halo` main/competition (Dec 2). Mini support (#263) is already in our `hopper-1.3.0` image (v1.3.0 is 29 commits past it). Our recipe trains every assistant turn (`train_on_completions_only` + `<|message_model|>`, not last-only), and `check_sft_render.py` already fails a row whose tool call falls outside the trained tokens; thinking is off (`reasoning_effort: none`). Open PR #326 (`<|end_message|>` reasoning close) is GRPO-only. Re-check if staff post a branch name. (3) GRPO for Mini stays offline-only unless the NDIF vLLM patch lands
 - [ ] Run baseline 3-seed eval on **base `Inkling-2-Mini`** (simulator splits, held-out app, `AndroidControl`, BFCL + IFEval)
 
 ## Day 4–7: Halo SFT, Optional GRPO Stretch & Real iPhone Demo (Dec 4–7)
