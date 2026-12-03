@@ -403,12 +403,26 @@ class TestEnrich(unittest.TestCase):
         # Natural delete synonyms pass.
         self.assertTrue(preserves_entities(cancel_task, "Remove the calendar event 'Team Standup 604' on 2026-12-09."))
         self.assertTrue(preserves_entities(cancel_task, "Cancel 'Team Standup 604' scheduled for 2026-12-09."))
-        self.assertTrue(preserves_entities(cancel_task, "Take 'Team Standup 604' on 2026-12-09 off my calendar."))
+        self.assertTrue(preserves_entities(cancel_task, "Discard 'Team Standup 604' on 2026-12-09."))
         self.assertTrue(preserves_entities(cancel_task, "Get rid of 'Team Standup 604' on 2026-12-09."))
         # Dropping the delete intent or dropping title/date fails.
         self.assertFalse(preserves_entities(cancel_task, "Open the calendar event 'Team Standup 604' on 2026-12-09."))
+        self.assertFalse(preserves_entities(cancel_task, "Take a look at the off-site event 'Team Standup 604' on 2026-12-09."))
         self.assertFalse(preserves_entities(cancel_task, "Remove the calendar event on 2026-12-09."))
         self.assertFalse(preserves_entities(cancel_task, "Remove the calendar event 'Team Standup 604'."))
+        # Short metadata tokens must use word boundaries so "Lin" never leaks from "online".
+        short_meta = TaskSpec(
+            task_id="short-meta",
+            split="train",
+            category="calendar_create",
+            instruction="Schedule an online meeting tomorrow.",
+            initial_state=default_phone_state(),
+            ask_policy="forbidden",
+            allowed_domains=["calendar"],
+            checks_spec=[],
+            metadata={"last_name": "Lin"},
+        )
+        self.assertNotIn("Lin", required_entities(short_meta))
         # Value-carrying ask_user_policy keywords still require verbatim preservation.
         disambig = TaskSpec(
             task_id="disambig",
@@ -489,6 +503,67 @@ class LiveEnrichMockedTests(unittest.TestCase):
         self.assertEqual(stats["usage"]["completion_tokens"], 30)
         self.assertEqual(stats["usage"]["retries"], 1)
         self.assertEqual(stats["enriched"], 3)
+
+    def test_openrouter_400_fallback_length_rejection_and_http200_error(self) -> None:
+        import io
+        import os
+        import urllib.error
+        from unittest import mock
+
+        import phoneref.enrich as enrich
+
+        seen_bodies: list[dict] = []
+        step = {"n": 0}
+
+        class _Resp:
+            def __init__(self, body: bytes) -> None:
+                self._b = body
+
+            def read(self) -> bytes:
+                return self._b
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=0):
+            payload = json.loads(req.data.decode())
+            seen_bodies.append(payload)
+            step["n"] += 1
+            if step["n"] == 1:
+                # Reject reasoning flag on first call -> should disable for (openrouter, m-or) and retry
+                raise urllib.error.HTTPError(req.full_url, 400, "bad req", {}, io.BytesIO(b"unsupported reasoning"))
+            if step["n"] == 2:
+                # HTTP 200 error payload -> should retry cleanly
+                return _Resp(json.dumps({"error": {"message": "upstream overloaded"}}).encode())
+            if step["n"] == 3:
+                # Truncated response (finish_reason=length) -> should fall back to original
+                body = {"choices": [{"message": {"content": "Please " + payload["messages"][-1]["content"]}, "finish_reason": "length"}],
+                        "usage": {"prompt_tokens": 50, "completion_tokens": 400, "completion_tokens_details": {"reasoning_tokens": 380}}}
+                return _Resp(json.dumps(body).encode())
+            body = {"choices": [{"message": {"content": "Could you " + payload["messages"][-1]["content"]}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 50, "completion_tokens": 20}}
+            return _Resp(json.dumps(body).encode())
+
+        tasks = _tasks()[:2]
+        with tempfile.TemporaryDirectory() as td:
+            src, dst = Path(td) / "in.jsonl", Path(td) / "out.jsonl"
+            write_tasks_jsonl(tasks, src)
+            env = {"OPENROUTER_API_KEY": "test-not-a-key", "PHONEREF_ENRICH_WORKERS": "1"}
+            with mock.patch.dict(os.environ, env), mock.patch("urllib.request.urlopen", fake_urlopen), \
+                    mock.patch("phoneref.enrich.time.sleep"):
+                enrich._thinking_flag_disabled.discard(("openrouter", "m-or"))
+                stats = enrich.enrich_jsonl(src, dst, provider="openrouter", model="m-or")
+            out = load_tasks_jsonl(dst)
+        self.assertEqual(seen_bodies[0].get("reasoning"), {"enabled": False})
+        self.assertNotIn("reasoning", seen_bodies[1])
+        self.assertEqual(stats["enriched"], 1)  # first row fell back on finish_reason=length
+        self.assertEqual(stats["fallback_kept"], 1)
+        self.assertEqual(out[0].instruction, tasks[0].instruction)
+        self.assertEqual(stats["usage"]["reasoning_tokens"], 380)
+        self.assertEqual(stats["usage"]["finish_reasons"], {"length": 1, "stop": 1})
 
 
 if __name__ == "__main__":

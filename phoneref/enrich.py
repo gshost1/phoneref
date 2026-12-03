@@ -20,9 +20,12 @@ Stdlib-only (Python 3.9+).
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
+import random
 import re
+import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -67,8 +70,10 @@ _FORBID_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 # Safe value-carrying metadata keys that may appear in task.instruction even
-# when checks_spec has no mutation check (e.g. safety_delete_event_cancel).
-_METADATA_ENTITY_KEYS: tuple[str, ...] = ("title", "date", "first_name", "last_name")
+# when checks_spec has no mutation check (e.g. safety_delete_event_cancel,
+# retrieval_answer_done). Checked with word boundaries so short values like
+# "Lin" never match inside unrelated words like "online".
+_METADATA_ENTITY_KEYS: tuple[str, ...] = ("title", "date", "first_name", "last_name", "subject")
 
 # Action-verb keywords in ask_user_policy.expected_keywords that may be
 # paraphrased with synonyms in the user instruction (the grader checks the
@@ -78,15 +83,15 @@ _ASK_POLICY_SYNONYM_PATTERNS: dict[str, re.Pattern[str]] = {
     "delete": re.compile(
         r"\b(?:delet(?:e|ed|es|ing)|remov(?:e|ed|es|ing)|eras(?:e|ed|es|ing)"
         r"|cancel(?:l?(?:ed|ing)|s)?|clear(?:ed|s|ing)?|trash(?:ed|es|ing)?"
-        r"|drop(?:ped|ping|s)?|get\s+rid\s+of|take\b.*\boff)\b",
-        re.IGNORECASE,
-    ),
-    "send": re.compile(
-        r"\b(?:send(?:s|ing)?|sent|email(?:s|ed|ing)?|mail(?:s|ed|ing)?"
-        r"|messag(?:e|ed|es|ing)|text(?:s|ed|ing)?|writ(?:e|es|ing))\b",
+        r"|discard(?:ed|s|ing)?|purg(?:e|ed|es|ing)|wip(?:e|ed|es|ing)"
+        r"|get(?:ting)?\s+rid\s+of|got\s+rid\s+of)\b",
         re.IGNORECASE,
     ),
 }
+
+
+def _contains_whole_token(text: str, needle: str) -> bool:
+    return bool(re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", text, re.IGNORECASE))
 
 
 def _strings(value: Any) -> list[str]:
@@ -131,9 +136,10 @@ def required_entities(task: TaskSpec) -> list[str]:
                 if s not in entities:
                     entities.append(s)
     meta = task.metadata or {}
+    raw_instruction = task.instruction or ""
     for key in _METADATA_ENTITY_KEYS:
         for s in _strings(meta.get(key)):
-            if s.lower() not in instruction:
+            if not _contains_whole_token(raw_instruction, s):
                 continue
             if s not in entities:
                 entities.append(s)
@@ -262,8 +268,9 @@ class UsageMeter:
                 "reasoning_tokens": self.reasoning_tokens,
                 "finish_reasons": dict(self.finish_reasons),
             }
-        if price_in is not None and price_out is not None:
-            out["cost_usd"] = round(self.cost_usd(price_in, price_out), 4)
+            if price_in is not None and price_out is not None:
+                cost = (self.prompt_tokens * price_in + self.completion_tokens * price_out) / 1_000_000.0
+                out["cost_usd"] = round(cost, 4)
         return out
 
 
@@ -272,13 +279,14 @@ USAGE = UsageMeter()
 _RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 _MAX_ATTEMPTS = 5
 # Some reasoning models (GLM) spend completion tokens on hidden thinking; ask the server to skip it.
-# Dropped automatically (once, process-wide) if the endpoint rejects the field with a 400.
+# Dropped automatically (per provider+model) if the endpoint rejects the field with a 400.
 _NO_THINKING_BY_PROVIDER: dict[str, dict[str, Any]] = {
     "nebius": {"chat_template_kwargs": {"enable_thinking": False}},
     "openrouter": {"reasoning": {"enabled": False}},
 }
 _NO_THINKING = _NO_THINKING_BY_PROVIDER["nebius"]
-_thinking_flag_disabled: set[str] = set()
+_thinking_flag_disabled: set[tuple[str, str]] = set()
+_thinking_flag_lock = threading.Lock()
 
 
 def _post_chat(
@@ -289,12 +297,15 @@ def _post_chat(
     *,
     provider: str = "nebius",
 ) -> dict[str, Any]:
-    """POST with retry/backoff on 429/5xx/network errors. Never logs the key."""
+    """POST with retry/backoff on 429/5xx/network/malformed-body errors. Never logs the key."""
     last: Exception | None = None
     no_think = _NO_THINKING_BY_PROVIDER.get(provider, _NO_THINKING)
-    for attempt in range(_MAX_ATTEMPTS):
+    flag_key = (provider, str(payload.get("model") or ""))
+    attempt = 0
+    while attempt < _MAX_ATTEMPTS:
         body = dict(payload)
-        use_no_think = provider not in _thinking_flag_disabled
+        with _thinking_flag_lock:
+            use_no_think = flag_key not in _thinking_flag_disabled
         if use_no_think:
             body.update(no_think)
         req = urllib.request.Request(
@@ -305,25 +316,48 @@ def _post_chat(
         )
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-                return json.loads(resp.read().decode("utf-8"))
+                data = json.loads(resp.read().decode("utf-8"))
+            if not isinstance(data, dict):
+                raise RuntimeError(f"unexpected JSON response type: {type(data).__name__}")
+            if "error" in data and not data.get("choices"):
+                raise RuntimeError(f"upstream error payload: {str(data['error'])[:200]}")
+            return data
         except urllib.error.HTTPError as exc:
             detail = ""
             try:
                 detail = exc.read().decode("utf-8", "replace")[:300]
             except Exception:  # noqa: BLE001
                 pass
+            finally:
+                try:
+                    exc.close()
+                except Exception:  # noqa: BLE001
+                    pass
             if exc.code == 400 and use_no_think:
-                _thinking_flag_disabled.add(provider)  # first 400: endpoint may refuse the flag; retry without it
+                with _thinking_flag_lock:
+                    _thinking_flag_disabled.add(flag_key)
                 USAGE.add_retry()
                 last = RuntimeError(f"HTTP 400: {detail}")
-                continue
+                continue  # retry without thinking flag without burning an attempt
             last = RuntimeError(f"HTTP {exc.code}: {detail}")
             if exc.code not in _RETRY_STATUS:
                 raise last
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            ConnectionError,
+            socket.timeout,
+            http.client.HTTPException,
+            OSError,
+            json.JSONDecodeError,
+            RuntimeError,
+        ) as exc:
             last = exc
-        USAGE.add_retry()
-        time.sleep(min(30.0, 1.5 * (2 ** attempt)))
+        attempt += 1
+        if attempt < _MAX_ATTEMPTS:
+            USAGE.add_retry()
+            base_delay = min(30.0, 1.5 * (2 ** (attempt - 1)))
+            time.sleep(base_delay * random.uniform(0.75, 1.25))
     raise RuntimeError(f"request failed after {_MAX_ATTEMPTS} attempts: {last}")
 
 
@@ -357,10 +391,17 @@ def _call_llm_rewrite(
         ],
     }
     result = _post_chat(cfg["base_url"] + "/chat/completions", api_key, payload, timeout, provider=provider)
-    choice = result["choices"][0]
-    USAGE.add(result.get("usage"), choice.get("finish_reason"))
-    text = choice["message"].get("content") or ""
-    return str(text).strip()
+    choices = result.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise RuntimeError("malformed completion response: missing choices")
+    choice = choices[0]
+    finish_reason = choice.get("finish_reason")
+    USAGE.add(result.get("usage"), finish_reason)
+    if finish_reason == "length":
+        return ""  # reject truncated output so caller falls back cleanly
+    message = choice.get("message")
+    text = message.get("content") if isinstance(message, dict) else ""
+    return str(text or "").strip()
 
 
 # ------------------------------------------------------------------ API
