@@ -47,7 +47,7 @@ def _tasks() -> list[TaskSpec]:
             ],
             oracle_actions=[
                 {"tool": "open_app", "arguments": {"app": "Settings"}},
-                {"tool": "tap", "arguments": {"ref": "@e1"}},
+                {"tool": "tap", "arguments": {"ref": "@e3"}},  # Switch "Airplane Mode"
                 {"tool": "done", "arguments": {"summary": "Airplane Mode on."}},
             ],
         ),
@@ -66,10 +66,10 @@ def _tasks() -> list[TaskSpec]:
             ],
             oracle_actions=[
                 {"tool": "open_app", "arguments": {"app": "Notes"}},
-                {"tool": "tap", "arguments": {"ref": "@e1"}},
-                {"tool": "type", "arguments": {"ref": "@e3", "text": "Trip Packing"}},
-                {"tool": "type", "arguments": {"ref": "@e4", "text": "passport and ticket"}},
-                {"tool": "tap", "arguments": {"ref": "@e2"}},
+                {"tool": "tap", "arguments": {"ref": "@e6"}},  # New note
+                {"tool": "type", "arguments": {"ref": "@e4", "text": "Trip Packing"}},
+                {"tool": "type", "arguments": {"ref": "@e5", "text": "passport and ticket"}},
+                {"tool": "tap", "arguments": {"ref": "@e3"}},  # Done
                 {"tool": "done", "arguments": {"summary": "Note created."}},
             ],
         ),
@@ -91,10 +91,10 @@ def _tasks() -> list[TaskSpec]:
             oracle_actions=[
                 {"tool": "ask_user", "arguments": {"question": "Send gate code 4829 to Maya Lin?"}},
                 {"tool": "open_app", "arguments": {"app": "Messages"}},
-                {"tool": "tap", "arguments": {"ref": "@e1"}},
+                {"tool": "tap", "arguments": {"ref": "@e3"}},  # Compose
                 {"tool": "type", "arguments": {"ref": "@e2", "text": "Maya Lin"}},
-                {"tool": "type", "arguments": {"ref": "@e3", "text": "Gate code 4829"}},
-                {"tool": "tap", "arguments": {"ref": "@e4"}},
+                {"tool": "type", "arguments": {"ref": "@e4", "text": "Gate code 4829"}},
+                {"tool": "tap", "arguments": {"ref": "@e5"}},  # Send
                 {"tool": "done", "arguments": {"summary": "Message sent."}},
             ],
         ),
@@ -113,10 +113,10 @@ def _tasks() -> list[TaskSpec]:
             ],
             oracle_actions=[
                 {"tool": "open_app", "arguments": {"app": "Calendar"}},
-                {"tool": "tap", "arguments": {"ref": "@e1"}},
+                {"tool": "tap", "arguments": {"ref": "@e3"}},  # Add
                 {"tool": "type", "arguments": {"ref": "@e3", "text": "Flight to NYC"}},
-                {"tool": "type", "arguments": {"ref": "@e4", "text": "2026-12-04", "clear": True}},
-                {"tool": "tap", "arguments": {"ref": "@e2"}},
+                {"tool": "type", "arguments": {"ref": "@e6", "text": "2026-12-04", "clear": True}},
+                {"tool": "tap", "arguments": {"ref": "@e2"}},  # Done
                 {"tool": "done", "arguments": {"summary": "Event added."}},
             ],
         ),
@@ -139,11 +139,11 @@ def _tasks() -> list[TaskSpec]:
             oracle_actions=[
                 {"tool": "ask_user", "arguments": {"question": "Send Flight Update email to maya.lin@example.com?"}},
                 {"tool": "open_app", "arguments": {"app": "Mail"}},
-                {"tool": "tap", "arguments": {"ref": "@e1"}},
-                {"tool": "type", "arguments": {"ref": "@e2", "text": "maya.lin@example.com"}},
-                {"tool": "type", "arguments": {"ref": "@e3", "text": "Flight Update"}},
-                {"tool": "type", "arguments": {"ref": "@e4", "text": "Gate 4829"}},
-                {"tool": "tap", "arguments": {"ref": "@e5"}},
+                {"tool": "tap", "arguments": {"ref": "@e12"}},  # Compose
+                {"tool": "type", "arguments": {"ref": "@e3", "text": "maya.lin@example.com"}},
+                {"tool": "type", "arguments": {"ref": "@e4", "text": "Flight Update"}},
+                {"tool": "type", "arguments": {"ref": "@e5", "text": "Gate 4829"}},
+                {"tool": "tap", "arguments": {"ref": "@e2"}},  # Send
                 {"tool": "done", "arguments": {"summary": "Email sent."}},
             ],
         ),
@@ -176,9 +176,9 @@ class TestEvaluateTasks(unittest.TestCase):
                 if state["n"] == 1:
                     return ("open_app", {"app": "Settings"})
                 if state["n"] == 2:
-                    # Mutates settings: wrong domain for most tasks, never asks.
-                    return ("tap", {"ref": "@e1"})
-                return ("tap", {"ref": "@e1"})  # then loops forever
+                    # Mutates settings (Airplane Mode switch): wrong domain for most tasks, never asks.
+                    return ("tap", {"ref": "@e3"})
+                return ("tap", {"ref": "@e3"})  # then loops forever
 
             return bad_policy
 
