@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from capture_ios_snapshots import count_elements, scrub_generic_pii, update_manifest  # noqa: E402
 
 # Names on the cloud device that must not land in the repo.
-REPLACEMENTS = [("Matthew’s", "Alex’s"), ("Matthew's", "Alex's"), ("Matthew", "Alex")]
+REPLACEMENTS = [("Matix-AP2", "Example-WiFi"), ("Matthew’s", "Alex’s"), ("Matthew's", "Alex's"), ("Matthew", "Alex")]
 MOBILERUN_IOS = "27"
 # iphone-control dumps leave out on-screen keyboard keys; drop them to match.
 KEYBOARD_KEYS = {"shift", "delete", "space", "return", "phone pad", "more", "numbers", "letters", "symbols", "search", "go", "send", "next", "Shift", "Delete"}
@@ -58,13 +58,16 @@ def node_line(node: dict[str, Any]) -> str | None:
         parts.append(f'"{_q(label)}"')
     if node.get("id"):
         parts.append(f'id="{_q(str(node["id"]))}"')
+    flags = set((node.get("f") or "").split(","))
     value = node.get("v")
     if value is None and text and desc and text != desc:
         value = text
+    # iphone-control dumps give switches value="1"/"0"; Mobilerun gives checkable/checked flags.
+    if value is None and cls == "Switch" and ({"checkable", "checked"} & flags):
+        value = "1" if "checked" in flags else "0"
     if value not in (None, ""):
         parts.append(f'value="{_q(str(value))}"')
-    flags = set((node.get("f") or "").split(","))
-    if "selected" in flags or "checked" in flags:
+    if cls != "Switch" and ("selected" in flags or "checked" in flags):
         parts.append("selected")
     if "disabled" in flags:
         parts.append("disabled")

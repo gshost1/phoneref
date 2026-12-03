@@ -1,0 +1,5 @@
+StaticText "Welcome to Notes" @(197,144)
+Other "Add Almost Anything, Capture documents, audio, photos, and more for a richer Notes experience." @(197,226)
+Other "Note to Self, or with Anyone, Invite others to view or make changes to a note." @(197,323)
+Other "Create Quick Notes Anywhere, Create new Quick Notes in any app from the Share menu." @(197,410)
+Button "Continue" @(197,788)

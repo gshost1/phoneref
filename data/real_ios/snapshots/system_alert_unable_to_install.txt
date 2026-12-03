@@ -1,0 +1,3 @@
+StaticText "Unable to Install “Maps”" @(197,395)
+StaticText "Please try again later." @(197,421)
+Button "OK" @(197,475)

@@ -202,6 +202,16 @@
     "screen_points": "393x852"
   },
   {
+    "file": "home_springboard_calendar_widget.txt",
+    "bundle_id": "com.apple.springboard",
+    "screen": "home_springboard_calendar_widget",
+    "element_count": 20,
+    "captured_at": "2026-12-03T07:10:03Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "lock_screen_notification.txt",
     "bundle_id": "com.apple.springboard",
     "screen": "lock_screen_notification",
@@ -292,6 +302,46 @@
     "source": "mobilerun-cloud"
   },
   {
+    "file": "notes_editor_typing.txt",
+    "bundle_id": "com.apple.mobilenotes",
+    "screen": "notes_editor_typing",
+    "element_count": 18,
+    "captured_at": "2026-12-03T07:13:56Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "notes_empty_list.txt",
+    "bundle_id": "com.apple.mobilenotes",
+    "screen": "notes_empty_list",
+    "element_count": 8,
+    "captured_at": "2026-12-03T07:13:38Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "notes_icloud_alert.txt",
+    "bundle_id": "com.apple.mobilenotes",
+    "screen": "notes_icloud_alert",
+    "element_count": 4,
+    "captured_at": "2026-12-03T07:13:28Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "notes_list_one_note.txt",
+    "bundle_id": "com.apple.mobilenotes",
+    "screen": "notes_list_one_note",
+    "element_count": 9,
+    "captured_at": "2026-12-03T07:14:34Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "notes_main.txt",
     "bundle_id": "com.apple.mobilenotes",
     "screen": "notes_main",
@@ -299,6 +349,26 @@
     "captured_at": "2026-12-02T04:37:55Z",
     "iOS": "27.2.1",
     "screen_points": "393x852"
+  },
+  {
+    "file": "notes_more_menu.txt",
+    "bundle_id": "com.apple.mobilenotes",
+    "screen": "notes_more_menu",
+    "element_count": 6,
+    "captured_at": "2026-12-03T07:14:43Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "notes_welcome.txt",
+    "bundle_id": "com.apple.mobilenotes",
+    "screen": "notes_welcome",
+    "element_count": 5,
+    "captured_at": "2026-12-03T07:13:18Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
   },
   {
     "file": "phone_contacts_empty.txt",
@@ -357,6 +427,16 @@
     "screen_points": "393x852"
   },
   {
+    "file": "settings_cellular_no_sim.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_cellular_no_sim",
+    "element_count": 5,
+    "captured_at": "2026-12-03T07:10:31Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "settings_display.txt",
     "bundle_id": "com.apple.Preferences",
     "screen": "settings_display",
@@ -364,6 +444,16 @@
     "captured_at": "2026-12-02T04:37:55Z",
     "iOS": "27.2.1",
     "screen_points": "393x852"
+  },
+  {
+    "file": "settings_face_id_passcode.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_face_id_passcode",
+    "element_count": 11,
+    "captured_at": "2026-12-03T07:11:38Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
   },
   {
     "file": "settings_focus.txt",
@@ -384,6 +474,16 @@
     "screen_points": "393x852"
   },
   {
+    "file": "settings_location_services_off.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_location_services_off",
+    "element_count": 5,
+    "captured_at": "2026-12-03T07:12:25Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "settings_main.txt",
     "bundle_id": "com.apple.Preferences",
     "screen": "settings_main",
@@ -391,6 +491,26 @@
     "captured_at": "2026-12-02T04:37:55Z",
     "iOS": "27.2.1",
     "screen_points": "393x852"
+  },
+  {
+    "file": "settings_main_scrolled.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_main_scrolled",
+    "element_count": 15,
+    "captured_at": "2026-12-03T07:10:44Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "settings_main_signed_out.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_main_signed_out",
+    "element_count": 12,
+    "captured_at": "2026-12-03T07:11:06Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
   },
   {
     "file": "settings_notifications.txt",
@@ -402,6 +522,46 @@
     "screen_points": "393x852"
   },
   {
+    "file": "settings_privacy_security.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_privacy_security",
+    "element_count": 10,
+    "captured_at": "2026-12-03T07:12:16Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "settings_screen_time.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_screen_time",
+    "element_count": 9,
+    "captured_at": "2026-12-03T07:11:24Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "settings_search_results.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_search_results",
+    "element_count": 12,
+    "captured_at": "2026-12-03T07:11:57Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "settings_sounds_haptics.txt",
+    "bundle_id": "com.apple.Preferences",
+    "screen": "settings_sounds_haptics",
+    "element_count": 15,
+    "captured_at": "2026-12-03T07:11:06Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "settings_wifi.txt",
     "bundle_id": "com.apple.Preferences",
     "screen": "settings_wifi",
@@ -411,11 +571,61 @@
     "screen_points": "393x852"
   },
   {
+    "file": "share_sheet_note.txt",
+    "bundle_id": "com.apple.mobilenotes",
+    "screen": "share_sheet_note",
+    "element_count": 9,
+    "captured_at": "2026-12-03T07:14:08Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "spotlight_contact_card.txt",
+    "bundle_id": "com.apple.Spotlight",
+    "screen": "spotlight_contact_card",
+    "element_count": 13,
+    "captured_at": "2026-12-03T07:13:06Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "spotlight_contact_results.txt",
+    "bundle_id": "com.apple.Spotlight",
+    "screen": "spotlight_contact_results",
+    "element_count": 18,
+    "captured_at": "2026-12-03T07:12:54Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "spotlight_empty.txt",
+    "bundle_id": "com.apple.Spotlight",
+    "screen": "spotlight_empty",
+    "element_count": 12,
+    "captured_at": "2026-12-03T07:12:40Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
     "file": "system_alert_restore_app.txt",
     "bundle_id": "com.apple.springboard",
     "screen": "system_alert_restore_app",
     "element_count": 4,
     "captured_at": "2026-12-03T06:58:29Z",
+    "iOS": "27",
+    "screen_points": "393x852",
+    "source": "mobilerun-cloud"
+  },
+  {
+    "file": "system_alert_unable_to_install.txt",
+    "bundle_id": "com.apple.springboard",
+    "screen": "system_alert_unable_to_install",
+    "element_count": 3,
+    "captured_at": "2026-12-03T07:14:56Z",
     "iOS": "27",
     "screen_points": "393x852",
     "source": "mobilerun-cloud"
