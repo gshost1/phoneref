@@ -1,0 +1,4 @@
+StaticText "What’s New in Calendar" @(197,144)
+StaticText "You can do more using Apple Intelligence." @(197,186)
+Other "Describe Your Event, Calendar recognizes people, times, and locations you describe when creating events." @(197,282)
+Button "Continue" @(197,788)

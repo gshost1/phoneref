@@ -1,0 +1,4 @@
+StaticText "Turn off Bluetooth?" @(197,385)
+StaticText "AirDrop, AirPlay, Find My, Location Services, and Thread use Bluetooth." @(197,421)
+Button "Cancel" @(123,485)
+Button "Turn Off" @(271,485)

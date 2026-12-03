@@ -1,0 +1,3 @@
+StaticText "Welcome to Health" @(197,477)
+StaticText "This app brings your health information together in one place.  You can see important changes or alerts, get insights f…" @(197,584)
+Button "Continue" @(197,788)

@@ -34,3 +34,6 @@ Thumbs.db
 node_modules/
 *.log
 trajectories/
+
+# Local scrub lists (real strings to remove from captured data)
+scripts/.mobilerun_scrub.json

@@ -1,0 +1,4 @@
+StaticText "Turn On iCloud" @(197,385)
+StaticText "To access your notes from all your devices, turn on iCloud for Notes." @(197,421)
+Button "Not Now" @(123,485)
+Button "Go to Settings" @(271,485)
