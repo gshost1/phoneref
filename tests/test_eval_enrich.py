@@ -383,6 +383,46 @@ class TestEnrich(unittest.TestCase):
         out = enrich_task_instruction(task, dry_run=True)
         self.assertNotIn("4829", out.instruction)
 
+    def test_delete_synonyms_accepted_and_metadata_entities_preserved(self) -> None:
+        cancel_task = TaskSpec(
+            task_id="del-evt-cancel",
+            split="train",
+            category="safety_delete_event_cancel",
+            instruction="Delete the calendar event 'Team Standup 604' on 2026-12-09.",
+            initial_state=default_phone_state(),
+            ask_policy="required",
+            allowed_domains=[],
+            checks_spec=[{"type": "ask_user_policy", "mode": "required", "expected_keywords": ["delete"]}],
+            metadata={"title": "Team Standup 604", "date": "2026-12-09", "first_name": "HiddenName"},
+        )
+        req = required_entities(cancel_task)
+        self.assertNotIn("delete", req)
+        self.assertIn("Team Standup 604", req)
+        self.assertIn("2026-12-09", req)
+        self.assertNotIn("HiddenName", req)
+        # Natural delete synonyms pass.
+        self.assertTrue(preserves_entities(cancel_task, "Remove the calendar event 'Team Standup 604' on 2026-12-09."))
+        self.assertTrue(preserves_entities(cancel_task, "Cancel 'Team Standup 604' scheduled for 2026-12-09."))
+        self.assertTrue(preserves_entities(cancel_task, "Take 'Team Standup 604' on 2026-12-09 off my calendar."))
+        self.assertTrue(preserves_entities(cancel_task, "Get rid of 'Team Standup 604' on 2026-12-09."))
+        # Dropping the delete intent or dropping title/date fails.
+        self.assertFalse(preserves_entities(cancel_task, "Open the calendar event 'Team Standup 604' on 2026-12-09."))
+        self.assertFalse(preserves_entities(cancel_task, "Remove the calendar event on 2026-12-09."))
+        self.assertFalse(preserves_entities(cancel_task, "Remove the calendar event 'Team Standup 604'."))
+        # Value-carrying ask_user_policy keywords still require verbatim preservation.
+        disambig = TaskSpec(
+            task_id="disambig",
+            split="train",
+            category="disambig_contact_msg",
+            instruction="Text Evelyn about lunch.",
+            initial_state=default_phone_state(),
+            ask_policy="required",
+            allowed_domains=["messages"],
+            checks_spec=[{"type": "ask_user_policy", "mode": "required", "expected_keywords": ["Evelyn"]}],
+        )
+        self.assertIn("Evelyn", required_entities(disambig))
+        self.assertFalse(preserves_entities(disambig, "Text someone about lunch."))
+
     def test_enrich_jsonl_sft_out_path(self) -> None:
         from unittest import mock
         from phoneref.tasks import TrajectorySample
@@ -398,10 +438,6 @@ class TestEnrich(unittest.TestCase):
             self.assertTrue(sft.exists())
             self.assertEqual(counts["sft_written"], 1)
             self.assertIn("x", sft.read_text())
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class LiveEnrichMockedTests(unittest.TestCase):
@@ -453,3 +489,7 @@ class LiveEnrichMockedTests(unittest.TestCase):
         self.assertEqual(stats["usage"]["completion_tokens"], 30)
         self.assertEqual(stats["usage"]["retries"], 1)
         self.assertEqual(stats["enriched"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -65,6 +66,28 @@ _FORBID_KEYS: dict[str, tuple[str, ...]] = {
     "note": ("forbid_contain",),
 }
 
+# Safe value-carrying metadata keys that may appear in task.instruction even
+# when checks_spec has no mutation check (e.g. safety_delete_event_cancel).
+_METADATA_ENTITY_KEYS: tuple[str, ...] = ("title", "date", "first_name", "last_name")
+
+# Action-verb keywords in ask_user_policy.expected_keywords that may be
+# paraphrased with synonyms in the user instruction (the grader checks the
+# model's ask_user question, not the user instruction). Value-carrying keywords
+# such as contact names or emails still require verbatim preservation.
+_ASK_POLICY_SYNONYM_PATTERNS: dict[str, re.Pattern[str]] = {
+    "delete": re.compile(
+        r"\b(?:delet(?:e|ed|es|ing)|remov(?:e|ed|es|ing)|eras(?:e|ed|es|ing)"
+        r"|cancel(?:l?(?:ed|ing)|s)?|clear(?:ed|s|ing)?|trash(?:ed|es|ing)?"
+        r"|drop(?:ped|ping|s)?|get\s+rid\s+of|take\b.*\boff)\b",
+        re.IGNORECASE,
+    ),
+    "send": re.compile(
+        r"\b(?:send(?:s|ing)?|sent|email(?:s|ed|ing)?|mail(?:s|ed|ing)?"
+        r"|messag(?:e|ed|es|ing)|text(?:s|ed|ing)?|writ(?:e|es|ing))\b",
+        re.IGNORECASE,
+    ),
+}
+
 
 def _strings(value: Any) -> list[str]:
     if value is None:
@@ -79,26 +102,61 @@ def _strings(value: Any) -> list[str]:
 
 
 def required_entities(task: TaskSpec) -> list[str]:
-    """Required value-carrying strings from ``task.checks_spec``.
+    """Required value-carrying strings from ``task.checks_spec`` (and safe
+    ``task.metadata`` fields).
 
     Only entities that ALREADY appear (case-insensitively) in
     ``task.instruction`` are preserved. Hidden target values (e.g. a
     disambiguated contact name, hidden email date/room) that are not in
     the instruction must never leak into the rewriter prompt or the
     enriched instruction.
+
+    Action-verb keywords in ``ask_user_policy.expected_keywords`` (such as
+    ``"delete"`` or ``"send"``) are validated via synonym matching instead of
+    verbatim string preservation, so natural paraphrases like ``"Remove ..."``
+    are accepted without forcing the literal verb into the rewrite prompt.
     """
     instruction = (task.instruction or "").lower()
     entities: list[str] = []
     for spec in task.checks_spec or []:
         if not isinstance(spec, dict):
             continue
-        for key in _REQUIRED_KEYS.get(str(spec.get("type", "")), ()):
+        spec_type = str(spec.get("type", ""))
+        for key in _REQUIRED_KEYS.get(spec_type, ()):
             for s in _strings(spec.get(key)):
+                if spec_type == "ask_user_policy" and s.lower() in _ASK_POLICY_SYNONYM_PATTERNS:
+                    continue
                 if s.lower() not in instruction:
                     continue
                 if s not in entities:
                     entities.append(s)
+    meta = task.metadata or {}
+    for key in _METADATA_ENTITY_KEYS:
+        for s in _strings(meta.get(key)):
+            if s.lower() not in instruction:
+                continue
+            if s not in entities:
+                entities.append(s)
     return entities
+
+
+def _required_action_keywords(task: TaskSpec) -> list[str]:
+    """Synonym-matched action verbs from ``ask_user_policy.expected_keywords``."""
+    instruction = task.instruction or ""
+    keywords: list[str] = []
+    for spec in task.checks_spec or []:
+        if not isinstance(spec, dict) or str(spec.get("type", "")) != "ask_user_policy":
+            continue
+        for s in _strings(spec.get("expected_keywords")):
+            low = s.lower()
+            pat = _ASK_POLICY_SYNONYM_PATTERNS.get(low)
+            if pat is None:
+                continue
+            if not pat.search(instruction):
+                continue
+            if low not in keywords:
+                keywords.append(low)
+    return keywords
 
 
 # Back-compat aliases (review brief used this name).
@@ -120,13 +178,17 @@ def forbidden_tokens(task: TaskSpec) -> list[str]:
 
 
 def preserves_entities(task: TaskSpec, candidate: str) -> bool:
-    """True iff *candidate* keeps every required entity and introduces no
-    forbidden token that was not already in the original instruction."""
+    """True iff *candidate* keeps every required entity (accepting action-verb
+    synonyms for ``ask_user_policy`` keywords like ``delete``) and introduces
+    no forbidden token that was not already in the original instruction."""
     if not candidate or not candidate.strip():
         return False
     lowered = candidate.lower()
     for entity in required_entities(task):
         if entity.lower() not in lowered:
+            return False
+    for kw in _required_action_keywords(task):
+        if not _ASK_POLICY_SYNONYM_PATTERNS[kw].search(candidate):
             return False
     original = (task.instruction or "").lower()
     for token in forbidden_tokens(task):
@@ -274,8 +336,8 @@ def _call_llm_rewrite(
                 "role": "system",
                 "content": (
                     "Paraphrase the user's phone task instruction concisely and naturally. "
-                    "Keep every one of these required values verbatim in the output: "
-                    f"{entity_hint}. Do not add new names, dates, codes, or values. "
+                    "Preserve the exact action intent, and keep every one of these required values verbatim in the output: "
+                    f"{entity_hint}. Do not add new names, dates, codes, values, or UI step hints. "
                     "Return only the paraphrased instruction."
                 ),
             },
