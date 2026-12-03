@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 import sys
@@ -28,15 +29,19 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from capture_ios_snapshots import count_elements, scrub_generic_pii, update_manifest  # noqa: E402
 
-# Names on the cloud device that must not land in the repo.
-REPLACEMENTS = [
-    ("Matix-AP2", "Example-WiFi"),
-    ("Matix-AP3", "Example-WiFi-2"),
-    ("Matix-Network", "Example-WiFi-3"),
-    ("FRITZ!Box 7530 BU", "Example-WiFi-4"),
-    ("Matthew’s", "Alex’s"), ("Matthew's", "Alex's"),
-    ("Matthew", "Alex"),
-]
+# Real strings on the cloud device (owner name, nearby Wi-Fi names) that must not land in the repo.
+# They live in a gitignored JSON file, a list of [real, replacement] pairs, so the scrub list itself is never
+# committed: scripts/.mobilerun_scrub.json (override with PHONEREF_SCRUB_FILE).
+SCRUB_FILE = Path(os.environ.get("PHONEREF_SCRUB_FILE", Path(__file__).resolve().parent / ".mobilerun_scrub.json"))
+
+
+def load_replacements(path: Path = SCRUB_FILE) -> list[tuple[str, str]]:
+    if not path.exists():
+        print(f"warning: {path} not found; only generic PII (emails, phones, MACs, IPs) is scrubbed", file=sys.stderr)
+        return []
+    return [(str(a), str(b)) for a, b in json.loads(path.read_text(encoding="utf-8"))]
+
+
 MOBILERUN_IOS = "27"
 # iphone-control dumps leave out on-screen keyboard keys; drop them to match.
 KEYBOARD_KEYS = {"shift", "delete", "space", "return", "phone pad", "more", "numbers", "letters", "symbols", "search", "go", "send", "next", "Shift", "Delete"}
@@ -92,7 +97,7 @@ def convert(raw: dict[str, Any] | list[dict[str, Any]]) -> str:
     keep = sorted(set(re.findall(r"[A-Za-z0-9._%+-]+@example\.com|\(555\) 010-01\d\d", text)))
     for i, addr in enumerate(keep):
         text = text.replace(addr, f"\x00KEEP{i}\x00")
-    text = scrub_generic_pii(text, REPLACEMENTS)
+    text = scrub_generic_pii(text, load_replacements())
     for i, addr in enumerate(keep):
         text = text.replace(f"\x00KEEP{i}\x00", addr)
     return text
