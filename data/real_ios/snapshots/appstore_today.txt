@@ -6,7 +6,7 @@ Button "Toca Boca World: Game & Play, Create & Roleplay Family Life" @(196,498) 
 Button "Get, In‑App Purchases" id="AppStore.offerButton[state=get]" @(316,497) 74x64
 Button "Advertisement, ChatGPT, ​Your everyday AI assistant" @(196,652) 353x175
 StaticText "Advertisement" id="AppStore.shelfItemSubComponent.advertisement" @(60,706) 39x23
-Button "Update" id="AppStore.offerButton[state=update]" @(310,692) 87x64
+Button "Get" id="AppStore.offerButton[state=get]" @(310,692) 87x64
 Button "Today" id="AppStore.tabBar.today" value="1" @(68,800) 85x54
 Button "Games" id="AppStore.tabBar.games" value="0" @(132,800) 85x54
 Button "Apps" id="AppStore.tabBar.apps" value="0" @(196,800) 85x54

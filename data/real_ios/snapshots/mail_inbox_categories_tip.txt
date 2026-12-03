@@ -12,7 +12,7 @@ StaticText "Find the messages that matter most in Primary and organize everythin
 StaticText "Tap the  menu to learn more." @(200,332) 339x25
 Button "Try Categories" @(200,392) 339x36
 Button "Turn Off" @(200,443) 339x32
-Cell "Unread, Taylor Chen, CH32V307 datasheet, 4:34 AM, Has attachments, Attachment:" id="Mail.messageList.cell" @(196,552) 393x128
+Cell "Unread, Taylor Chen, Q4 product datasheet, 4:34 AM, Has attachments, Attachment:" id="Mail.messageList.cell" @(196,552) 393x128
 Cell "Taylor Chen, Lunch Tue 12:30?, 4:32 AM, https://example.com/" id="Mail.messageList.cell" @(196,680) 393x128
 Button "Toggle Filtering" @(52,800) 38x38
 SearchField "Mail.messageList.searchBar.searchTextField" value="Search" @(196,800) 217x33

@@ -41,5 +41,5 @@ Key "numbers" id="more" @(29,764) 48x54
 Key "Emoji" id="emoji" @(77,764) 48x54
 Key "space" @(198,764) 193x54
 Key "search" id="Search" @(342,764) 97x54
-Button "Next keyboard" value="简体拼音" @(42,818) 68x69
+Button "Next keyboard" value="Emoji" @(42,818) 68x69
 Button "Dictate" id="dictation" @(350,818) 68x69

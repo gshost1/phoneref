@@ -151,22 +151,47 @@ def _is_noise(el: Element) -> bool:
     return False
 
 
+_LINE_START_RE = re.compile(r'^[A-Za-z0-9_]+\s+"')
+_MAX_CONTINUATION_LINES = 10
+
+
+def _unwrap(text: str) -> str:
+    return text.replace('\\"', '"').replace("\n", " ")
+
+
 def parse_raw_tree(raw_text: str) -> list[Element]:
-    """Parse raw `iphone_list_elements` text into Element objects."""
+    """Parse raw `iphone_list_elements` text into Element objects.
+
+    A label or value can contain a line break (e.g. a Mail body "Sent from my iPhone\nOn Dec 3, ..."), which
+    `iphone_list_elements` prints as-is. Such lines are joined until the element line is complete, and the
+    break becomes a space, so one element always renders as one line.
+    """
     elements: list[Element] = []
+    pending: list[str] = []
     for raw_line in raw_text.splitlines():
-        line = raw_line.strip()
+        if pending and RAW_LINE_RE.match(raw_line.strip()):
+            pending = []  # a complete element line: the pending one was never going to close
+        if pending:
+            pending.append(raw_line)
+            line = "\n".join(pending).strip()
+            if not RAW_LINE_RE.match(line) and len(pending) <= _MAX_CONTINUATION_LINES:
+                continue
+            pending = []
+        else:
+            line = raw_line.strip()
         if not line or line.startswith("#") or line.startswith("["):
             continue
         m = RAW_LINE_RE.match(line)
         if not m:
+            if _LINE_START_RE.match(line) and "\n" not in line:
+                pending = [raw_line]
             continue
         elements.append(
             Element(
                 kind=m.group("kind"),
-                label=(m.group("label") or "").replace('\\"', '"'),
+                label=_unwrap(m.group("label") or ""),
                 element_id=(m.group("element_id") or "").replace('\\"', '"'),
-                value=(m.group("value") if m.group("value") is not None else "").replace('\\"', '"'),
+                value=_unwrap(m.group("value") or ""),
                 x=int(m.group("x")),
                 y=int(m.group("y")),
                 w=int(m.group("w") or 0),

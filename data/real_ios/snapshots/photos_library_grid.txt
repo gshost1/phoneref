@@ -1,4 +1,4 @@
-Other "Library, 8,056 Items" @(78,81) 124x92
+Other "Library, 1,204 Items" @(78,81) 124x92
 Button "Sort and Filter" id="sortFilterButton" @(250,81) 39x36
 Button "Select" @(332,81) 83x36
 Image "Live Photo" id="PXGGridLayout-Info" @(38,168) 77x77

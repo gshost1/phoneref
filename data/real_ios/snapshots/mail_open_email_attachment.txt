@@ -6,8 +6,8 @@ Button "Contact photo for Taylor Chen" @(56,205) 64x64
 Button "Taylor Chen, Address" @(163,186) 146x33
 StaticText "‎To:‌⁨alexrivera@exampl…" @(223,214) 250x25
 StaticText "4:34 AM" @(330,188) 77x26
-StaticText "CH32V307 datasheet" @(167,278) 286x34
-Button "CH32V307DS0.PDF, 1.7 MB" @(194,404) 338x92
+StaticText "Q4 product datasheet" @(167,278) 286x34
+Button "Datasheet_v2.PDF, 1.7 MB" @(194,404) 338x92
 Button "Archive" id="Mail.conversationView.Toolbar.ArchiveButton" @(66,800) 49x38
 Button "Move" id="Mail.conversationView.Toolbar.MoveButton" @(130,800) 53x38
 Button "More actions" id="Mail.conversationView.Toolbar.RevealActionButton" @(196,800) 50x38

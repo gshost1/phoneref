@@ -1,5 +1,5 @@
 PageIndicator "Location Chooser" value="Seattle, current location, city 1 of 4" @(196,827) 103x36
-Other "HOME, Seattle, 52 degrees Fahrenheit, Cloudy, High: 58 degr…(102 characters)" @(200,226) 163x233
+Other "HOME, Seattle, 44 degrees Fahrenheit, Cloudy, High: 47 degrees, Low: 38 degrees" @(200,226) 163x233
 Button "Conditions" @(68,468) 55x47
 Button "Precipitation" id="drop.fill" @(122,468) 55x47
 Button "Wind" id="wind" @(178,468) 55x47
@@ -8,13 +8,13 @@ Button "Conditions" @(68,512) 55x47
 Button "Precipitation" id="drop.fill" @(122,512) 55x47
 Button "Wind" id="wind" @(178,512) 55x47
 StaticText "Conditions, Temperature (°F)" @(108,449) 144x52
-Button "Now" value="cloudy, 52°" @(60,623) 72x156
-Button "5 AM" value="cloudy, 52°" @(140,623) 72x156
-Button "6 AM" value="cloudy, 52°" @(220,623) 72x156
-Button "7 AM" value="drizzle, 40% chance of rain, 51°" @(300,623) 72x156
-Button "7:05 AM" value="Sunrise" @(368,623) 79x156
-Other "Today, 100% chance of rain, high of 58, low of 49" @(196,756) 353x65
-Other "Friday, Mostly Clear, high of 59, low of 45" @(196,820) 353x64
+Button "Now" value="cloudy, 44°" @(60,623) 72x156
+Button "5 AM" value="cloudy, 44°" @(140,623) 72x156
+Button "6 AM" value="cloudy, 44°" @(220,623) 72x156
+Button "7 AM" value="drizzle, 40% chance of rain, 45°" @(300,623) 72x156
+Button "7:51 AM" value="Sunrise" @(368,623) 79x156
+Other "Today, 80% chance of rain, high of 47, low of 38" @(196,756) 353x65
+Other "Friday, Mostly Clear, high of 46, low of 35" @(196,820) 353x64
 Button "Show Map" id="map" @(52,800) 36x36
 PageIndicator "Location Chooser" value="Seattle, current location, city 1 of 4" @(196,803) 103x36
 Button "Location List" id="list.bullet" @(340,800) 35x36

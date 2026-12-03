@@ -5,7 +5,7 @@ Button "Dictate" @(345,142) 24x29
 Button "⁦⁨Suggested⁩ ⁩" id="AppStore.shelf.header[parentId=E78231A6-…" @(196,206) 353x50
 Cell "Advertisement, Waymo, Autonomous ride-hailing, ​" id="AppStore.shelfItem.smallLockup[id=134352…" @(196,272) 353x82
 StaticText "Advertisement" id="AppStore.shelfItemSubComponent.advertisement" @(112,300) 39x23
-Button "Redownload" id="AppStore.offerButton[state=redownload]" @(336,272) 74x82
+Button "Get" id="AppStore.offerButton[state=get]" @(336,272) 74x82
 Cell "Lords Mobile: Kingdom Wars, Rule your Dominion!" id="AppStore.shelfItem.smallLockup[id=107197…" @(196,370) 353x82
 Button "Get, In‑App Purchases" id="AppStore.offerButton[state=get]" @(336,370) 74x82
 Cell "Kiddopia: Kids Learning Games, 3000+ Learning games for kids" id="AppStore.shelfItem.smallLockup[id=122339…" @(196,469) 353x82

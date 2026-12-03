@@ -43,5 +43,5 @@ Key "space" @(150,764) 97x54
 Key "@" @(222,764) 48x54
 Key "." @(270,764) 48x54
 Key "return" id="Return" @(342,764) 97x54
-Button "Next keyboard" value="简体拼音" @(42,818) 68x69
+Button "Next keyboard" value="Emoji" @(42,818) 68x69
 Button "Dictate" id="dictation" @(350,818) 68x69
