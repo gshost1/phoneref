@@ -26,5 +26,6 @@ Each `*.jsonl` file is one task. Each line is one step:
   - The Notes editor's back button is labelled "Search" after you open a note from search.
   - Phone search shows "No Results" before you type anything.
 - **Scrubbing:** real nearby Wi-Fi names are replaced with `Example-WiFi`, `Example-WiFi-2`, and so on.
+- **Scrubbing (second pass, snapshots and traces):** the home city is a fake (Sacramento) everywhere, with Maps distances to match; World Clock uses stock cities; personal apps and folders on the home screen and in notification settings are stock Apple apps; keyboard and device identifiers, Reminders account and list ids, shared links, and kids/games App Store suggestions are neutral placeholders.
 
 Rebuild a trace from recorded states with `scripts/build_mobilerun_trace.py` (see its docstring).

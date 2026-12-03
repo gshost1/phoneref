@@ -1,11 +1,11 @@
 Button "Edit" @(290,81) 54x36
 Button "Add" @(355,81) 36x36
 StaticText "World Clock" @(109,138) 186x40
-StaticText "Kyiv, Tomorrow, +10HRS, 06:36" id="Kyiv" @(196,211) 393x92
-StaticText "London, Tomorrow, +8HRS, 04:36" id="London" @(196,303) 393x92
-StaticText "San Francisco, Today, +0HRS, 20:36" id="San Francisco" @(196,395) 393x92
-StaticText "Warsaw, Tomorrow, +9HRS, 05:36" id="Warsaw" @(196,487) 393x92
-StaticText "Munich, Tomorrow, +9HRS, 05:36" id="Munich" @(196,579) 393x92
+StaticText "Cupertino, Today, +0HRS, 20:36" id="Cupertino" @(196,211) 393x92
+StaticText "New York, Today, +3HRS, 23:36" id="New York" @(196,303) 393x92
+StaticText "Paris, Tomorrow, +9HRS, 05:36" id="Paris" @(196,395) 393x92
+StaticText "Tokyo, Tomorrow, +17HRS, 13:36" id="Tokyo" @(196,487) 393x92
+StaticText "Sydney, Tomorrow, +19HRS, 15:36" id="Sydney" @(196,579) 393x92
 Button "World Clock" value="1" @(75,800) 100x54
 Button "Alarms" value="0" @(156,800) 100x54
 Button "Stopwatch" value="0" @(237,800) 100x54

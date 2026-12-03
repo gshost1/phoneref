@@ -5,6 +5,6 @@ Button "Done" @(355,97) 36x36
 Button "Add photo" @(196,216) 175x175
 TextField "First name" @(196,413) 321x22
 TextField "Last name" @(196,466) 321x22
-Button "Dictate with Hex" @(364,546) 59x44
+Button "Dictate" @(364,546) 59x44
 Button "Next keyboard" value="English (US)" @(42,818) 68x69
 Button "Dictate" id="dictation" @(350,818) 68x69
