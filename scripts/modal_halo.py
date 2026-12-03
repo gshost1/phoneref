@@ -1,8 +1,15 @@
 """Modal launcher for phoneref: Halo SFT of Inkling-2-Mini on one H200, plus an eval endpoint.
 
 Everything runs in Halo's own prebuilt image, so the training command is the one in the recipe header.
-Data is regenerated inside the container from the generator (seeded, ~10 s), so no dataset upload is needed
-and every run's data is reproducible from the repo commit.
+Training rows come from the private HF dataset gshost1/phoneref-ios-sft (generator trajectories with
+GLM-5.4-reworded instructions), pinned to one commit; eval rows are regenerated from the generator (seed 42).
+While the dataset is private, every entrypoint (serve included) needs a Modal secret with an HF read token:
+    modal secret create hf-token HF_TOKEN=<token>
+Launch-time overrides (read on the launching machine, like PHONEREF_ADAPTER):
+    PHONEREF_DATA_REPO=          train on plain generator rows instead (no HF access needed)
+    PHONEREF_DATA_REV=<sha>      another dataset commit (full 40-char commit SHA only, so the cache key is exact)
+    PHONEREF_HF_SECRET=          attach no secret (once the dataset is public)
+    PHONEREF_ALLOW_DRIFT=1       train even if our export differs from the uploaded halo/train.jsonl
 
     modal run scripts/modal_halo.py::prep             # CPU: generate + export + render-check, prints manifest
     modal run scripts/modal_halo.py::smoke            # H200: 5 steps of the 500-row recipe, checks the adapter saved
@@ -24,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -34,6 +42,16 @@ HALO_IMAGE = os.environ.get("HALO_IMAGE", "public.ecr.aws/whitecircle/halo:hoppe
 MODEL_ID = "thinkingmachines/Inkling-2-Mini"
 REPO = Path(__file__).resolve().parents[1]
 SRC = "/phoneref_src"
+
+# Training data source, read at launch and baked into the image env (Modal re-imports this module in the container).
+DATA_REPO = os.environ.get("PHONEREF_DATA_REPO", "gshost1/phoneref-ios-sft")
+DATA_REV = os.environ.get("PHONEREF_DATA_REV", "2417a234e35809cb86811319fbee0b20c4eb88b9")
+DATA_FILE = "enriched_sft.jsonl"
+HF_SECRET = os.environ.get("PHONEREF_HF_SECRET", "hf-token")
+ALLOW_DRIFT = os.environ.get("PHONEREF_ALLOW_DRIFT", "")
+if DATA_REPO and not re.fullmatch(r"[0-9a-f]{40}", DATA_REV):
+    raise SystemExit(f"PHONEREF_DATA_REV must be a full commit SHA, got {DATA_REV!r}")
+DATA_SECRETS = [modal.Secret.from_name(HF_SECRET)] if DATA_REPO and HF_SECRET else []
 
 app = modal.App("phoneref-halo")
 hf_cache = modal.Volume.from_name("phoneref-hf-cache", create_if_missing=True)
@@ -59,7 +77,9 @@ def _with_src(img: modal.Image) -> modal.Image:
     )
 
 
-image = _with_src(base_image)
+# Data-source settings go only on the training image, so changing them does not rebuild the serve image.
+image = _with_src(base_image.env({"PHONEREF_DATA_REPO": DATA_REPO, "PHONEREF_DATA_REV": DATA_REV,
+                                  "PHONEREF_HF_SECRET": HF_SECRET, "PHONEREF_ALLOW_DRIFT": ALLOW_DRIFT}))
 
 
 def _sh(cmd: list[str] | str, log: Path | None = None, cwd: str | None = None) -> None:
@@ -94,16 +114,62 @@ def _halo_root() -> str:
 
 
 def _source_hash() -> str:
-    """Hash of the generator/export code, so the cached dataset is rebuilt whenever that code changes."""
+    """Hash of the generator/export code and data source, so the cached dataset is rebuilt when either changes."""
     h = hashlib.sha256()
+    h.update(f"{DATA_REPO}@{DATA_REV}".encode())
     for p in sorted(Path(SRC, "phoneref").rglob("*.py")):
         h.update(str(p.relative_to(SRC)).encode())
         h.update(p.read_bytes())
     return h.hexdigest()[:16]
 
 
+def _check_against_upload(raw: Path, manifest: Path) -> None:
+    """Compare our export with the one uploaded next to the source rows; a mismatch means export code drifted.
+
+    Fails before the cache sentinel is written, so drifted data is never cached or trained on silently.
+    """
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import EntryNotFoundError
+    import json
+
+    try:
+        ref_path = hf_hub_download(DATA_REPO, "halo/manifest.json", repo_type="dataset", revision=DATA_REV,
+                                   local_dir=str(raw / "hf"))
+    except EntryNotFoundError:
+        print(f"no halo/manifest.json at {DATA_REPO}@{DATA_REV}: skipping the export drift check", flush=True)
+        return
+    ref = json.loads(Path(ref_path).read_text())
+    ours = json.loads(manifest.read_text())
+    want, got = ref.get("train_sha256"), ours.get("train_sha256")
+    msg = (f"export train sha256 {got} vs uploaded halo/train.jsonl {want} "
+           f"({ours.get('train_rows_total')} vs {ref.get('train_rows_total')} rows)")
+    if want == got:
+        print(msg + ": match", flush=True)
+    elif ALLOW_DRIFT:
+        print(msg + ": DIFFERENT, continuing because PHONEREF_ALLOW_DRIFT is set", flush=True)
+    else:
+        raise RuntimeError(msg + ": DIFFERENT (export code drifted; set PHONEREF_ALLOW_DRIFT=1 to train anyway)")
+
+
+def _check_eval_overlap(train_src: Path, eval_src: Path) -> None:
+    """Fail if a pinned (reworded) train instruction exactly equals a current eval instruction."""
+    import json
+
+    def instr(path: Path) -> list[str]:
+        return [json.loads(line)["instruction"].strip().lower() for line in path.read_text().splitlines() if line]
+
+    evals = set(instr(eval_src))
+    hits = sorted({i for i in instr(train_src) if i in evals})
+    if hits:
+        raise RuntimeError(f"{len(hits)} train instructions equal eval instructions, e.g. {hits[:3]}")
+    print("train/eval exact-instruction overlap: 0", flush=True)
+
+
 def _prepare_data(halo_root: str) -> Path:
-    """Generate (seed 42) and export both the full and the 500-row Halo datasets, then link them into Halo.
+    """Export the full, 500-row and mix Halo datasets, then link them into Halo.
+
+    Train source: DATA_FILE from DATA_REPO@DATA_REV (enriched), or the generator's own rows when DATA_REPO is
+    empty. Eval rows always come from the generator (seed 42); the eval split is never enriched.
 
     Cached per source hash under /runs/data/<hash>/, so a code change always regenerates the data.
     """
@@ -112,9 +178,17 @@ def _prepare_data(halo_root: str) -> Path:
     print(f"dataset dir {halo}", flush=True)
     if not (halo / "manifest-mix.json").exists():  # written last
         _sh(["python", "-m", "phoneref.cli", "generate", "--out", str(raw), "--seed", "42"])
-        _sh(["python", "-m", "phoneref.cli", "export-halo", "--train", str(raw / "train_sft.jsonl"),
+        train_src = raw / "train_sft.jsonl"
+        if DATA_REPO:
+            from huggingface_hub import hf_hub_download
+
+            train_src = Path(hf_hub_download(DATA_REPO, DATA_FILE, repo_type="dataset", revision=DATA_REV,
+                                             local_dir=str(raw / "hf")))
+            print(f"train source {DATA_REPO}@{DATA_REV}/{DATA_FILE}", flush=True)
+            _check_eval_overlap(train_src, raw / "eval_sft.jsonl")
+        _sh(["python", "-m", "phoneref.cli", "export-halo", "--train", str(train_src),
              "--eval", str(raw / "eval_sft.jsonl"), "--out", str(halo / "full")])
-        _sh(["python", "-m", "phoneref.cli", "export-halo", "--train", str(raw / "train_sft.jsonl"),
+        _sh(["python", "-m", "phoneref.cli", "export-halo", "--train", str(train_src),
              "--out", str(halo / "500"), "--limit", "500"])
         (halo / "train.jsonl").write_bytes((halo / "full/train.jsonl").read_bytes())
         (halo / "eval.jsonl").write_bytes((halo / "full/eval.jsonl").read_bytes())
@@ -123,10 +197,12 @@ def _prepare_data(halo_root: str) -> Path:
         # full vs full+general comparison against forgetting.
         _sh(["python", "-m", "phoneref.cli", "glaive-slice", "--out", str(raw / "glaive_slice.jsonl"),
              "--n", "400", "--cache", "/runs/bench-cache"])
-        _sh(["python", "-m", "phoneref.cli", "export-halo", "--train", str(raw / "train_sft.jsonl"),
+        _sh(["python", "-m", "phoneref.cli", "export-halo", "--train", str(train_src),
              "--out", str(halo / "mix"), "--extra-rows", str(raw / "glaive_slice.jsonl")])
         (halo / "train-mix.jsonl").write_bytes((halo / "mix/train.jsonl").read_bytes())
         (halo / "glaive-slice.manifest.json").write_bytes((raw / "glaive_slice.manifest.json").read_bytes())
+        if DATA_REPO:
+            _check_against_upload(raw, halo / "full/manifest.json")
         (halo / "manifest-full.json").write_bytes((halo / "full/manifest.json").read_bytes())
         (halo / "manifest-500.json").write_bytes((halo / "500/manifest.json").read_bytes())
         (halo / "manifest-mix.json").write_bytes((halo / "mix/manifest.json").read_bytes())  # cache sentinel: last
@@ -139,7 +215,7 @@ def _prepare_data(halo_root: str) -> Path:
     return halo
 
 
-@app.function(image=image, volumes=VOLUMES, cpu=8, memory=16384, timeout=1800)
+@app.function(image=image, volumes=VOLUMES, cpu=8, memory=16384, timeout=1800, secrets=DATA_SECRETS)
 def prep() -> str:
     halo_root = _halo_root()
     halo = _prepare_data(halo_root)
@@ -153,7 +229,7 @@ def prep() -> str:
     return (halo / "manifest-full.json").read_text()
 
 
-@app.function(image=image, volumes=VOLUMES, gpu="H200", cpu=16, memory=131072, timeout=6 * 3600)
+@app.function(image=image, volumes=VOLUMES, gpu="H200", cpu=16, memory=131072, timeout=6 * 3600, secrets=DATA_SECRETS)
 def train(recipe: str = "phoneref-sft-500", max_steps: int = 0, tag: str = "") -> str:
     halo_root = _halo_root()
     _prepare_data(halo_root)
@@ -182,7 +258,7 @@ def train(recipe: str = "phoneref-sft-500", max_steps: int = 0, tag: str = "") -
     return name
 
 
-@app.function(image=image, volumes=VOLUMES, gpu="H200", cpu=16, memory=131072, timeout=3600)
+@app.function(image=image, volumes=VOLUMES, gpu="H200", cpu=16, memory=131072, timeout=3600, secrets=DATA_SECRETS)
 def smoke() -> str:
     """5 optimizer steps on the 500-row recipe: proves data load, memory, and adapter save before a real run."""
     return train.local(recipe="phoneref-sft-500", max_steps=5, tag="smoke")
