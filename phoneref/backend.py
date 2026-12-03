@@ -271,12 +271,11 @@ class IphoneControlBackend(PhoneBackend):
         submit: bool = False,
     ) -> Snapshot:
         el = self._resolve_ref(ref)
+        # Tap to focus: iphone_type_text types into the focused field and fails when no keyboard is up.
         self._call_tool("iphone_tap", {"x": el.x, "y": el.y})
         time.sleep(0.3)
-        if clear:
-            self._call_tool("iphone_key", {"key": "select_all"})
-            self._call_tool("iphone_key", {"key": "backspace"})
-        self._call_tool("iphone_type", {"text": text, "enter": submit})
+        # iphone-control has no key-press tool; replace=True empties the field first, submit=True presses Return.
+        self._call_tool("iphone_type_text", {"text": text, "replace": clear, "submit": submit})
         time.sleep(0.4)
         return self.snapshot()
 
