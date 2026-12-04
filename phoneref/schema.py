@@ -23,6 +23,9 @@ APP_BUNDLES: dict[str, str] = {
     "reminders": "com.apple.reminders",
     "settings": "com.apple.Preferences",
     "clock": "com.apple.mobiletimer",
+    "phone": "com.apple.mobilephone",
+    "weather": "com.apple.weather",
+    "maps": "com.apple.Maps",
 }
 
 BUNDLE_TO_APP_NAME: dict[str, str] = {
@@ -35,6 +38,9 @@ BUNDLE_TO_APP_NAME: dict[str, str] = {
     "com.apple.reminders": "Reminders",
     "com.apple.Preferences": "Settings",
     "com.apple.mobiletimer": "Clock",
+    "com.apple.mobilephone": "Phone",
+    "com.apple.weather": "Weather",
+    "com.apple.Maps": "Maps",
 }
 
 

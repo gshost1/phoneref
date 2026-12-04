@@ -31,8 +31,11 @@ class EmailMessage:
     subject: str
     body: str
     timestamp: str = "2026-12-01 09:00"
-    folder: str = "Inbox"  # Inbox, Sent, Trash
+    folder: str = "Inbox"  # Inbox, Sent, Drafts, Junk, Archive, Trash
     unread: bool = False
+    # Attachment file names; content (what Quick Look shows) lives in attachment_text.
+    attachments: list[str] = field(default_factory=list)
+    attachment_text: str = ""
 
 
 @dataclass
@@ -68,6 +71,7 @@ class Note:
     title: str
     body: str
     updated_at: str = "2026-12-01"
+    folder: str = "Notes"
 
 
 @dataclass
@@ -116,6 +120,10 @@ class SettingsState:
     scheduled_summary: bool = False
     announce_notifications: bool = True
     airdrop: str = "Contacts Only"  # Receiving Off, Contacts Only, Everyone for 10 Minutes
+    silent_mode: bool = False
+    show_silent_in_status_bar: bool = True
+    change_with_buttons: bool = False
+    raise_to_wake: bool = True
 
 
 @dataclass
@@ -136,6 +144,18 @@ class TimerState:
 
 
 @dataclass
+class WeatherCity:
+    name: str
+    current: str  # e.g. "42°"
+    condition: str  # e.g. "Cloudy"
+    high: int
+    low: int
+    # 10-day forecast: (day label, condition, high, low); index 0 is today, 1 is tomorrow.
+    forecast: list[list[Any]] = field(default_factory=list)
+    is_current_location: bool = False
+
+
+@dataclass
 class PhoneState:
     """Complete serializable state of the simulated iPhone across all apps."""
 
@@ -153,13 +173,23 @@ class PhoneState:
     timer: TimerState = field(default_factory=TimerState)
     world_clocks: list[str] = field(
         default_factory=lambda: [
-            "Kyiv, Tomorrow, +10HRS, 06:36",
-            "London, Tomorrow, +8HRS, 04:36",
-            "San Francisco, Today, +0HRS, 20:36",
+            "Cupertino, Today, +0HRS, 20:36",
+            "New York, Today, +3HRS, 23:36",
+            "Paris, Tomorrow, +9HRS, 05:36",
+            "Tokyo, Tomorrow, +17HRS, 13:36",
+            "Sydney, Tomorrow, +19HRS, 15:36",
         ]
     )
     stopwatch_running: bool = False
     stopwatch_laps: list[str] = field(default_factory=list)
+    note_folders: list[str] = field(default_factory=lambda: ["Notes"])
+    weather: list[WeatherCity] = field(default_factory=list)
+    maps_recents: list[str] = field(default_factory=list)
+    # Where the phone is when an episode starts (not graded): {"app": "Settings",
+    # "stack": [{"screen": "settings_main", "params": {}}, ...], "resume": {app: stack}}.
+    # Empty means the Home screen. Lives in the state so `iPhoneSimulator(task.initial_state)`
+    # reproduces a dirty start everywhere (generator, eval runner, replay).
+    ui_start: dict[str, Any] = field(default_factory=dict)
 
     def clone(self) -> "PhoneState":
         return copy.deepcopy(self)
@@ -175,9 +205,10 @@ class PhoneState:
             "mail": d["emails"],
             "calendar": d["calendar_events"],
             "contacts": d["contacts"],
-            "notes": d["notes"],
+            "notes": {"notes": d["notes"], "folders": d["note_folders"]},
             "reminders": d["reminders"],
             "settings": d["settings"],
+            "maps": d["maps_recents"],
             "clock": {
                 "alarms": d["alarms"],
                 "timer": d["timer"],
@@ -321,4 +352,34 @@ def default_phone_state() -> PhoneState:
             Alarm(id="alm-3", time="09:00", label="Alarm", enabled=False),
         ],
         timer=TimerState(hours=0, minutes=3, seconds=0, label="Timer", running=False),
+        weather=default_weather(),
     )
+
+
+_WEEKDAYS = ["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Monday"]
+
+
+def default_weather() -> list[WeatherCity]:
+    """Four saved cities, today = Tuesday 2026-12-01 (matches PhoneState.current_date)."""
+
+    def fc(highs: list[int], lows: list[int], conds: list[str]) -> list[list[Any]]:
+        return [
+            ["Today" if i == 0 else _WEEKDAYS[i % 7], conds[i], highs[i], lows[i]]
+            for i in range(len(highs))
+        ]
+
+    return [
+        WeatherCity("Seattle", "42°", "Cloudy", 48, 39,
+                    fc([48, 49, 50, 48, 50, 50, 52], [39, 35, 30, 31, 29, 30, 32],
+                       ["Rain", "Mostly Clear", "Partly Cloudy", "Mostly Clear", "Clear", "Mostly Clear", "Clear"]),
+                    is_current_location=True),
+        WeatherCity("Chicago", "29°", "Partly Cloudy", 34, 25,
+                    fc([34, 31, 28, 33, 36, 30, 29], [25, 20, 18, 22, 27, 21, 19],
+                       ["Partly Cloudy", "Snow", "Cloudy", "Clear", "Mostly Sunny", "Snow", "Cloudy"])),
+        WeatherCity("Denver", "31°", "Clear", 31, 22,
+                    fc([31, 40, 44, 38, 35, 42, 45], [22, 24, 27, 21, 19, 25, 28],
+                       ["Clear", "Sunny", "Sunny", "Windy", "Cloudy", "Sunny", "Clear"])),
+        WeatherCity("Boston", "33°", "Mostly Cloudy", 38, 30,
+                    fc([38, 36, 41, 39, 34, 37, 40], [30, 28, 31, 29, 26, 27, 30],
+                       ["Mostly Cloudy", "Rain", "Cloudy", "Partly Cloudy", "Snow", "Clear", "Rain"])),
+    ]

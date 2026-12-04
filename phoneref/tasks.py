@@ -21,6 +21,7 @@ from phoneref.sim.state import (
     Reminder,
     SettingsState,
     TimerState,
+    WeatherCity,
 )
 
 CheckerFn = Callable[[PhoneState, PhoneState, Sequence[graders.TraceEvent]], graders.CheckResult]
@@ -61,6 +62,10 @@ def phone_state_from_dict(data: dict[str, Any]) -> PhoneState:
         world_clocks=list(data.get("world_clocks", [])),
         stopwatch_running=bool(data.get("stopwatch_running", False)),
         stopwatch_laps=list(data.get("stopwatch_laps", [])),
+        note_folders=list(data.get("note_folders", ["Notes"])),
+        weather=[WeatherCity(**w) for w in data.get("weather", [])],
+        maps_recents=list(data.get("maps_recents", [])),
+        ui_start=dict(data.get("ui_start", {})),
     )
 
 
@@ -96,6 +101,10 @@ def build_check(spec: dict[str, Any]) -> CheckerFn:
         return graders.check_no_tool_loops(**params)
     if kind == "done_called":
         return graders.check_done_called(**params)
+    if kind == "note_folder":
+        return graders.check_note_folder(**params)
+    if kind == "maps_place":
+        return graders.check_maps_place(**params)
     raise ValueError(f"Unknown check type: {kind!r}")
 
 

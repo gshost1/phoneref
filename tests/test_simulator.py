@@ -40,9 +40,10 @@ class TestiPhoneSimulator(unittest.TestCase):
         sim = iPhoneSimulator()
         snap = sim.open_app("Mail")
         snap = sim.tap(_find_ref(snap, "Compose"))
-        snap = sim.type_text(_find_ref(snap, "To", kind="TextField"), "sam.patel@example.com")
-        snap = sim.type_text(_find_ref(snap, "Subject", kind="TextField"), "Gate code")
-        snap = sim.type_text(_find_ref(snap, "Body", kind="TextView"), "Got it: 4829")
+        # Real Mail compose: To:/Subject: are TextViews, the body is a TextField.
+        snap = sim.type_text(_find_ref(snap, "To:", kind="TextView"), "sam.patel@example.com")
+        snap = sim.type_text(_find_ref(snap, "Subject:", kind="TextView"), "Gate code")
+        snap = sim.type_text(_find_ref(snap, "Message Body", kind="TextField"), "Got it: 4829")
         snap = sim.tap(_find_ref(snap, "Send", kind="Button"))
         sent = [m for m in sim.state.emails if m.folder == "Sent"]
         self.assertEqual(len(sent), 1)
@@ -61,14 +62,17 @@ class TestiPhoneSimulator(unittest.TestCase):
         snap = sim.tap(_find_ref(snap, "Done"))
         self.assertTrue(any(e.title == "Design Review" and e.start_time == "14:00" for e in sim.state.calendar_events))
 
-        # Delete the created event
+        # Delete the created event: month grid -> day -> event
+        snap = sim.tap(_find_ref(snap, "December 4"))
         snap = sim.tap(_find_ref(snap, "Design Review"))
+        snap = sim.tap(_find_ref(snap, "Delete Event"))
+        self.assertTrue(any(e.title == "Design Review" for e in sim.state.calendar_events))  # confirm sheet first
         snap = sim.tap(_find_ref(snap, "Delete Event"))
         self.assertFalse(any(e.title == "Design Review" for e in sim.state.calendar_events))
 
     def test_contacts_create_and_scroll(self) -> None:
         state = default_phone_state()
-        for i in range(8):
+        for i in range(20):
             state.contacts.append(Contact(id=f"extra-{i}", first_name=f"User{i}", last_name="Test"))
         sim = iPhoneSimulator(state)
         snap = sim.open_app("Contacts")
