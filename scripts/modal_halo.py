@@ -45,7 +45,7 @@ SRC = "/phoneref_src"
 
 # Training data source, read at launch and baked into the image env (Modal re-imports this module in the container).
 DATA_REPO = os.environ.get("PHONEREF_DATA_REPO", "gshost1/phoneref-ios-sft")
-DATA_REV = os.environ.get("PHONEREF_DATA_REV", "2417a234e35809cb86811319fbee0b20c4eb88b9")
+DATA_REV = os.environ.get("PHONEREF_DATA_REV", "fb3407a93ee3a65457795a8504a6f7a796840ac8")
 DATA_FILE = "enriched_sft.jsonl"
 HF_SECRET = os.environ.get("PHONEREF_HF_SECRET", "hf-token")
 ALLOW_DRIFT = os.environ.get("PHONEREF_ALLOW_DRIFT", "")
