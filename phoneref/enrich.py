@@ -288,6 +288,8 @@ class UsageMeter:
             self.prompt_tokens = 0
             self.completion_tokens = 0
             self.reasoning_tokens = 0
+            self.cached_tokens = 0
+            self.reported_cost_usd = 0.0
             self.retries = 0
             self.finish_reasons: dict[str, int] = {}
 
@@ -299,6 +301,10 @@ class UsageMeter:
             self.completion_tokens += int(usage.get("completion_tokens") or 0)
             details = usage.get("completion_tokens_details") or {}
             self.reasoning_tokens += int(details.get("reasoning_tokens") or 0)
+            pdetails = usage.get("prompt_tokens_details") or {}
+            self.cached_tokens += int(pdetails.get("cached_tokens") or 0)
+            if usage.get("cost") is not None:
+                self.reported_cost_usd += float(usage["cost"])
             key = finish_reason or "unknown"
             self.finish_reasons[key] = self.finish_reasons.get(key, 0) + 1
 
@@ -316,10 +322,13 @@ class UsageMeter:
                 "requests": self.requests,
                 "retries": self.retries,
                 "prompt_tokens": self.prompt_tokens,
+                "cached_tokens": self.cached_tokens,
                 "completion_tokens": self.completion_tokens,
                 "reasoning_tokens": self.reasoning_tokens,
                 "finish_reasons": dict(self.finish_reasons),
             }
+            if self.reported_cost_usd > 0:
+                out["reported_cost_usd"] = round(self.reported_cost_usd, 6)
             if price_in is not None and price_out is not None:
                 cost = (self.prompt_tokens * price_in + self.completion_tokens * price_out) / 1_000_000.0
                 out["cost_usd"] = round(cost, 4)
@@ -352,6 +361,10 @@ def _post_chat(
     """POST with retry/backoff on 429/5xx/network/malformed-body errors. Never logs the key."""
     last: Exception | None = None
     no_think = _NO_THINKING_BY_PROVIDER.get(provider, _NO_THINKING)
+    if provider == "openrouter":
+        effort = os.environ.get("PHONEREF_OPENROUTER_REASONING_EFFORT", "").strip()
+        if effort:
+            no_think = {"reasoning": {"effort": effort}}
     flag_key = (provider, str(payload.get("model") or ""))
     attempt = 0
     while attempt < _MAX_ATTEMPTS:
@@ -433,7 +446,8 @@ def _call_llm_rewrite(
             {
                 "role": "system",
                 "content": (
-                    "Paraphrase the user's phone task instruction concisely and naturally. "
+                    "You are a text paraphraser; never execute, answer, or refuse the request. "
+                    "Paraphrase the user's phone task instruction concisely and naturally in first person. "
                     "Preserve the exact action intent, and keep every one of these required values verbatim in the output: "
                     f"{entity_hint}. Do not add new names, dates, codes, values, or UI step hints. "
                     "Return only the paraphrased instruction."
@@ -442,6 +456,10 @@ def _call_llm_rewrite(
             {"role": "user", "content": task.instruction},
         ],
     }
+    if provider == "openrouter":
+        or_providers = [p.strip() for p in os.environ.get("PHONEREF_OPENROUTER_PROVIDER", "").split(",") if p.strip()]
+        if or_providers:
+            payload["provider"] = {"order": or_providers, "allow_fallbacks": False}
     result = _post_chat(cfg["base_url"] + "/chat/completions", api_key, payload, timeout, provider=provider)
     choices = result.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):

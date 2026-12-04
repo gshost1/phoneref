@@ -565,6 +565,50 @@ class LiveEnrichMockedTests(unittest.TestCase):
         self.assertEqual(stats["usage"]["reasoning_tokens"], 380)
         self.assertEqual(stats["usage"]["finish_reasons"], {"length": 1, "stop": 1})
 
+    def test_openrouter_provider_and_reasoning_effort_env(self) -> None:
+        import os
+        from unittest import mock
+        from phoneref import enrich
+
+        seen: list[dict] = []
+
+        class _Resp:
+            def __init__(self, raw: bytes) -> None:
+                self._raw = raw
+            def read(self) -> bytes:
+                return self._raw
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=60):
+            payload = json.loads(req.data.decode())
+            seen.append(payload)
+            body = {"choices": [{"message": {"content": "Please " + payload["messages"][-1]["content"]}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 80, "completion_tokens": 20, "cost": 0.00015,
+                              "prompt_tokens_details": {"cached_tokens": 40},
+                              "completion_tokens_details": {"reasoning_tokens": 0}}}
+            return _Resp(json.dumps(body).encode())
+
+        tasks = _tasks()[:1]
+        with tempfile.TemporaryDirectory() as td:
+            src, dst = Path(td) / "in.jsonl", Path(td) / "out.jsonl"
+            write_tasks_jsonl(tasks, src)
+            env = {
+                "OPENROUTER_API_KEY": "test-not-a-key",
+                "PHONEREF_ENRICH_WORKERS": "1",
+                "PHONEREF_OPENROUTER_PROVIDER": "PrimeIntellect",
+                "PHONEREF_OPENROUTER_REASONING_EFFORT": "minimal",
+            }
+            with mock.patch.dict(os.environ, env), mock.patch("urllib.request.urlopen", fake_urlopen):
+                enrich._thinking_flag_disabled.discard(("openrouter", "z-ai/glm-5.4"))
+                stats = enrich.enrich_jsonl(src, dst, provider="openrouter", model="z-ai/glm-5.4")
+        self.assertEqual(seen[0].get("provider"), {"order": ["PrimeIntellect"], "allow_fallbacks": False})
+        self.assertEqual(seen[0].get("reasoning"), {"effort": "minimal"})
+        self.assertEqual(stats["usage"]["cached_tokens"], 40)
+        self.assertEqual(stats["usage"]["reported_cost_usd"], 0.00015)
+
 
 if __name__ == "__main__":
     unittest.main()
