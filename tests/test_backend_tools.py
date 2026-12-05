@@ -101,6 +101,19 @@ class TestBackendUsesRealTools(unittest.TestCase):
             self.assertIn(name, REAL_TOOLS)
             self.assertLessEqual(set(args), set(REAL_TOOLS[name]), f"{name} got {args}")
 
+    def test_open_app_resolves_known_and_passes_through_third_party(self) -> None:
+        self.backend.open_app("Settings")
+        self.backend.open_app("Slack")
+        self.backend.open_app("com.google.Gmail")
+        self.backend.open_app("Home")
+        launched = [args["app"] for name, args in self.calls() if name == "iphone_launch_app"]
+        self.assertEqual(launched, ["com.apple.Preferences", "Slack", "com.google.Gmail"])
+        buttons = [args["button"] for name, args in self.calls() if name == "iphone_press_button"]
+        self.assertEqual(buttons, ["home"])
+        for bad in ("   ", "..", ".", "Slack\n", 123):
+            with self.assertRaises(ValueError):
+                self.backend.open_app(bad)  # type: ignore[arg-type]
+
     def test_fake_rejects_unknown_tool(self) -> None:
         with self.assertRaises(BackendError):
             self.backend._call_tool("iphone_type", {"text": "x"})
