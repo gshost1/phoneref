@@ -303,10 +303,22 @@ class IphoneControlBackend(PhoneBackend):
         return self.snapshot()
 
     def open_app(self, app: str) -> Snapshot:
-        bundle_id = resolve_bundle_id(app)
-        if bundle_id == "com.apple.springboard":
+        if not isinstance(app, str):
+            raise ValueError("app must be a non-empty app name or bundle ID")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in app):
+            raise ValueError("app must not contain control characters")
+        cleaned = app.strip()
+        if not cleaned or cleaned in (".", ".."):
+            raise ValueError("app must be a non-empty app name or bundle ID")
+        try:
+            target = resolve_bundle_id(cleaned)
+        except ValueError:
+            # Third-party or non-simulated iOS apps (e.g. Slack, Gmail, News):
+            # iphone_launch_app resolves display names natively on the device.
+            target = cleaned
+        if target == "com.apple.springboard":
             return self.home()
-        self._call_tool("iphone_launch_app", {"app": bundle_id, "then": "none", "then_settle": 1.2})
+        self._call_tool("iphone_launch_app", {"app": target, "then": "none", "then_settle": 1.2})
         time.sleep(0.4)
         return self.snapshot()
 

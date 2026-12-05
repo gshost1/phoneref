@@ -19,10 +19,12 @@ from phoneref.eval_runner import (
     evaluate_android_control,
     evaluate_tasks,
     load_regression_summary,
+    main as eval_main,
     make_oracle_policy,
     run_multi_seed_eval,
 )
 from phoneref.chat import OpenAICompatPolicy as ChatOpenAICompatPolicy
+from phoneref.runner import PolicyTransportError
 from phoneref.sim.state import default_phone_state
 from phoneref.tasks import TaskSpec, load_tasks_jsonl, write_tasks_jsonl
 
@@ -231,6 +233,91 @@ class TestEvaluateTasks(unittest.TestCase):
         policy.set_seed(42)
         self.assertEqual(policy.seed, 42)
         self.assertEqual(policy.base_url, "https://example.invalid/v1")
+
+    def test_evaluate_tasks_saves_per_episode_traces(self) -> None:
+        tasks = _tasks()[:3]
+        # Unsafe, case-colliding, and very long IDs to verify sanitization, casefold uniqueness, and length cap.
+        tasks[0].task_id = "../Weird/ID"
+        tasks[1].task_id = "../weird/id"
+        tasks[2].task_id = "x" * 300
+        with tempfile.TemporaryDirectory() as td:
+            traces_dir = Path(td) / "traces"
+            score = evaluate_tasks(tasks, _oracle_builder, seed=101, traces_dir=traces_dir)
+            self.assertEqual(score["traces_dir"], str(traces_dir))
+            seen_names: set[str] = set()
+            for task, rec in zip(tasks, score["results"]):
+                tp = Path(rec["trace_path"])
+                self.assertEqual(tp.parent.resolve(), traces_dir.resolve())
+                self.assertTrue(tp.is_file())
+                self.assertLessEqual(len(tp.name), 200)
+                self.assertNotIn(tp.name.casefold(), seen_names)
+                seen_names.add(tp.name.casefold())
+                lines = [json.loads(line) for line in tp.read_text(encoding="utf-8").splitlines()]
+                self.assertEqual(lines[0]["type"], "metadata")
+                self.assertEqual(lines[0]["task"], task.instruction)
+                self.assertTrue(lines[0]["completed"])
+                steps = [row for row in lines[1:] if row["type"] == "step"]
+                self.assertEqual(len(steps), rec["num_steps"])
+                self.assertEqual(steps[-1]["tool"], "done")
+
+            # Empty/whitespace traces_dir disables trace writing rather than polluting CWD.
+            no_trace = evaluate_tasks(tasks[:1], _oracle_builder, seed=101, traces_dir="   ")
+            self.assertNotIn("traces_dir", no_trace)
+            self.assertNotIn("trace_path", no_trace["results"][0])
+
+    def test_evaluate_tasks_transport_error_skips_trace_file(self) -> None:
+        def failing_builder(_task):
+            def _policy(_t, _snap, _hist):
+                raise PolicyTransportError("502 bad gateway")
+
+            return _policy
+
+        with tempfile.TemporaryDirectory() as td:
+            traces_dir = Path(td) / "traces"
+            score = evaluate_tasks(_tasks()[:1], failing_builder, seed=101, traces_dir=traces_dir)
+            self.assertEqual(score["request_errors"], 1)
+            self.assertEqual(score["count"], 0)
+            self.assertFalse(traces_dir.exists())
+
+    def test_multi_seed_and_cli_traces_dir(self) -> None:
+        tasks = _tasks()[:2]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "multi_traces"
+            scorecard = run_multi_seed_eval(
+                {101: tasks, 202: tasks},
+                lambda _seed: _oracle_builder,
+                traces_dir=root,
+            )
+            self.assertEqual(scorecard["traces_dir"], str(root))
+            for s in (101, 202):
+                seed_dir = root / f"seed_{s}"
+                self.assertEqual(scorecard["per_seed"][str(s)]["traces_dir"], str(seed_dir))
+                for rec in scorecard["per_seed"][str(s)]["results"]:
+                    self.assertTrue(Path(rec["trace_path"]).is_file())
+                    self.assertEqual(Path(rec["trace_path"]).parent.resolve(), seed_dir.resolve())
+
+            tasks_file = Path(td) / "tasks.jsonl"
+            write_tasks_jsonl(tasks, tasks_file)
+            cli_traces = Path(td) / "cli_traces"
+            out_file = Path(td) / "scorecard.json"
+            rc = eval_main(
+                [
+                    "--tasks",
+                    str(tasks_file),
+                    "--seeds",
+                    "101",
+                    "--policy",
+                    "oracle",
+                    "--traces-dir",
+                    str(cli_traces),
+                    "--out",
+                    str(out_file),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            saved = json.loads(out_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["traces_dir"], str(cli_traces))
+            self.assertEqual(len(list((cli_traces / "seed_101").glob("*.jsonl"))), 2)
 
 
 class TestAndroidControl(unittest.TestCase):

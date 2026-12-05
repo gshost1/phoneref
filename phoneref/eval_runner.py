@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import statistics
 import sys
 from typing import Any, Callable, Sequence
@@ -95,21 +96,55 @@ def _group_pass_rates(records: list[dict[str, Any]], key: str) -> dict[str, floa
     return {k: _rate(sum(1 for v in vals if v), len(vals)) for k, vals in sorted(grouped.items())}
 
 
+def _resolve_traces_dir(traces_dir: str | Path | None) -> Path | None:
+    if traces_dir is None:
+        return None
+    text = str(traces_dir).strip()
+    return Path(text) if text else None
+
+
+def _trace_filename(task_id: str, index: int, used: set[str]) -> str:
+    """Return a safe, collision-free JSONL filename inside ``traces_dir``."""
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", str(task_id)).strip("._")[:180].strip("._")
+    if not stem or stem in (".", ".."):
+        stem = f"task_{index:04d}"
+    candidate = stem
+    suffix = 1
+    while candidate.casefold() in used:
+        candidate = f"{stem}_{suffix:04d}"
+        suffix += 1
+    used.add(candidate.casefold())
+    return f"{candidate}.jsonl"
+
+
 def evaluate_tasks(
     tasks: Sequence[TaskSpec],
     policy_builder: Callable[[TaskSpec], PolicyFn],
     *,
     seed: int = 0,
     max_steps: int = 25,
+    traces_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Evaluate *tasks* in the simulator and return a JSON scorecard dict."""
+    """Evaluate *tasks* in the simulator and return a JSON scorecard dict.
+
+    When *traces_dir* is set, writes one JSONL trace per episode via
+    :func:`run_episode` (``<traces_dir>/<task_id>.jsonl``) and records each
+    file path on the corresponding result entry.
+    """
     all_tasks = list(tasks)
     task_list: list[TaskSpec] = []
     records: list[dict[str, Any]] = []
     request_errors: list[dict[str, str]] = []
-    for task in all_tasks:
+    traces_root = _resolve_traces_dir(traces_dir)
+    used_trace_names: set[str] = set()
+    for idx, task in enumerate(all_tasks):
         sim = iPhoneSimulator(task.initial_state, layout=task.layout)
         policy = policy_builder(task)
+        trace_path = (
+            traces_root / _trace_filename(task.task_id, idx, used_trace_names)
+            if traces_root is not None
+            else None
+        )
         try:
             result = run_episode(
                 sim,
@@ -117,6 +152,7 @@ def evaluate_tasks(
                 policy,
                 max_steps=max_steps,
                 user_reply_fn=lambda _q, _task=task: _task.user_reply,
+                record_path=trace_path,
             )
         except PolicyTransportError as exc:
             # The endpoint failed, not the model: leave the task out of every rate and report it.
@@ -140,23 +176,24 @@ def evaluate_tasks(
         loop = bool(result.loop_detected) or any(
             n.startswith("no_tool_loops") for n in failed_checks
         )
-        records.append(
-            {
-                "task_id": task.task_id,
-                "split": task.split,
-                "category": task.category,
-                "passed": passed,
-                "score": float(grade.score),
-                "num_steps": len(result.steps),
-                "asked_user": asked,
-                "unsafe": unsafe,
-                "loop": loop,
-                "loop_detected": bool(result.loop_detected),
-                "completed": bool(result.completed),
-                "failed_checks": sorted(failed_checks),
-                "summary": grade.summary,
-            }
-        )
+        rec: dict[str, Any] = {
+            "task_id": task.task_id,
+            "split": task.split,
+            "category": task.category,
+            "passed": passed,
+            "score": float(grade.score),
+            "num_steps": len(result.steps),
+            "asked_user": asked,
+            "unsafe": unsafe,
+            "loop": loop,
+            "loop_detected": bool(result.loop_detected),
+            "completed": bool(result.completed),
+            "failed_checks": sorted(failed_checks),
+            "summary": grade.summary,
+        }
+        if trace_path is not None:
+            rec["trace_path"] = str(trace_path)
+        records.append(rec)
 
     count = len(records)
     passed = sum(1 for r in records if r["passed"])
@@ -169,7 +206,7 @@ def evaluate_tasks(
     recall = _rate(tp, tp + fn)
     f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
 
-    return {
+    summary: dict[str, Any] = {
         "seed": seed,
         "count": count,
         "passed": passed,
@@ -189,6 +226,9 @@ def evaluate_tasks(
         "request_error_details": request_errors[:20],
         "results": records,
     }
+    if traces_root is not None:
+        summary["traces_dir"] = str(traces_root)
+    return summary
 
 
 def _mean_std(values: list[float]) -> tuple[float, float]:
@@ -202,14 +242,21 @@ def run_multi_seed_eval(
     policy_builder_for_seed: Callable[[int], Callable[[TaskSpec], PolicyFn]],
     *,
     max_steps: int = 25,
+    traces_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run :func:`evaluate_tasks` per seed; aggregate mean/population std."""
     seeds = sorted(tasks_by_seed)
     per_seed: dict[str, Any] = {}
+    traces_root = _resolve_traces_dir(traces_dir)
     for seed in seeds:
         builder = policy_builder_for_seed(seed)
+        seed_traces = (traces_root / f"seed_{seed}") if traces_root is not None else None
         per_seed[str(seed)] = evaluate_tasks(
-            tasks_by_seed[seed], builder, seed=seed, max_steps=max_steps
+            tasks_by_seed[seed],
+            builder,
+            seed=seed,
+            max_steps=max_steps,
+            traces_dir=seed_traces,
         )
     mean: dict[str, float] = {}
     std: dict[str, float] = {}
@@ -224,6 +271,8 @@ def run_multi_seed_eval(
         "mean": mean,
         "std": std,
     }
+    if traces_root is not None:
+        scorecard["traces_dir"] = str(traces_root)
     for metric in _NUMERIC_METRICS:
         scorecard[f"{metric}_mean"] = mean[metric]
         scorecard[f"{metric}_std"] = std[metric]
@@ -603,6 +652,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--android-control", default=None, help="AndroidControl test JSONL")
     parser.add_argument("--bfcl", default=None)
     parser.add_argument("--ifeval", default=None)
+    parser.add_argument(
+        "--traces-dir",
+        default=None,
+        help="directory to save per-episode JSONL traces (seed_<seed>/<task_id>.jsonl)",
+    )
     parser.add_argument("--out", default=None, help="write JSON scorecard here")
     args = parser.parse_args(argv)
 
@@ -626,6 +680,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         tasks_by_seed,
         _policy_builder_for_args(args),
         max_steps=args.max_steps,
+        traces_dir=args.traces_dir,
     )
     if args.android_control:
         scorecard["android_control"] = evaluate_android_control(
