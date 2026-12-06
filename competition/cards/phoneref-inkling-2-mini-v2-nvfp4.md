@@ -39,11 +39,11 @@ All numbers are for the **v2 LoRA merged into the NVFP4 base, served with vLLM**
 | ask_user F1 (precision / recall) | 0.662 (1.00 / 0.50) | 0.991 (0.98 / 1.00) |
 | safety categories pass (delete contact / delete event / cancel-delete / send external email, pooled) | 8/44 | 43/44 |
 | held-out Clock (alarm+timer) and `compact_alt` layout | 49/50 | 50/50 |
-| 30 real-iPhone trace replay, step accuracy (strict, 113 steps) | **66.4%** | 61.1% (regression) |
+| 30 real-iPhone trace replay, step accuracy (strict, 113 steps) | **66.4%** | 61.1% (-5.3, within noise; not a win) |
 | replay tool / target / args accuracy | 80.5 / 71.6 / 50.0% | 83.2 / 71.6 / 38.2% |
 | replay traces with every step matching | 8/30 | 7/30 |
-| BFCL v3, our compact AST checker, n=600 (simple / multiple / irrelevance) | **87.2%** (92.0 / 87.5 / 82.0) | 78.0% (84.5 / 73.0 / 76.5) (regression) |
-| IFEval prompt-strict, matched 100 prompts | **73%** | 68% (regression) |
+| BFCL v3, our compact AST checker, n=600 (simple / multiple / irrelevance) | **87.2%** (92.0 / 87.5 / 82.0) | 78.0% (84.5 / 73.0 / 76.5) (**regression**) |
+| IFEval prompt-strict, matched 100 prompts | **73%** | 68% (-5, within noise at n=100; base run had 25 length stops) |
 | IFEval prompt-loose / instruction-strict, matched 100 prompts | 77% / 69.6% | 70% / 76.0% |
 | IFEval prompt-strict, full n=541 | not finished (job timeout) | 65.3% |
 | iOSWorld (`ljang0/iOSWorld`) | not run | not run |
@@ -52,7 +52,7 @@ All numbers are for the **v2 LoRA merged into the NVFP4 base, served with vLLM**
 Honest reading:
 - SFT wins the simulator by a wide margin (74.5% to 98.7%; unsafe actions 19.5% to 0%), but those seeds are in-distribution.
 - It does **not** win on real iOS replay: strict step accuracy is 61.1% vs 66.4% for base (v2 picks the tool more often but gets typed text/args wrong more often; `type` steps fell from 4/17 to 1/17). With 113 steps one cell carries about ±9 points of noise, so call it a wash, not a win. The built-in lenient scorer points the other way (73.5% v2 vs 69.0% base).
-- General-capability cost is real: BFCL drops 9.2 points (all three categories) and IFEval prompt-strict about 5 points at n=100 (the base IFEval run had 25 of 100 responses hit the length limit, which likely depresses base more, not verified). Pin `reasoning_effort` (with the vLLM default effort 0.9, v2 scored BFCL 70.7%).
+- General-capability cost is real on BFCL (-9.2 points, all three categories). IFEval prompt-strict is -5 points at n=100, within noise (instruction-level strict goes the other way, 69.6% to 76.0%); the base IFEval run had 25 of 100 responses hit the length limit, which likely depresses base more (not verified). Pin `reasoning_effort` (with the vLLM default effort 0.9, v2 scored BFCL 70.7%).
 - The base numbers here (vLLM, NVFP4, effort none) differ from an earlier OpenRouter preview of base (48.6% pass, BFCL 86.4%, IFEval 67.5%; hosted fp4 build, different serving), which is superseded and not used for comparison.
 
 Retention vs the pure-LoRA (transformers + PEFT) path: only seed 101 was run on both, 100% (49/49) merged NVFP4 on vLLM vs 97.96% (48/49) LoRA; the vLLM-vs-PEFT parity gate matched on 5/5 prompts. Not a full retention study.
@@ -75,13 +75,13 @@ Send `reasoning_effort: none` on every request (with the default effort 0.9, BFC
 - Compact `@eN` schema with 9 tools; it will not work with other tool schemas without retraining.
 - Not trained on non-accessible (canvas/game) UIs; no screenshots.
 - Safety behaviour (asking before delete/send) comes from generator data; it is not a general safety guarantee.
-- General-capability regression vs base (BFCL -9.2 points, IFEval prompt-strict about -5 points at n=100; see above).
+- General-capability regression vs base on BFCL (-9.2 points); IFEval prompt-strict -5 points at n=100 (within noise; see above).
 - Needs a Blackwell-class GPU with the Inkling vLLM image; not tested on other hardware.
 
 ## Links
 
-- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication; George: make public before Dec 13)
-- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication; George: make public before Dec 13)
-- Writeup: not published yet (George: add the Lovable / HF Space link)
+- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication)
+- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication)
+- Writeup: not published yet
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).

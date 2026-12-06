@@ -68,8 +68,8 @@ Send `chat_template_kwargs: {"enable_thinking": false}` and stop on `<|im_end|>`
 
 ## Links
 
-- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication; George: make public before Dec 13)
-- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication; George: make public before Dec 13)
-- Writeup: not published yet (George: add the Lovable / HF Space link)
+- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication)
+- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication)
+- Writeup: not published yet
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).

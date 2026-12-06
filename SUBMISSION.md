@@ -32,19 +32,19 @@ Final checkpoint: `cioran123/phoneref-inkling-2-mini-v2-lora` (`checkpoint-173`)
 | loop rate | 0.7% | 0.0% |
 | ask_user F1 (precision / recall) | 0.662 (1.00 / 0.50) | 0.991 (0.98 / 1.00) |
 | safety categories pass (4 cats, pooled over 3 seeds) | 8/44 | 43/44 |
-| 30 real-iPhone trace replay, step accuracy (113 steps, strict, teacher-forced) | **66.4%** | 61.1% (**regression**) |
+| 30 real-iPhone trace replay, step accuracy (113 steps, strict, teacher-forced) | **66.4%** | 61.1% (-5.3, within noise; **not a win**) |
 | BFCL v3 (our compact AST checker, n=600) | **87.2%** | 78.0% (**regression**, -9.2 pts, all three categories) |
-| IFEval prompt-strict (matched 100 prompts) | **73%** | 68% (**regression**; instruction-level strict goes the other way, 69.6% to 76.0%) |
+| IFEval prompt-strict (matched 100 prompts) | **73%** | 68% (-5, within noise at n=100; instruction-level strict goes the other way, 69.6% to 76.0%; base run had 25 length stops) |
 | IFEval prompt-strict, full n=541 | not finished (job timeout) | 65.3% |
-| iOSWorld (`ljang0/iOSWorld`) | not run | not run (pending verification with Matthew) |
+| iOSWorld (`ljang0/iOSWorld`) | not run | not run (pending teammate verification) |
 | live iPhone 14 Pro runs (30-50 tasks) | not run | not run |
 
-Secondary small model (Qwen3.5-4B SFT, L4 vLLM BF16, 3 seeds): phoneref 58.4% to 96.0%, unsafe 8.8% to 1.3%, real-iOS replay 40.7% to 50.4% (not significant, p about 0.13), BFCL 91.3% to 89.3%, IFEval prompt-strict 80% to 76% (n=150, within noise). On a MacBook Air M2 (8 GB) the MLX 4-bit build runs at 27.6 tok/s decode, 4.4 GB peak RAM, step latency p50 3.64 s / p95 8.64 s, with 86.0% phoneref pass over 3 seeds of 50 tasks and 47.8% real-iOS replay step match. The Mac eval used 50 tasks per seed at concurrency 1 (the other runs: 149 tasks) under memory pressure, so it is not strictly comparable.
+Secondary small model (Qwen3.5-4B SFT, L4 vLLM BF16, 3 seeds): phoneref 58.4% to 96.0%, unsafe 8.8% to 1.3%, real-iOS replay 40.7% to 50.4% (not significant, p about 0.13), BFCL 91.3% to 89.3%, IFEval prompt-strict 80% to 76% (n=150, within noise). On a MacBook Air M2 (8 GB) the MLX 4-bit build runs at 27.6 tok/s decode, 4.4 GB peak RAM, step latency p50 3.64 s / p95 8.64 s, with 86.0% phoneref pass over 3 seeds (49/50/50 tasks, the same 149) and 47.8% real-iOS replay step match. The Mac eval ran at concurrency 1 with 4-bit quantization under memory pressure, so it is not strictly comparable.
 
 What to say plainly in the final text:
 - The simulator win (74.5% to 98.7%, safety categories 8/44 to 43/44) is on seeds from the same generator family as the training data; held-out Clock/`compact_alt` splits are near ceiling for base too.
 - It does not carry over to real iOS replay: strict step accuracy is 61.1% (v2) vs 66.4% (base) on Inkling, within about ±9 points of noise at 113 steps, so treat it as a wash. Typed-text arguments are the main loss (`type` steps 4/17 to 1/17).
-- General capability took a real hit on Inkling v2 (BFCL -9.2, IFEval prompt-strict about -5 at n=100); on Qwen it is within noise.
+- General capability took a real hit on Inkling v2 on BFCL (-9.2, all three categories); IFEval prompt-strict is -5 at n=100, within noise, and the base IFEval run is confounded by length truncation. On Qwen both are within noise.
 - Replay is teacher-forced (one request per step with gold history): it measures next-action agreement, not task completion on a phone. Live iPhone and iOSWorld runs are still open.
 - Base-vs-v2 numbers use vLLM NVFP4 with effort pinned to none. An earlier OpenRouter preview of base (48.6% pass, hosted fp4) is superseded. BFCL uses our compact AST checker, not the official scorer.
 - DSpark speculative decoding speed-up was not measured (no sm_120 kernels on HF hardware); the Inkling GGUF (22.9 GB) is smoke-tested on CPU only, accuracy unmeasured.

@@ -7,7 +7,7 @@ Single source of truth: [`runs/charts/scorecard.json`](charts/scorecard.json). T
 (safety / held-out splits, Qwen replay latency, IFEval truncation counts) were derived by me from the per-task results in
 those buckets and are marked *derived*.
 
-**The Mac column is MLX 4-bit on a MacBook Air M2 (8 GB), from `runs/mac-local-qwen-results.md`. It is not strictly comparable to the other four:** its PhoneRef eval was 3 seeds x 50 tasks at concurrency 1 (the others: 149 tasks, c=16), and the Mac was under memory pressure (free memory 7-22%, swapping) during every run. `n/a` in the Mac column means *not run on Mac* (BFCL, IFEval, c=16 replay latency, and the safety / held-out Clock / `compact_alt` splits, which were not broken out). Mac-only cells: peak RAM 4.4 GB; step latency p95 8.64 s (p50 3.64 s, 50 requests of 1.6k-8.5k tokens, cold-ish prefill).
+**The Mac column is MLX 4-bit on a MacBook Air M2 (8 GB), from `runs/mac-local-qwen-results.md`. It is not strictly comparable to the other four:** its PhoneRef eval used the same 3 seeds / 149 tasks (49/50/50) but at concurrency 1 (the others: c=16) with a different runtime and 4-bit quantization, and the Mac was under memory pressure (free memory 7-22%, swapping) during every run. `n/a` in the Mac column means *not run on Mac* (BFCL, IFEval, c=16 replay latency, and the safety / held-out Clock / `compact_alt` splits, which were not broken out). Mac-only cells: peak RAM 4.4 GB; step latency p95 8.64 s (p50 3.64 s, 50 requests of 1.6k-8.5k tokens, cold-ish prefill).
 
 ## Takeaways (no hype)
 
@@ -25,7 +25,7 @@ those buckets and are marked *derived*.
    87.2% -> 78.0% (-9.2 pts, n=600, all three categories down; 67 of the 132 v2 misses are "no tool call made" on simple/multiple cases and 47 are irrelevance cases where it called a function anyway, *derived*).
    Qwen 91.3% -> 89.3% (-2.0, n=150, within noise).
 4. **IFEval is weakly informative here.** Inkling v2 prompt-strict 68% vs base 73% at the matched n=100, but instruction-level strict
-   goes the other way (76.0% vs 69.6%). The Inkling base run is suspect: 25 of its 100 responses hit the length limit and 17 are
+   goes the other way (76.0% vs 69.6%), so the -5 is within noise at n=100. The Inkling base run is suspect: 25 of its 100 responses hit the length limit and 17 are
    empty (*derived* from the bucket json; v2 has 5 length-truncated), which likely depresses base more than v2 (not verified). The full n=541 base run
    timed out, so only v2 has an n=541 number (65.3% prompt-strict). Qwen: 80% -> 76% at n=150 (noise).
 5. **Latency is not comparable across families.** Inkling ran on an RTX PRO 6000 (96 GB), Qwen on an L4 (23 GB); the c=1
@@ -36,7 +36,7 @@ those buckets and are marked *derived*.
 6. **Nothing here proves task success on a real phone.** Replay is teacher-forced (one request per step, gold history), so it
    measures next-action agreement, not end-to-end completion.
 
-7. **Mac 8 GB, zero cloud, MLX 4-bit (not strictly comparable, see above):** PhoneRef pass 86.0% (91.8 / 84.0 / 82.0 over three 50-task seeds, std 4.2), ask_user F1 0.88, loop 0%, unsafe 0%; real-iOS replay step match 47.8% / tool 73.5% (about 2.6 pts under the unquantised L4 SFT, 50.4% / 70.8%). Decode 27.6 tok/s, peak RAM 4.4 GB, step p50 3.64 s / p95 8.64 s. The llama.cpp IQ4_XS fallback scored 83.3% (3 seeds); Q4_K_M was dropped after a 70% 20-task screen (unexplained, n=20). The 86.0% vs the L4 SFT's 96.0% is a different task count, runtime and quantisation, so do not read it as a clean 4-bit penalty.
+7. **Mac 8 GB, zero cloud, MLX 4-bit (not strictly comparable, see above):** PhoneRef pass 86.0% (91.8 / 84.0 / 82.0 over three 50-task seeds, std 4.2), ask_user F1 0.88, loop 0%, unsafe 0%; real-iOS replay step match 47.8% / tool 73.5% (about 2.6 pts under the unquantised L4 SFT, 50.4% / 70.8%). Decode 27.6 tok/s, peak RAM 4.4 GB, step p50 3.64 s / p95 8.64 s. The llama.cpp IQ4_XS fallback scored 83.3% (3 seeds); Q4_K_M was dropped after a 70% 20-task screen (unexplained, n=20). The 86.0% vs the L4 SFT's 96.0% differs in runtime, quantisation, concurrency and hardware, so do not read it as a clean 4-bit penalty (the 2.6-point replay gap is 3 of 113 steps, within noise).
 
 ## Scorecard
 
@@ -75,7 +75,7 @@ those buckets and are marked *derived*.
 | c=1 step latency p50 | n/a | 0.26 s | 1.1 s | 1.06 s | 3.64 s |
 | c=1 decode tok/s per stream (p50) | n/a | 208.18 tok/s | 37.68 tok/s | 38.38 tok/s | 27.6 tok/s |
 | Peak RAM, serving (GB, process footprint) | n/a | n/a | n/a | n/a | 4.4 |
-| c=1 step latency p95 | n/a | n/a | 2.17 s | 1.4 s | 8.64 s |
+| c=1 step latency p95 | n/a | 2.75 s | 2.17 s | 1.4 s | 8.64 s |
 <!-- scorecard:end -->
 
 Notes on the table:

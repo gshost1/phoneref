@@ -26,7 +26,7 @@ MLX 4-bit quantization (group size 64, 4.5 bits/weight, 2.2 GB) of the merged Qw
 
 ## Evaluation
 
-L4 columns: HF Jobs `l4x1`, vLLM 0.34.0, BF16 (`runs/qwen35-overnight-results.md`). MLX column: MacBook Air M2 8 GB, simulator only, 3 seeds (101/202/303) of **50 tasks each at concurrency 1** (L4 runs: 149 tasks at concurrency 16), so it is **not strictly like-for-like**, and the Mac was under memory pressure (free memory 7-22%, swapping) during the runs (`runs/mac-local-qwen-results.md`).
+L4 columns: HF Jobs `l4x1`, vLLM 0.34.0, BF16 (`runs/qwen35-overnight-results.md`). MLX column: MacBook Air M2 8 GB, simulator only, 3 seeds (101/202/303; 49/50/50 tasks, the same 149 as the L4 runs) at **concurrency 1** with a different runtime and 4-bit quantization, so it is **not strictly like-for-like**, and the Mac was under memory pressure (free memory 7-22%, swapping) during the runs (`runs/mac-local-qwen-results.md`).
 
 | metric | base Qwen3.5-4B (L4, BF16) | SFT BF16 (L4, BF16) | MLX 4-bit (Mac, mlx-lm) |
 |---|---|---|---|
@@ -42,7 +42,7 @@ L4 columns: HF Jobs `l4x1`, vLLM 0.34.0, BF16 (`runs/qwen35-overnight-results.md
 | IFEval prompt-strict, 150-prompt sample | **80.0%** | 76.0% (within noise) | not run on Mac |
 | iOSWorld | not run | not run | not run |
 
-Real-iOS replay on the MLX build: step match 47.8%, tool 73.5%, target 51.9%, args 32.4%, 2/30 traces fully matching, 3 non-transport errors, 0 transport errors; latency p50 2.84 s / p95 7.38 s. About 2.6 points of step accuracy below the unquantised SFT (50.4%).
+Real-iOS replay on the MLX build: step match 47.8%, tool 73.5%, target 51.9%, args 32.4%, 2/30 traces fully matching, 3 non-transport errors, 0 transport errors; latency p50 2.84 s / p95 7.38 s. Step accuracy is 2.6 points (3 of 113 steps) below the unquantised SFT (50.4%), within noise and not a measured quantization penalty (tool accuracy is higher: 73.5% vs 70.8%).
 
 Speed and memory (50 requests over 8 real-iOS traces, prompts 1.6k-8.5k tokens, `max_tokens` 96, temperature 0, prompt cache on): decode 27.6 tok/s and prefill 229 tok/s (prompts of 1k-3.5k tokens), step latency p50 3.64 s / p95 8.64 s (all 50), load 2.9 s, **peak process footprint 4.4 GB** (llama.cpp IQ4_XS / Q4_K_M: 6.5 GB, decode about 23 tok/s). Step latency is dominated by prefill of the new screen (about 400-1000 new tokens per step).
 
@@ -70,12 +70,12 @@ mlx_lm.server --model <dir> --chat-template-args '{"enable_thinking": false}' --
 - Compact `@eN` schema with 9 tools; it will not work with other tool schemas without retraining.
 - Not trained on non-accessible (canvas/game) UIs; no screenshots.
 - Safety behaviour (asking before delete/send) comes from generator data; it is not a general safety guarantee.
-- Mac numbers: 50 tasks per seed, under memory pressure; BFCL/IFEval were not run on the MLX build.
+- Mac numbers: concurrency 1, under memory pressure; BFCL/IFEval were not run on the MLX build.
 
 ## Links
 
-- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication; George: make public before Dec 13)
-- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication; George: make public before Dec 13)
-- Writeup: not published yet (George: add the Lovable / HF Space link)
+- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication)
+- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication)
+- Writeup: not published yet
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).

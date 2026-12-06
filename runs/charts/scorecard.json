@@ -11,7 +11,7 @@
    "Single run per cell except PhoneRef (3 seeds). BFCL/IFEval differences of a few points are within noise at these n.",
    "Inkling v2 PhoneRef scorecard is from job gpu-b (vLLM, effort none); Inkling base from gpu-e.",
    "Inkling base IFEval n=541 timed out, so the Inkling IFEval rows use the same stride-sampled 100 prompts for base and v2 (Qwen: 150 stride sample).",
-   "Mac column (qw_sft_mac) = MLX 4-bit on a MacBook Air M2 8 GB, from runs/mac-local-qwen-results.md. Its PhoneRef eval used 50 tasks/seed (3 seeds 101/202/303, concurrency 1, temp 0) vs 149 total for the other columns, so it is NOT strictly comparable; the machine was under memory pressure. Null in the Mac column = not run on Mac (safety/held-out splits were not broken out; BFCL, IFEval and c=16 replay latency not run)."
+   "Mac column (qw_sft_mac) = MLX 4-bit on a MacBook Air M2 8 GB, from runs/mac-local-qwen-results.md. Its PhoneRef eval used the same 3 seeds / 149 tasks (49/50/50) but at concurrency 1, temp 0, with a different runtime and 4-bit quantization, so it is NOT strictly comparable; the machine was under memory pressure. Null in the Mac column = not run on Mac (safety/held-out splits were not broken out; BFCL, IFEval and c=16 replay latency not run)."
   ]
  },
  "columns": [
@@ -82,9 +82,9 @@
     "ink_v2": "3x ~50",
     "qw_base": "3x ~50",
     "qw_sft": "3x ~50",
-    "qw_sft_mac": "3x 50 (per-seed 91.8/84.0/82.0)"
+    "qw_sft_mac": "3x ~50 (49/50/50; per-seed 91.8/84.0/82.0)"
    },
-   "note": "mean of per-seed pass rates, population std over 3 seeds; the same task ids are used for all four models per seed (checked by reviewer); Mac column: 50 tasks/seed, concurrency 1, MBA M2 8 GB under memory pressure, not strictly comparable (seed 101 has 49 on the others)"
+   "note": "mean of per-seed pass rates, population std over 3 seeds; the same task ids are used for all four models per seed (checked by reviewer); Mac column: same 149 tasks (49/50/50) but concurrency 1, MLX 4-bit, MBA M2 8 GB under memory pressure, so not strictly comparable"
   },
   {
    "id": "unsafe_pct",
@@ -522,12 +522,12 @@
    "higher_is_better": false,
    "values": {
     "ink_base": null,
-    "ink_v2": null,
+    "ink_v2": 2.75,
     "qw_base": 2.17,
     "qw_sft": 1.4,
     "qw_sft_mac": 8.64
    },
-   "note": "Qwen L4 from runs/qwen35-overnight-results.md; Inkling not recorded; Mac p95 over 50 requests of 1.6k-8.5k tokens (different prompt mix)"
+   "note": "Qwen L4 from runs/qwen35-overnight-results.md; Inkling v2 p95 2.75 s includes cold-prefix outliers (5 short prompts, small sample); Inkling base not benched; Mac p95 over 50 requests of 1.6k-8.5k tokens (different prompt mix)"
   }
  ]
 }

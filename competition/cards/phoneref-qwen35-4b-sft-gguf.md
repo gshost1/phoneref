@@ -27,7 +27,7 @@ GGUF quantizations of the merged Qwen3.5-4B phoneref SFT (`checkpoint-172`) for 
 
 ## Evaluation
 
-L4 columns: HF Jobs `l4x1`, vLLM 0.34.0, BF16 (`runs/qwen35-overnight-results.md`). GGUF columns: MacBook Air M2 8 GB with llama.cpp 1.1.1 (Metal), simulator only, 3 seeds of **50 tasks each at concurrency 1** (the L4 runs used 149 tasks in total at concurrency 16, so the GGUF vs BF16 comparison is **not strictly like-for-like**), and the Mac was under memory pressure (free memory 7-22%, swapping) during every run (`runs/mac-local-qwen-results.md`).
+L4 columns: HF Jobs `l4x1`, vLLM 0.34.0, BF16 (`runs/qwen35-overnight-results.md`). GGUF columns: MacBook Air M2 8 GB with llama.cpp 1.1.1 (Metal), simulator only, 3 seeds (101/202/303; 49/50/50 tasks, the same 149 as the L4 runs) at **concurrency 1** with a different runtime and quantization, so the GGUF vs BF16 comparison is **not strictly like-for-like**, and the Mac was under memory pressure (free memory 7-22%, swapping) during every run (`runs/mac-local-qwen-results.md`).
 
 | metric | base Qwen3.5-4B (L4, BF16) | SFT BF16 (L4, BF16) | IQ4_XS (Mac, llama.cpp) | Q4_K_M (Mac, llama.cpp) |
 |---|---|---|---|---|
@@ -52,7 +52,7 @@ Speed and memory on the 8 GB Mac (50 requests over 8 real-iOS traces, prompts 1.
 | IQ4_XS | 6.5 GB | 241 | 23.1 | 3.60 / 7.78 s |
 | Q4_K_M | 6.5 GB | 244 | 22.9 | 3.80 / 8.99 s |
 
-Quantization retention vs the BF16 merge: the IQ4_XS 3-seed Mac pass rate (83.3%) vs BF16 on L4 (96.0%) cannot be read as a clean quantization penalty (different task count, concurrency and hardware); no like-for-like GGUF-vs-BF16 run exists.
+Quantization retention vs the BF16 merge: the IQ4_XS 3-seed Mac pass rate (83.3%) vs BF16 on L4 (96.0%) cannot be read as a clean quantization penalty (different concurrency, runtime, quantization and hardware); no like-for-like GGUF-vs-BF16 run exists.
 
 Honest reading:
 - Simulator: 58.4% to 96.0% with loops and unsafe actions nearly gone; in-distribution seeds, so not evidence of generalisation. The remaining SFT failures are mostly contact disambiguation (4 of 6 failed tasks).
@@ -75,12 +75,12 @@ Thinking must be off (the model was trained that way) and generation stops on `<
 - Compact `@eN` schema with 9 tools; it will not work with other tool schemas without retraining.
 - Not trained on non-accessible (canvas/game) UIs; no screenshots.
 - Safety behaviour (asking before delete/send) comes from generator data; it is not a general safety guarantee.
-- GGUF numbers are Mac-only, 50 tasks per seed, under memory pressure; BFCL/IFEval were not run on the GGUF.
+- GGUF numbers are Mac-only, concurrency 1, under memory pressure; BFCL/IFEval were not run on the GGUF.
 
 ## Links
 
-- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication; George: make public before Dec 13)
-- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication; George: make public before Dec 13)
-- Writeup: not published yet (George: add the Lovable / HF Space link)
+- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication)
+- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication)
+- Writeup: not published yet
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).

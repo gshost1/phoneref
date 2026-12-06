@@ -35,7 +35,7 @@ For reference, the **same merged weights** served with vLLM (NVFP4, RTX PRO 6000
 
 ## Usage
 
-llama.cpp v1.1.1 or newer (Inkling2 architecture support required):
+Untested as written (the CPU smoke used `-no-cnv`); llama.cpp v1.1.1 or newer (Inkling2 architecture support required):
 
 ```bash
 llama-server -m phoneref-inkling-2-mini-v2-nvfp4.gguf --jinja --host 127.0.0.1 --port 8080
@@ -50,13 +50,13 @@ llama-server -m phoneref-inkling-2-mini-v2-nvfp4.gguf --jinja --host 127.0.0.1 -
 - Compact `@eN` schema with 9 tools; it will not work with other tool schemas without retraining.
 - Not trained on non-accessible (canvas/game) UIs; no screenshots.
 - Safety behaviour (asking before delete/send) comes from generator data; it is not a general safety guarantee.
-- General-capability regression of the v2 merge vs base on vLLM (BFCL -9.2 points, IFEval prompt-strict about -5 points at n=100).
+- General-capability regression of the v2 merge vs base on vLLM (BFCL -9.2 points; IFEval prompt-strict -5 points at n=100, within noise).
 - GGUF accuracy and speed on GPU/Metal unmeasured; the 7.2 tok/s figure is a 16 vCPU CPU smoke.
 
 ## Links
 
-- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication; George: make public before Dec 13)
-- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication; George: make public before Dec 13)
-- Writeup: not published yet (George: add the Lovable / HF Space link)
+- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication)
+- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication)
+- Writeup: not published yet
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).
