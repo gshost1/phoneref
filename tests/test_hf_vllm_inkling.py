@@ -269,3 +269,20 @@ def test_shell_python_shim_ablate_and_parity_gate():
     assert "parity_gate || return 1" in text and "REQUIRE_PARITY" in text
     assert mod.parse_stages("ablate,parity") == ["parity", "ablate"]
     assert mod.PRICE_PER_HOUR["cpu-xl"] == 1.0
+
+
+def test_extra_env_src_prefix_and_v2_parts():
+    cmd = mod.build_job_command(stages=["bench"], run_tag="t", extra_env=["BENCH_DSPARK_ONLY=1"],
+                                src_prefix="inputs/src-x", eval_parts_v2=["bfcl", "ifeval"])
+    assert "BENCH_DSPARK_ONLY=1" in cmd and "EVAL_PARTS_V2=bfcl,ifeval" in cmd
+    assert "SRC=/bucket/inputs/src-x" in cmd and cmd[-1] == "/bucket/inputs/src-x/scripts/serve_inkling_vllm.sh"
+    with pytest.raises(SystemExit):
+        mod.build_job_command(stages=["bench"], extra_env=["X=$(rm -rf /)"])
+
+
+def test_requests_pin_reasoning_effort_none():
+    assert mod.REASONING_EFFORT == "none"
+    text = SH.read_text()
+    assert text.count("--reasoning-effort none") == 2  # bfcl + ifeval
+    src = Path(mod.__file__).read_text()
+    assert src.count("reasoning_effort=REASONING_EFFORT") == 2  # parity prompts + replay requests

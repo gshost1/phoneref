@@ -118,6 +118,7 @@ def build_job_command(
     hf: Sequence[str] = HF,
     src_prefix: str = SRC_PREFIX,
     eval_parts_v2: Sequence[str] | None = None,
+    extra_env: Sequence[str] = (),
 ) -> list[str]:
     """The exact `hf jobs run` argv. Pure: nothing is submitted here."""
     stages = list(stages)
@@ -145,6 +146,10 @@ def build_job_command(
         "-e", f"SRC=/bucket/{src_prefix}",
         "-v", f"hf://buckets/{BUCKET}:/bucket",
     ]
+    for kv in extra_env:
+        if not re.fullmatch(r"[A-Z_][A-Z0-9_]*=[A-Za-z0-9._,:/+-]*", kv):
+            raise SystemExit(f"--env must be KEY=VALUE with safe characters, got {kv!r}")
+        cmd[cmd.index("-v"):cmd.index("-v")] = ["-e", kv]
     if eval_parts_v2:
         cmd[cmd.index("-v"):cmd.index("-v")] = ["-e", f"EVAL_PARTS_V2={','.join(eval_parts_v2)}"]
     if detach:
@@ -216,6 +221,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
         max_usd=args.max_usd,
         src_prefix=args.src_prefix,
         eval_parts_v2=parse_parts(args.eval_parts_v2) if args.eval_parts_v2 else None,
+        extra_env=args.env,
     )
     if args.dry_run:
         print(shlex.join(cmd))
@@ -538,6 +544,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--image", default=IMAGE)
     p.add_argument("--run-tag", default=None, help="output subfolder under outputs/overnight-2026-12-06/")
     p.add_argument("--eval-parts", default=",".join(EVAL_PARTS), help=f"subset of {', '.join(EVAL_PARTS)}")
+    p.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="extra job env var (repeatable), e.g. BENCH_DSPARK_ONLY=1")
     p.add_argument("--eval-parts-v2", default="", help="parts for eval-v2 only (default: --eval-parts)")
     p.add_argument("--eval-concurrency", type=int, default=16)
     p.add_argument("--no-dspark-bench", action="store_true", help="skip the DSpark-on pass in `bench`")

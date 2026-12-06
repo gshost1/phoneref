@@ -217,8 +217,10 @@ spec_metrics() {  # DSpark acceptance lines from the vLLM log, if any
 
 st_bench() {
   ensure_prompts || return 1
-  ensure_server v2 off || return 1
-  $HELPER bench --base-url "$BASE_URL" --model "$SERVED" --prompts "$PROMPTS" --label v2-dspark-off --out "$OUT_LOCAL/bench_dspark_off.json" || return 1
+  if [ "${BENCH_DSPARK_ONLY:-0}" != 1 ]; then  # BENCH_DSPARK_ONLY=1: debug a DSpark start without paying for the off pass
+    ensure_server v2 off || return 1
+    $HELPER bench --base-url "$BASE_URL" --model "$SERVED" --prompts "$PROMPTS" --label v2-dspark-off --out "$OUT_LOCAL/bench_dspark_off.json" || return 1
+  fi
   if [ "$BENCH_DSPARK" = 1 ]; then
     if ensure_server v2 on; then  # a DSpark failure must not lose the DSpark-off numbers
       $HELPER bench --base-url "$BASE_URL" --model "$SERVED" --prompts "$PROMPTS" --label v2-dspark-on --out "$OUT_LOCAL/bench_dspark_on.json"
