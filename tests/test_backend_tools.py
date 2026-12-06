@@ -118,6 +118,97 @@ class TestBackendUsesRealTools(unittest.TestCase):
         with self.assertRaises(BackendError):
             self.backend._call_tool("iphone_type", {"text": "x"})
 
+    def _make_custom_backend(self, screen: str, *, fail_first_type: bool = False) -> tuple[IphoneControlBackend, Path]:
+        tmp = Path(tempfile.mkdtemp())
+        log = tmp / "calls.jsonl"
+        flag = tmp / "failed_once"
+        script = tmp / "server.py"
+        script.write_text(
+            "import json, pathlib, sys\n"
+            "LOG, SCREEN, FAIL, FLAG = sys.argv[2], json.loads(sys.argv[3]), sys.argv[4] == '1', pathlib.Path(sys.argv[5])\n"
+            "for line in sys.stdin:\n"
+            "    msg = json.loads(line)\n"
+            "    if 'id' not in msg: continue\n"
+            "    if msg['method'] == 'initialize':\n"
+            "        out = {'protocolVersion': '2024-11-05', 'capabilities': {}, 'serverInfo': {'name': 'fake', 'version': '0'}}\n"
+            "    else:\n"
+            "        name, args = msg['params']['name'], msg['params'].get('arguments', {})\n"
+            "        open(LOG, 'a').write(json.dumps([name, args]) + '\\n')\n"
+            "        if name == 'iphone_status':\n"
+            "            out = {'content': [{'type': 'text', 'text': 'Foreground app: com.tinyspeck.chatlyio'}]}\n"
+            "        elif name == 'iphone_list_elements':\n"
+            "            out = {'content': [{'type': 'text', 'text': SCREEN}]}\n"
+            "        elif name == 'iphone_type_text' and FAIL and not FLAG.exists():\n"
+            "            FLAG.write_text('1')\n"
+            "            out = {'isError': True, 'content': [{'type': 'text', 'text': 'no keyboard focused'}]}\n"
+            "        else:\n"
+            "            out = {'content': [{'type': 'text', 'text': 'ok'}]}\n"
+            "    print(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': out}), flush=True)\n"
+        )
+        binary = tmp / "iphone-control"
+        args = " ".join(json.dumps(a) for a in (str(log), json.dumps(screen), "1" if fail_first_type else "0", str(flag)))
+        binary.write_text(f"#!/bin/sh\nexec {sys.executable} {script} \"$@\" {args}\n")
+        binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+        b = IphoneControlBackend(str(binary))
+        b.start()
+        return b, log
+
+    def test_append_skips_tap_when_keyboard_up_and_single_input(self) -> None:
+        screen = (
+            'TextView "Message #halo-hack" value="@Matthew Ma @Howard Chu " @(180,500) 300x40\n'
+            'Button "Send" @(355,500) 40x40\n'
+            'Key "q" @(24,602) 38x54\n'
+        )
+        b, log = self._make_custom_backend(screen)
+        try:
+            snap = b.snapshot()
+            ref = next(r for r, el in snap.refs.items() if el.kind == "TextView")
+            b.type_text(ref, "holy shit it works", clear=False, submit=False)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            taps = [a for n, a in calls if n == "iphone_tap"]
+            self.assertEqual(taps, [], "must not center-tap an already-focused rich-text field")
+            typed = [a for n, a in calls if n == "iphone_type_text"]
+            self.assertEqual(typed, [{"text": "holy shit it works", "replace": False, "submit": False}])
+        finally:
+            b.close()
+
+    def test_append_non_empty_taps_right_edge_when_keyboard_hidden_or_fallback(self) -> None:
+        screen = (
+            'TextView "Message #halo-hack" value="@Matthew Ma @Howard Chu " @(180,500) 300x40\n'
+            'Key "q" @(24,602) 38x54\n'
+        )
+        b, log = self._make_custom_backend(screen, fail_first_type=True)
+        try:
+            snap = b.snapshot()
+            ref = next(r for r, el in snap.refs.items() if el.kind == "TextView")
+            b.type_text(ref, "hello", clear=False, submit=False)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            taps = [a for n, a in calls if n == "iphone_tap"]
+            self.assertEqual(len(taps), 1)
+            self.assertGreater(taps[0]["x"], 180, "fallback tap on non-empty field must land right of center")
+            self.assertLess(taps[0]["x"], 180 + 150)
+            typed = [a for n, a in calls if n == "iphone_type_text"]
+            self.assertEqual(len(typed), 2)
+        finally:
+            b.close()
+
+    def test_multi_input_screen_still_taps_when_switching_fields(self) -> None:
+        screen = (
+            'TextField "To" value="alice@x.com" @(200,150) 300x36\n'
+            'TextField "Subject" @(200,200) 300x36\n'
+            'Key "q" @(24,602) 38x54\n'
+        )
+        b, log = self._make_custom_backend(screen)
+        try:
+            snap = b.snapshot()
+            subj = next(r for r, el in snap.refs.items() if el.label == "Subject")
+            b.type_text(subj, "Hi", clear=False, submit=False)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            taps = [a for n, a in calls if n == "iphone_tap"]
+            self.assertEqual(taps, [{"x": 200, "y": 200}])
+        finally:
+            b.close()
+
 
 if __name__ == "__main__":
     unittest.main()
