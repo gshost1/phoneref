@@ -115,8 +115,8 @@ RUN_SFT_SH = r"""#!/usr/bin/env bash
 set -uo pipefail
 RUN="${RUN:?}"; RECIPE="${RECIPE:?}"; HALO_SHA="${HALO_SHA:?}"; SFT_ARGS="${SFT_ARGS:-}"
 IN=/bucket/inputs; OUT=/bucket/outputs/$RUN; W=/workspace
-OUTDIR=$W/checkpoints/run-$RUN; LOG=$OUTDIR/train.log
-mkdir -p "$OUT" "$OUTDIR"
+OUTDIR=$W/checkpoints/run-$RUN; LOG=/tmp/train-$RUN.log   # Halo refuses a non-empty output_dir, so the log lives outside it
+mkdir -p "$OUT"
 KEEP="adapter_model.safetensors adapter_config.json tokenizer.json tokenizer_config.json chat_template.jinja \
 special_tokens_map.json vocab.json merges.txt added_tokens.json generation_config.json trainer_state.json"
 copy_clean() {  # inference-only files: never optimizer.pt / scheduler.pt / rng_state*.pth / scaler.pt
@@ -124,14 +124,16 @@ copy_clean() {  # inference-only files: never optimizer.pt / scheduler.pt / rng_
   for f in $KEEP; do [ -f "$src/$f" ] && cp -f "$src/$f" "$dst/$f"; done
 }
 sync_out() {
-  [ -n "${SYNC_PID:-}" ] && kill "$SYNC_PID" 2>/dev/null
+  [ -n "${SYNC_PID:-}" ] && kill "$SYNC_PID" "${VRAM_PID:-}" 2>/dev/null
   cp -f "$LOG" "$OUT/train.log" 2>/dev/null
   [ -d "$OUTDIR/log" ] && cp -rf "$OUTDIR/log" "$OUT/halo_log" 2>/dev/null
   local latest; latest=$(ls -d "$OUTDIR"/checkpoint-* 2>/dev/null | sort -t- -k2 -n | tail -1)
   if [ -f "$OUTDIR/trainer_state.json" ]; then cp -f "$OUTDIR/trainer_state.json" "$OUT/trainer_state.json"
   elif [ -n "$latest" ] && [ -f "$latest/trainer_state.json" ]; then cp -f "$latest/trainer_state.json" "$OUT/trainer_state.json"; fi
-  if [ -f "$OUTDIR/adapter_model.safetensors" ]; then copy_clean "$OUTDIR" "$OUT/final_adapter"; fi
+  if [ -f "$OUTDIR/adapter_model.safetensors" ]; then copy_clean "$OUTDIR" "$OUT/final_adapter"
+  elif [ "${RC:-x}" = 0 ] && [ -n "$latest" ]; then copy_clean "$latest" "$OUT/final_adapter"; echo "final_adapter = $(basename "$latest") (Trainer saves the last step as a checkpoint)"; fi
   if [ -n "$latest" ]; then copy_clean "$latest" "$OUT/latest_checkpoint_adapter/$(basename "$latest")"; fi
+  [ -f /tmp/vram.csv ] && cp -f /tmp/vram.csv "$OUT/vram.csv"
   echo "[sync_out] done $(date -u +%FT%TZ)"; ls -R "$OUT" 2>/dev/null | head -60
 }
 trap sync_out EXIT
@@ -162,8 +164,9 @@ head -n "$CHECK_ROWS" data/phoneref/$(grep -m1 '^dataset:' "$RECIPE" | sed 's#.*
 python "$IN/check_sft_render.py" --data /tmp/check_rows.jsonl --tokenizer Qwen/Qwen3.5-4B \
   --chat-template jinja-templates/qwen3/qwen3.5-native.jinja --max-length 8192 --parity-rows -1 || { echo "RENDER GATE FAILED"; exit 3; }
 
-# 3. periodic log sync (survives a hard kill that skips the trap)
-( while sleep 120; do cp -f "$LOG" "$OUT/train.log" 2>/dev/null; done ) & SYNC_PID=$!
+# 3. periodic log sync (survives a hard kill that skips the trap) + GPU memory sampling for peak VRAM
+( while sleep 120; do cp -f "$LOG" "$OUT/train.log" 2>/dev/null; cp -f /tmp/vram.csv "$OUT/vram.csv" 2>/dev/null; done ) & SYNC_PID=$!
+( while sleep 5; do nvidia-smi --query-gpu=timestamp,memory.used --format=csv,noheader >> /tmp/vram.csv; done ) & VRAM_PID=$!
 
 # 4. train
 export CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -172,11 +175,15 @@ python scripts/training/sft.py "$RECIPE" --output_dir="$OUTDIR" --report_to=none
 RC=$?
 echo "== sft.py exit $RC $(date -u +%FT%TZ)"
 find "$OUTDIR" -maxdepth 2 -name '*.safetensors' -o -maxdepth 2 -name 'trainer_state.json' | head
+[ -s /tmp/vram.csv ] && echo "peak VRAM (nvidia-smi, 5s samples): $(awk -F, '{gsub(/[^0-9]/,"",$2); if ($2+0>m) m=$2+0} END {print m " MiB"}' /tmp/vram.csv)"
 sync_out   # adapter is safe in the bucket before the sanity step runs
 
-# 5. post-train sanity: one phoneref prompt through base + adapter, thinking off, must emit a valid tool call
-if [ $RC -eq 0 ] && [ -f "$OUTDIR/adapter_model.safetensors" ]; then
-  timeout 600 python "$IN/sanity_generate.py" --adapter "$OUTDIR" --data data/phoneref/eval.jsonl --n 8 | tee "$OUT/sanity_generate.txt" || echo "sanity step failed (non-fatal)"
+# 5. post-train sanity: eval prompts through base + adapter, thinking off, must emit valid tool calls
+ADIR=$(ls -d "$OUTDIR"/checkpoint-* 2>/dev/null | sort -t- -k2 -n | tail -1)
+[ -f "$OUTDIR/adapter_model.safetensors" ] && ADIR="$OUTDIR"
+if [ $RC -eq 0 ] && [ -n "$ADIR" ]; then
+  kill "$VRAM_PID" 2>/dev/null
+  timeout 600 python "$IN/sanity_generate.py" --adapter "$ADIR" --data data/phoneref/eval.jsonl --n 8 2>&1 | grep -v Warning | tee "$OUT/sanity_generate.txt" || echo "sanity step failed (non-fatal)"
 fi
 exit $RC
 """
@@ -201,6 +208,7 @@ model.eval()
 CALL = re.compile(r"^<tool_call>\n<function=([\w.-]+)>\n(?:<parameter=[\w.-]+>\n.*?\n</parameter>\n)*</function>\n</tool_call>$", re.S)
 rows = [json.loads(l) for l in open(a.data) if l.strip()][: a.n]
 ok = 0
+terms = {}
 for i, r in enumerate(rows):
     msgs = [m for m in r["messages"]]
     first_asst = next(k for k, m in enumerate(msgs) if m["role"] == "assistant")
@@ -209,11 +217,15 @@ for i, r in enumerate(rows):
     ids = tok(prompt, return_tensors="pt", add_special_tokens=False).to("cuda:0")
     with torch.no_grad():
         out = model.generate(**ids, max_new_tokens=160, do_sample=False)
-    text = tok.decode(out[0, ids["input_ids"].shape[1]:], skip_special_tokens=False).replace("<|im_end|>", "").strip()
+    raw = tok.decode(out[0, ids["input_ids"].shape[1]:], skip_special_tokens=False)
+    term = next((t for t in ("<|im_end|>", "<|endoftext|>") if raw.rstrip().endswith(t)), "none/max_new_tokens")
+    text = raw.replace("<|im_end|>", "").replace("<|endoftext|>", "").strip()
+    terms[term] = terms.get(term, 0) + 1
     m = CALL.match(text)
     good = bool(m) and m.group(1) == gold and "<think>" not in text
     ok += good
     print(f"--- row {i} gold={gold} valid_call={bool(m)} name_match={bool(m) and m.group(1)==gold}\n{text}")
+print(f"terminators: {terms}")
 print(f"SANITY {ok}/{len(rows)} valid tool calls with the gold tool name, thinking off")
 sys.exit(0 if ok else 1)
 '''
