@@ -7,7 +7,7 @@
 #   RUN_TAG       output subfolder; logs/scorecards land in /bucket/$BUCKET_OUT_PREFIX/$RUN_TAG/ (EXIT trap)
 #   EVAL_PARTS    subset of: seeds replay bfcl ifeval
 #   EVAL_CONCURRENCY, BENCH_DSPARK(1|0), SRC (staged repo copy), BUCKET_OUT_PREFIX
-#   optional: ABLATE_SEED, MAX_MODEL_LEN, GPU_UTIL, VLLM_EXTRA, DSPARK_CONFIG, BFCL_LIMIT, IFEVAL_LIMIT, EVAL_COUNT
+#   optional: EVAL_PARTS_V2 (parts for eval-v2 only), ABLATE_SEED, MAX_MODEL_LEN, GPU_UTIL, VLLM_EXTRA, DSPARK_CONFIG, BFCL_LIMIT, IFEVAL_LIMIT, EVAL_COUNT
 # The private bucket is mounted read+write at /bucket. HF_TOKEN comes from `hf jobs run -s HF_TOKEN`.
 # Every HF repo is created/uploaded through `hf_vllm_inkling.py upload-repo` (private only). Never `hf upload` here.
 set -uo pipefail
@@ -61,7 +61,7 @@ exec > >(tee -a "$OUT_LOCAL/job.log") 2>&1
 SYNC_LOOP=$!
 
 want() { [[ ",$STAGES," == *",$1,"* || "$STAGES" == all ]]; }
-want_part() { [[ ",$EVAL_PARTS," == *",$1,"* ]]; }
+want_part() { [[ ",${PARTS_NOW:-$EVAL_PARTS}," == *",$1,"* ]]; }
 
 stop_server() { if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; fi; SERVER_PID=""; SERVER_CFG=""; }
 stop_ref() { if [ -n "$REF_PID" ]; then kill "$REF_PID" 2>/dev/null; wait "$REF_PID" 2>/dev/null; fi; REF_PID=""; }
@@ -170,8 +170,8 @@ parity_gate() {  # numbers from a merged model that disagrees with the transform
 }
 
 run_evals() {  # variant label: needs a server already up on $PORT
-  local label=$1 d="$OUT_LOCAL/eval-$1" rc=0
-  mkdir -p "$d"
+  local label=$1 d="$OUT_LOCAL/eval-$1" rc=0 parts="${2:-$EVAL_PARTS}"
+  mkdir -p "$d"; local PARTS_NOW="$parts"
   if want_part seeds; then
     python -m phoneref.cli eval --fresh-seed 7 --eval-count "$EVAL_COUNT" --seeds 101,202,303 --policy openai \
       --base-url "$BASE_URL" --model "$SERVED" --concurrency "$EVAL_CONCURRENCY" \
@@ -182,18 +182,18 @@ run_evals() {  # variant label: needs a server already up on $PORT
       --out "$d/real_ios_replay.json" || rc=1
   fi
   if want_part bfcl; then
-    python -m phoneref.cli bench bfcl --base-url "$BASE_URL" --model "$SERVED" --limit "$BFCL_LIMIT" \
+    python -m phoneref.cli bench bfcl --base-url "$BASE_URL" --model "$SERVED" --limit "$BFCL_LIMIT" --reasoning-effort none \
       --workers "$EVAL_CONCURRENCY" --out "$d/bfcl.json" > "$d/bfcl.log" 2>&1 || { log "bfcl failed ($label)"; rc=1; }
   fi
   if want_part ifeval; then
     python -m pip install -q uv >/dev/null 2>&1
-    python -m phoneref.cli bench ifeval --base-url "$BASE_URL" --model "$SERVED" --limit "$IFEVAL_LIMIT" \
+    python -m phoneref.cli bench ifeval --base-url "$BASE_URL" --model "$SERVED" --limit "$IFEVAL_LIMIT" --reasoning-effort none \
       --workers "$EVAL_CONCURRENCY" --out "$d/ifeval.json" > "$d/ifeval.log" 2>&1 || { log "ifeval failed ($label)"; rc=1; }
   fi
   return $rc
 }
 
-st_eval_v2() { parity_gate || return 1; ensure_server v2 off || return 1; run_evals v2; }
+st_eval_v2() { parity_gate || return 1; ensure_server v2 off || return 1; run_evals v2 "${EVAL_PARTS_V2:-$EVAL_PARTS}"; }
 st_ablate() {  # zero-data inference ablations on v2, one seed each; env vars are read by phoneref.tree / phoneref.runner
   parity_gate || return 1
   ensure_server v2 off || return 1
@@ -224,6 +224,11 @@ st_bench() {
       $HELPER bench --base-url "$BASE_URL" --model "$SERVED" --prompts "$PROMPTS" --label v2-dspark-on --out "$OUT_LOCAL/bench_dspark_on.json"
       local brc=$?
       spec_metrics on > "$OUT_LOCAL/dspark_acceptance.txt" || true
+      # accuracy check: DSpark must not change the tool call (same 5 prompts as the parity gate)
+      $HELPER query --base-url "$BASE_URL" --model "$SERVED" --prompts "$PROMPTS" --out "$OUT_LOCAL/parity_vllm_dspark.json" \
+        && [ -s "$OUT_LOCAL/parity_ref.json" -o -n "$(ls /bucket/$BUCKET_OUT_PREFIX/*/parity_ref.json 2>/dev/null | head -1)" ] \
+        && { [ -s "$OUT_LOCAL/parity_ref.json" ] || cp "$(ls -t /bucket/$BUCKET_OUT_PREFIX/*/parity_ref.json | head -1)" "$OUT_LOCAL/parity_ref.json"; } \
+        && $HELPER compare --ref "$OUT_LOCAL/parity_ref.json" --got "$OUT_LOCAL/parity_vllm_dspark.json" --out "$OUT_LOCAL/parity_dspark.json" || true
       [ $brc -eq 0 ] || return $brc
     else
       log "DSpark-on server failed to start; keeping DSpark-off numbers"; echo "dspark-on failed to start" > "$OUT_LOCAL/dspark_acceptance.txt"

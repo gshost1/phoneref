@@ -59,6 +59,7 @@ BASE_MODEL = "thinkingmachines/Inkling-2-Mini"
 LORA_REPO = "cioran123/phoneref-inkling-2-mini-v2-lora"
 MERGED_REPO = "cioran123/phoneref-inkling-2-mini-v2-nvfp4"
 SERVED_NAME = "phoneref"
+REASONING_EFFORT = "none"  # SFT rows and eval_runner pin it; vLLM's template otherwise defaults to 0.9 (thinking)
 HF = ["uvx", "--from", "huggingface_hub", "hf"]
 
 STAGES = ("lora-upload", "merge", "merged-upload", "parity-ref", "parity", "eval-v2", "ablate", "bench", "eval-base")
@@ -115,6 +116,8 @@ def build_job_command(
     max_usd: float = DEFAULT_MAX_USD,
     detach: bool = True,
     hf: Sequence[str] = HF,
+    src_prefix: str = SRC_PREFIX,
+    eval_parts_v2: Sequence[str] | None = None,
 ) -> list[str]:
     """The exact `hf jobs run` argv. Pure: nothing is submitted here."""
     stages = list(stages)
@@ -139,12 +142,14 @@ def build_job_command(
         "-e", f"EVAL_CONCURRENCY={eval_concurrency}",
         "-e", f"BENCH_DSPARK={'1' if dspark_bench else '0'}",
         "-e", f"BUCKET_OUT_PREFIX={OUT_PREFIX}",
-        "-e", f"SRC=/bucket/{SRC_PREFIX}",
+        "-e", f"SRC=/bucket/{src_prefix}",
         "-v", f"hf://buckets/{BUCKET}:/bucket",
     ]
+    if eval_parts_v2:
+        cmd[cmd.index("-v"):cmd.index("-v")] = ["-e", f"EVAL_PARTS_V2={','.join(eval_parts_v2)}"]
     if detach:
         cmd.insert(cmd.index("--name"), "--detach")
-    cmd += [image, "bash", f"/bucket/{SRC_PREFIX}/scripts/serve_inkling_vllm.sh"]
+    cmd += [image, "bash", f"/bucket/{src_prefix}/scripts/serve_inkling_vllm.sh"]
     return cmd
 
 
@@ -185,7 +190,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
     (stage / "scripts" / "serve_inkling_vllm.sh").chmod(0o755)
     cmds = [
         [*HF, "buckets", "create", BUCKET, "--private", "--exist-ok"],
-        [*HF, "buckets", "sync", str(stage), f"hf://buckets/{BUCKET}/{SRC_PREFIX}"],
+        [*HF, "buckets", "sync", str(stage), f"hf://buckets/{BUCKET}/{args.src_prefix}"],
     ]
     for c in cmds:
         print("+", shlex.join(c), flush=True)
@@ -209,6 +214,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
         dspark_bench=not args.no_dspark_bench,
         eval_concurrency=args.eval_concurrency,
         max_usd=args.max_usd,
+        src_prefix=args.src_prefix,
+        eval_parts_v2=parse_parts(args.eval_parts_v2) if args.eval_parts_v2 else None,
     )
     if args.dry_run:
         print(shlex.join(cmd))
@@ -264,7 +271,7 @@ def collect_prompts(n: int, *, fresh_seed: int = 7, seed: int = 101, solve_pool:
     from phoneref.sim.simulator import iPhoneSimulator
 
     tasks = load_eval_tasks(fresh_seed=fresh_seed + seed, eval_count=solve_pool, solve_oracle=True)
-    builder = OpenAICompatPolicy("http://unused/v1", SERVED_NAME, temperature=0.0)
+    builder = OpenAICompatPolicy("http://unused/v1", SERVED_NAME, temperature=0.0, reasoning_effort=REASONING_EFFORT)
     pool: list[dict[str, Any]] = []
     for task in tasks:
         oracle = make_oracle_policy(task)
@@ -469,7 +476,7 @@ def replay_request_bodies(trace: Sequence[dict[str, Any]], step_index: int) -> d
                                   observation="\n".join(nxt["before_elements"] if i + 1 < len(trace)
                                                         else row.get("after_elements") or [])))
     cur = SimpleNamespace(text="\n".join(trace[step_index]["before_elements"]))
-    policy = OpenAICompatPolicy("http://unused/v1", SERVED_NAME, temperature=0.0)
+    policy = OpenAICompatPolicy("http://unused/v1", SERVED_NAME, temperature=0.0, reasoning_effort=REASONING_EFFORT)
     body = policy.build_request_body(trace[0]["task"], first, [])  # pins the initial snapshot for this task
     if step_index:
         body = policy.build_request_body(trace[0]["task"], cur, history)
@@ -531,14 +538,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--image", default=IMAGE)
     p.add_argument("--run-tag", default=None, help="output subfolder under outputs/overnight-2026-12-06/")
     p.add_argument("--eval-parts", default=",".join(EVAL_PARTS), help=f"subset of {', '.join(EVAL_PARTS)}")
+    p.add_argument("--eval-parts-v2", default="", help="parts for eval-v2 only (default: --eval-parts)")
     p.add_argument("--eval-concurrency", type=int, default=16)
     p.add_argument("--no-dspark-bench", action="store_true", help="skip the DSpark-on pass in `bench`")
     p.add_argument("--max-usd", type=float, default=DEFAULT_MAX_USD, help="refuse if worst-case cost exceeds this")
+    p.add_argument("--src-prefix", default=SRC_PREFIX, help="bucket folder holding the staged scripts (use a new one when a job is running)")
     p.add_argument("--dry-run", action="store_true", help="print the command, submit nothing")
     p.set_defaults(func=cmd_launch)
 
     p = sub.add_parser("stage", help="sync phoneref/ + scripts + real traces to the private bucket")
     p.add_argument("--stage-dir", default="/tmp/phoneref_inkling_vllm_stage")
+    p.add_argument("--src-prefix", default=SRC_PREFIX)
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_stage)
 
