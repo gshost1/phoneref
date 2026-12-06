@@ -164,6 +164,7 @@ STAGE_FILES = (
     "scripts/serve_inkling_vllm.sh",
     "scripts/hf_openai_server.py",
     "scripts/score_ifeval.py",
+    "scripts/replay_real_ios_traces.py",
     "pyproject.toml",
 )
 STAGE_TREES = ("phoneref", "data/real_ios/traces")

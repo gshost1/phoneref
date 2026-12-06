@@ -7,7 +7,7 @@
 #   RUN_TAG       output subfolder; logs/scorecards land in /bucket/$BUCKET_OUT_PREFIX/$RUN_TAG/ (EXIT trap)
 #   EVAL_PARTS    subset of: seeds replay bfcl ifeval
 #   EVAL_CONCURRENCY, BENCH_DSPARK(1|0), SRC (staged repo copy), BUCKET_OUT_PREFIX
-#   optional: EVAL_PARTS_V2 (parts for eval-v2 only), ABLATE_SEED, MAX_MODEL_LEN, GPU_UTIL, VLLM_EXTRA, DSPARK_CONFIG, BFCL_LIMIT, IFEVAL_LIMIT, EVAL_COUNT
+#   optional: EVAL_PARTS_V2 / EVAL_PARTS_BASE (parts for eval-v2 / eval-base only), ABLATE_SEED, MAX_MODEL_LEN, GPU_UTIL, VLLM_EXTRA, DSPARK_CONFIG, BFCL_LIMIT, IFEVAL_LIMIT, EVAL_COUNT
 # The private bucket is mounted read+write at /bucket. HF_TOKEN comes from `hf jobs run -s HF_TOKEN`.
 # Every HF repo is created/uploaded through `hf_vllm_inkling.py upload-repo` (private only). Never `hf upload` here.
 set -uo pipefail
@@ -180,6 +180,11 @@ run_evals() {  # variant label: needs a server already up on $PORT
   if want_part replay; then
     $HELPER replay --base-url "$BASE_URL" --model "$SERVED" --traces "$SRC/data/real_ios/traces" --workers "$EVAL_CONCURRENCY" \
       --out "$d/real_ios_replay.json" || rc=1
+    if [ -f "$SRC/scripts/replay_real_ios_traces.py" ]; then  # the repo's own teacher-forced replay (role+label target match)
+      python "$SRC/scripts/replay_real_ios_traces.py" --traces "$SRC/data/real_ios/traces" --base-url "$BASE_URL" --model "$SERVED" \
+        --concurrency "$EVAL_CONCURRENCY" --reasoning-effort none --out "$d/real_ios_replay_official.json" \
+        > "$d/real_ios_replay_official.log" 2>&1 || { log "official replay rc!=0 ($label)"; rc=1; }
+    fi
   fi
   if want_part bfcl; then
     python -m phoneref.cli bench bfcl --base-url "$BASE_URL" --model "$SERVED" --limit "$BFCL_LIMIT" --reasoning-effort none \
@@ -209,7 +214,7 @@ st_ablate() {  # zero-data inference ablations on v2, one seed each; env vars ar
   return $rc
 }
 
-st_eval_base() { ensure_server base off || return 1; run_evals base; }
+st_eval_base() { ensure_server base off || return 1; run_evals base "${EVAL_PARTS_BASE:-$EVAL_PARTS}"; }
 
 spec_metrics() {  # DSpark acceptance lines from the vLLM log, if any
   grep -i "SpecDecoding\|acceptance" "$OUT_LOCAL/vllm-v2-$1.log" 2>/dev/null | tail -5 || true

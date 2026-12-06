@@ -283,6 +283,6 @@ def test_extra_env_src_prefix_and_v2_parts():
 def test_requests_pin_reasoning_effort_none():
     assert mod.REASONING_EFFORT == "none"
     text = SH.read_text()
-    assert text.count("--reasoning-effort none") == 2  # bfcl + ifeval
+    assert text.count("--reasoning-effort none") == 3  # bfcl + ifeval + official replay
     src = Path(mod.__file__).read_text()
     assert src.count("reasoning_effort=REASONING_EFFORT") == 2  # parity prompts + replay requests
