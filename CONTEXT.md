@@ -2,12 +2,13 @@
 
 **Created:** 2026-12-01 (3:20 PM PT)  
 **Updated:** 2026-12-01 (7:25 PM PT)  
-**Deadline:** Dec 10, 2026, 2:59 PM PT / 11:59 PM CET  
+**Deadline:** Dec 13, 2026, 2:59 PM PT / 11:59 PM CET (moved from Dec 10)  
 **Workspace:** GitHub `gshost1/phoneref`; clones on `keysrs` (`/home/george/Projects/halo-hackathon`) and `MacBook Air` (`/Users/Shost2/Projects/halo-hackathon`).  
 **Execution Plan:** See `PLAN.md` and `HANDOFF_IPHONE.md` (teammate's real-iPhone runbook).
 
 ## Goal & Direction (Locked)
-- **Competition:** White Circle Halo competition (accepted, Dec 1–10, 22 tracks, multi-track entry allowed).
+- **Update (Dec 6):** deadline moved to **Dec 13**; **iPhone-only** app focus; **`ljang0/iOSWorld`** is the benchmark for Dec 7 (Matthew has iOS Simulators); Slack @-mention fixes dropped (official Slack API/MCP exists).
+- **Competition:** White Circle Halo competition (accepted, Dec 1–13, 22 tracks, multi-track entry allowed).
 - **Primary Tracks:** `track: "ft-inkling"` (**Thinking Machines — Best Inkling Post-Training**), **Hugging Face — Best HF Post-Training**, **Overall / AWS** (+ stackable `partner_tracks`: **Modal**, **Nebius Token Factory**, **OpenRouter**, **Lovable**, optional **Baseten** & **White Circle**).
 - **Pitch:** **"Local hands for cloud brains"** — give **Grok Bot** private, fast iPhone control via one remote Streamable HTTP MCP server (`phoneref mcp` behind a **Cloudflare Tunnel** + bearer token) exposing `iphone_do` / `iphone_reply`, backed by local **`Inkling-2-Mini` LoRA** + **`Derrors/iphone-control`**.
 - **3-Layer Architecture (Locked):**
@@ -39,7 +40,7 @@
   - Make simulator judge-proof: replay 20–30 real iPhone traces, run 30–50 live iPhone tasks with videos, ship a seeded fresh-item eval generator, hold out an entire app/layout, and add `AndroidControl` external eval.
 - **Agent integration:** **Grok Bot** and **OpenClaw** support custom remote MCP servers today; **Instinct** is closed/invite-only (no confirmed public custom MCP — cite as category, demo on Grok Bot *or* OpenClaw).
 
-## Submission Requirements (All Public by Dec 10, 2:59 PM PT)
+## Submission Requirements (All Public by Dec 13, 2:59 PM PT)
 1. Checkpoint/LoRA adapter on Hugging Face (+ quantized GGUF + Model Card)
 2. Recipe: Halo config, fixed seed, exact command
 3. Full training dataset + generator scripts + Dataset Card

@@ -1,6 +1,6 @@
 # Halo Hackathon Execution Plan — Local iPhone Hands (`Inkling-2-Mini` + `iphone-control`)
 
-**Deadline:** Dec 10, 2026, 2:59 PM PT / 11:59 PM CET (9 days)  
+**Deadline:** Dec 13, 2026, 2:59 PM PT / 11:59 PM CET (moved from Dec 10; the day-by-day schedule below is the original Dec 10 plan)  
 **Primary Tracks:** Thinking Machines (**Best Inkling Post-Training**), Hugging Face (**Best HF Post-Training**), **Overall / AWS**  
 **Stackable Partner Tracks:** **Modal**, **Nebius Token Factory**, **OpenRouter**, **Lovable**, **Baseten** *(optional)*, **White Circle** *(GRPO stretch)*  
 **Team:** 2 people — balanced split (**Person A: Simulator, Data Generator & Eval**, **Person B: Halo Training, Real iPhone Bridge & Writeup/Demo**)
