@@ -1,0 +1,69 @@
+# phoneref SFT stage 1: Qwen3.5-4B LoRA on one H200 (HF Jobs), full v2 mix (4,652 rows: 4,252 phoneref + 400 Glaive).
+# Same data as recipes/phoneref-sft-full-mix.yaml (Inkling), rows normalised for Qwen3.5 by scripts/hf_halo_sft.py prep.
+# ~172 optimizer steps of ~65k tokens, 1 epoch.
+
+# --- Model ---
+model_name_or_path: Qwen/Qwen3.5-4B
+text_only_model: true                 # dense text tower only (Qwen3_5ForCausalLM): no vision tower in the build or the export;
+                                      # the LoRA addresses model.layers.* and the adapter ships the run's tokenizer + template
+attn_implementation: flash_attention_2  # packed multi-document rows take FA2 (agent-docs/models/qwen3_5.md); as Halo's Qwen3.5 SFT recipes
+pad_token: <|endoftext|>
+eos_token: <|im_end|>
+
+# --- LoRA (same modules as Halo's Qwen3.5 distillation LoRA example, minus embed_tokens/lm_head; r16/a32 as our Inkling run) ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+# --- Chat template: thinking OFF, train = serve ---
+# Halo SFT has no enable_thinking switch, so the template carries it. qwen3.5-native.jinja is the verbatim hub template
+# (byte-identical renders to Qwen/Qwen3.5-4B's own on every row, checked by scripts/check_sft_render.py): after the last user
+# query every assistant turn renders `<think>\n\n</think>\n\n` + reply, exactly what the serve prompt
+# (`add_generation_prompt=True, enable_thinking=False`) ends with. Serve with enable_thinking=false.
+# No reasoning_effort_field: this template ignores reasoning_effort (our rows' "none" is Inkling-only).
+chat_template: jinja-templates/qwen3/qwen3.5-native.jinja
+force_chat_template: true
+assistant_message_template: "<|im_start|>assistant\n"   # span = marker through <|im_end|>, so the empty think block, tool calls and EOS are all trained
+train_on_completions_only: true
+conversation_field: messages
+tools_field: tools
+test_size: 0.02
+dataset_num_proc: 8
+log_decoded_samples: true
+
+# --- Sequence ---
+packing: true
+max_length: 8192
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+# --- Dataset ---
+dataset: data/phoneref/train-mix.jsonl
+
+gradient_accumulation_steps: 8
+
+# --- Optimizer & LR ---
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 8
+num_train_epochs: 1.0
+seed: 42
+data_seed: 42
+
+# --- Checkpointing & eval ---
+output_dir: checkpoints/phoneref-qwen35-4b-sft-full-mix
+save_strategy: steps
+save_steps: 50
+save_only_model: true
+save_total_limit: 3
+eval_strategy: steps
+eval_steps: 25
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+remove_unused_columns: false
