@@ -15,7 +15,7 @@ SNAPSHOTS_DIR = Path(__file__).resolve().parent.parent / "data" / "real_ios" / "
 NOISY = (
     'Other "" @(196,10) 393x20\n'
     'StaticText "Wi-Fi" @(100,100) 60x20\n'
-    'StaticText "Wi-Fi" @(100,130) 60x20\n'
+    'StaticText "Wi-Fi" @(102,104) 60x20\n'
     'Button "Wi-Fi" id="wifi" @(196,160) 361x51\n'
     'StaticText "Wi-Fi" @(100,160) 60x20\n'
     'StaticText "Offscreen" @(196,2000) 100x20\n'
@@ -54,6 +54,12 @@ class TestCompactAx(unittest.TestCase):
             [ln for ln in compact.text.splitlines() if ln.startswith("@e")],
         )
         self.assertLess(len(compact.text), len(base.text))
+
+    def test_repeated_text_in_different_places_is_kept(self) -> None:
+        raw = 'StaticText "OK" @(300,100) 40x20\nStaticText "OK" @(300,300) 40x20\nStaticText "$5.00" @(50,100) 40x20\nStaticText "$5.00" @(50,200) 40x20\n'
+        text = render_snapshot(raw, compact=True).text
+        self.assertEqual(text.count('text "OK"'), 2)
+        self.assertEqual(text.count('text "$5.00"'), 2)
 
     def test_offscreen_interactive_elements_keep_their_refs(self) -> None:
         raw = 'Button "Far" @(196,5000) 100x40\nStaticText "Far note" @(196,5000) 100x20\n'

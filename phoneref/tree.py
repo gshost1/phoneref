@@ -167,6 +167,9 @@ def compact_ax_default() -> bool:
     return os.environ.get(COMPACT_AX_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+_DUP_PX = 12
+
+
 def _fully_offscreen(el: Element, screen_w: int, screen_h: int) -> bool:
     half_w, half_h = el.w // 2, el.h // 2
     return (
@@ -190,7 +193,7 @@ def prune_noise_elements(
     unaffected because refs are only assigned to interactive elements.
     """
     out: list[Element] = []
-    seen_text: set[tuple[str, str, str]] = set()
+    seen_text: dict[tuple[str, str, str], list[tuple[int, int]]] = {}
     prev_interactive_label = ""
     for el in elements:
         if el.interactive:
@@ -202,11 +205,12 @@ def prune_noise_elements(
         if _fully_offscreen(el, screen_w, screen_h):
             continue
         key = (el.kind, el.label, el.value)
-        if key in seen_text:
+        # Duplicate = same node reported twice (same text at ~the same spot), not a repeated chat bubble/price.
+        if any(abs(el.x - x) <= _DUP_PX and abs(el.y - y) <= _DUP_PX for x, y in seen_text.get(key, ())):
             continue
         if el.label and el.label == prev_interactive_label and not el.value:
             continue
-        seen_text.add(key)
+        seen_text.setdefault(key, []).append((el.x, el.y))
         out.append(el)
         prev_interactive_label = ""
     return out

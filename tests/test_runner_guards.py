@@ -93,6 +93,12 @@ class TestSingleCharTypingGuard(unittest.TestCase):
         self.assertTrue(result.completed)
         self.assertFalse(result.loop_detected)
 
+    def test_digits_into_separate_fields_are_not_a_loop(self) -> None:
+        actions = [{"tool": "type", "arguments": {"ref": f"@e{i}", "text": "0"}} for i in (1, 2, 3, 1, 2, 3)] + [
+            {"tool": "done", "arguments": {"summary": "ok"}}]
+        result = run_episode(FakeBackend(), "t", ScriptedPolicy(actions), max_consecutive_repeats=99)
+        self.assertTrue(result.completed)
+
     def test_interleaved_action_resets_the_streak(self) -> None:
         actions = [type_u(), type_u(), type_u(), {"tool": "tap", "arguments": {"ref": "@e2"}}, type_u(), type_u(), type_u(),
                    {"tool": "done", "arguments": {"summary": "ok"}}]

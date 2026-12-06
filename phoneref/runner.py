@@ -131,7 +131,8 @@ def _single_char(rec: StepRecord) -> str:
     if rec.tool != "type":
         return ""
     text = rec.arguments.get("text")
-    return text if isinstance(text, str) and len(text) == 1 else ""
+    # Digits are excluded: typing "0" into four separate PIN/OTP boxes is legitimate, a stuck letter is not.
+    return text if isinstance(text, str) and len(text) == 1 and not text.isdigit() else ""
 
 
 def _trailing_single_char_typing(steps: list[StepRecord]) -> tuple[str, int]:

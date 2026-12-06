@@ -254,6 +254,8 @@ for line in sys.stdin:
     if name == "iphone_status":
         text(msg, "Foreground app: " + state["fg"]); continue
     if name == "iphone_list_elements":
+        if CFG.get("fail_list_after_type") and state["type_calls"] >= 1:
+            text(msg, "device busy", error=True); continue
         state["lists"] += 1
         if state["lists"] > CFG.get("changes_after_lists", 0) and "on_list" in CFG:
             state["screen"] = CFG["on_list"]
@@ -342,13 +344,17 @@ class TestThenElementsFastPath(unittest.TestCase):
             p.backend._last_snapshot = snap  # reset the 'before' screen so the action visibly changes it
             result = action()
             calls = p.calls()
+            if label == "back":  # back may leave the app, so it refreshes the bundle with one status call
+                self.assertEqual([n for n, _ in calls], ["iphone_swipe", "iphone_status"])
+                calls = calls[:1]
             self.assertEqual(len(calls), 1, f"{label}: {calls}")
             name, args = calls[0]
             self.assertEqual(args["then"], "elements", label)
             self.assertIn("then_settle", args)
             self.assertIn("Done", [e.label for e in result.refs.values()], label)
-            self.assertNotIn("iphone_status", p.names())
             self.assertNotIn("iphone_list_elements", p.names())
+            if label != "back":
+                self.assertNotIn("iphone_status", p.names())
 
     def test_bundle_id_tracking_without_status_calls(self) -> None:
         cfg = {"screens": {"a": SCREEN_A, "b": SCREEN_B}, "on_action": "b"}
@@ -417,8 +423,48 @@ class TestThenElementsFastPath(unittest.TestCase):
         from unittest import mock
         with mock.patch.dict(os.environ, {"PHONEREF_THEN_ELEMENTS": "off"}):
             self.assertFalse(IphoneControlBackend("x").then_elements_active)
+        with mock.patch.dict(os.environ, {"PHONEREF_THEN_ELEMENTS": "0"}):
+            self.assertFalse(IphoneControlBackend("x").then_elements_active)
         with self.assertRaises(ValueError):
             IphoneControlBackend("x", then_elements="maybe")
+
+    def test_only_argument_rejections_trigger_the_legacy_fallback(self) -> None:
+        from phoneref.backend import _THEN_ERROR_RE
+        for msg in ("unknown argument 'then' value 'elements'", "Unexpected parameter then_settle",
+                    "then_elements is not supported", "invalid value for then"):
+            self.assertTrue(_THEN_ERROR_RE.search(msg), msg)
+        for msg in ("tap failed: no keyboard, then retry", "Action ok but then elements failed: timeout",
+                    "device is locked"):
+            self.assertFalse(_THEN_ERROR_RE.search(msg), msg)
+
+    def test_taps_that_can_switch_app_refresh_the_bundle(self) -> None:
+        home = 'Icon "Settings" @(60,100) 60x60\n'
+        cfg = {"screens": {"h": home, "s": SCREEN_B}, "start": "h", "fg": "com.apple.springboard",
+               "on_action": "s"}
+        p = self.phone(cfg, settle_polls=0)
+        snap = p.backend.snapshot()
+        p.clear()
+        p.backend.tap(next(iter(snap.refs)))
+        self.assertEqual(p.names(), ["iphone_tap", "iphone_status"])
+        # a plain button inside an app keeps the cheap path
+        q = self.phone({"screens": {"a": SCREEN_A, "b": SCREEN_B}, "on_action": "b"}, settle_polls=0)
+        snap = q.backend.snapshot()
+        q.clear()
+        q.backend.tap(next(iter(snap.refs)))
+        self.assertEqual(q.names(), ["iphone_tap"])
+        q.clear()
+        q.backend.back()  # back may leave the app: always refresh
+        self.assertEqual(q.names(), ["iphone_swipe", "iphone_status"])
+
+    def test_display_name_with_a_dot_is_not_mistaken_for_a_bundle_id(self) -> None:
+        p = self.phone({"screens": {"a": SCREEN_A}}, settle_polls=0)
+        p.backend.snapshot()
+        p.clear()
+        p.backend.open_app("Mr. Coffee")
+        self.assertEqual(p.names(), ["iphone_launch_app", "iphone_status"])
+        p.clear()
+        p.backend.open_app("com.google.Gmail")
+        self.assertEqual(p.names(), ["iphone_launch_app"])
 
     def test_unrelated_action_error_is_raised_and_keeps_fast_path(self) -> None:
         cfg = {"screens": {"a": SCREEN_A}, "fail_tap": True}
@@ -462,7 +508,7 @@ class TestThenElementsFastPath(unittest.TestCase):
         self.assertEqual(len(result.refs), 4)
 
     def test_compact_ax_passthrough(self) -> None:
-        screen = 'StaticText "Hi" @(10,10) 20x20\nStaticText "Hi" @(10,40) 20x20\nButton "Go" @(50,50) 40x20\n'
+        screen = 'StaticText "Hi" @(10,10) 20x20\nStaticText "Hi" @(12,12) 20x20\nButton "Go" @(50,50) 40x20\n'
         off = self.phone({"screens": {"a": screen}}).backend.snapshot()
         on = self.phone({"screens": {"a": screen}}, compact_ax=True).backend.snapshot()
         self.assertEqual(off.text.count('text "Hi"'), 2)
@@ -505,6 +551,18 @@ class TestTypeTextRetryIsIdempotent(unittest.TestCase):
         typed = [a for n, a in p.calls() if n == "iphone_type_text"]
         self.assertEqual([a["text"] for a in typed], ["hello", ""])
         self.assertTrue(typed[1]["submit"])
+
+    def test_unreadable_screen_after_failure_raises_instead_of_retyping(self) -> None:
+        cfg = {"screens": {"f": SCREEN_FIELD}, "start": "f", "fail_type_after_typing": True,
+               "fail_list_after_type": True}
+        p = FakePhone(cfg)
+        self.addCleanup(p.close)
+        snap = p.backend.snapshot()
+        ref = next(r for r, el in snap.refs.items() if el.label == "Search")
+        with self.assertRaises(BackendError) as ctx:
+            p.backend.type_text(ref, "hello", clear=False, submit=False)
+        self.assertIn("keyboard focus lost", str(ctx.exception))
+        self.assertEqual(len([a for n, a in p.calls() if n == "iphone_type_text"]), 1)
 
     def test_existing_suffix_in_field_is_not_mistaken_for_typed(self) -> None:
         # Field already ends with the text before we type (value unchanged) -> a retry must still type.

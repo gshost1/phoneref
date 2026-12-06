@@ -27,7 +27,15 @@ DEFAULT_IPHONE_CONTROL_BIN = (
 
 
 THEN_ELEMENTS_ENV = "PHONEREF_THEN_ELEMENTS"  # "off" forces the legacy status+list_elements path
-_THEN_ERROR_RE = re.compile(r"\bthen(?:_(?:filter|region|settle))?\b", re.IGNORECASE)
+_THEN_WORD = r"\bthen(?:_\w+)?\b"
+_REJECT_WORD = r"(?:unknown|unexpected|invalid|unsupported|unrecognized|not supported|not allowed|not a valid)"
+# Only an argument *rejection* mentioning `then` means the action never ran; any other error that happens to
+# contain the word "then" is a real action failure and must not trigger the (re-executing) legacy fallback.
+_THEN_ERROR_RE = re.compile(
+    rf"{_REJECT_WORD}[^\n]*{_THEN_WORD}|{_THEN_WORD}[^\n]*{_REJECT_WORD}", re.IGNORECASE
+)
+_BUNDLE_ID_RE = re.compile(r"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){2,}$")
+_APP_SWITCHING_KINDS = frozenset({"Icon", "Link"})
 _MAX_THEN_MISSES = 2  # unusable `then` responses tolerated before falling back for good
 
 
@@ -181,6 +189,8 @@ class IphoneControlBackend(PhoneBackend):
         self._keyboard_visible = False
         self._last_typed_sig: tuple[str, str, str, str] | None = None
         mode = (then_elements or os.environ.get(THEN_ELEMENTS_ENV) or "auto").strip().lower()
+        if mode in ("0", "false", "no"):
+            mode = "off"
         if mode not in ("auto", "off"):
             raise ValueError(f"then_elements must be 'auto' or 'off', got {mode!r}")
         self._then_enabled = mode == "auto"
@@ -388,16 +398,19 @@ class IphoneControlBackend(PhoneBackend):
     def tap(self, ref: str) -> Snapshot:
         el = self._resolve_ref(ref)
         self._last_typed_sig = None
-        return self._act("iphone_tap", {"x": el.x, "y": el.y})
+        # Taps on app icons/links (or anything from the Home Screen) can switch the foreground app.
+        prev = self._last_snapshot.bundle_id if self._last_snapshot else ""
+        switches = el.kind in _APP_SWITCHING_KINDS or prev == "com.apple.springboard"
+        return self._act("iphone_tap", {"x": el.x, "y": el.y}, refresh_bundle=switches)
 
     def _field_has_typed(self, el: Any, text: str, clear: bool) -> bool:
-        """True when a fresh tree shows `text` already typed into the field matching `el` (idempotent retry)."""
+        """True when a fresh tree shows `text` already typed into the field matching `el` (idempotent retry).
+
+        Raises BackendError if the tree cannot be read: retyping blind could duplicate the text.
+        """
         if not text:
             return False
-        try:
-            fresh = parse_raw_tree(self._list_raw())
-        except BackendError:
-            return False
+        fresh = parse_raw_tree(self._list_raw())
         before = "" if el.value == el.label else el.value  # placeholder text is not typed content
         for cand in fresh:
             if cand.kind != el.kind or cand.kind not in INPUT_KINDS:
@@ -443,9 +456,13 @@ class IphoneControlBackend(PhoneBackend):
         if already_focused:
             try:
                 result = self._act("iphone_type_text", {"text": text, "replace": False, "submit": submit})
-            except BackendError:
+            except BackendError as first_error:
                 # The failed call may still have typed: only retype when the field does not show the text yet.
-                if self._field_has_typed(el, text, clear=False):
+                try:
+                    typed_already = self._field_has_typed(el, text, clear=False)
+                except BackendError:
+                    raise first_error from None  # cannot tell: do not risk duplicating the text
+                if typed_already:
                     if submit:
                         try:
                             self._call_tool("iphone_type_text", {"text": "", "replace": False, "submit": True})
@@ -494,17 +511,16 @@ class IphoneControlBackend(PhoneBackend):
         cleaned = app.strip()
         if not cleaned or cleaned in (".", ".."):
             raise ValueError("app must be a non-empty app name or bundle ID")
-        resolved = True
         try:
             target = resolve_bundle_id(cleaned)
         except ValueError:
             # Third-party or non-simulated iOS apps (e.g. Slack, Gmail, News):
             # iphone_launch_app resolves display names natively on the device.
             target = cleaned
-            resolved = False
         if target == "com.apple.springboard":
             return self.home()
         self._last_typed_sig = None
+        resolved = bool(_BUNDLE_ID_RE.match(target))
         # A resolved bundle ID is the foreground app afterwards; a display name needs one iphone_status call.
         return self._act(
             "iphone_launch_app",
@@ -522,11 +538,12 @@ class IphoneControlBackend(PhoneBackend):
         assert self._last_snapshot is not None
         for el in self._last_snapshot.refs.values():
             if el.element_id == "BackButton" or el.label in ("Back", "Cancel", "close"):
-                return self._act("iphone_tap", {"x": el.x, "y": el.y})
+                return self._act("iphone_tap", {"x": el.x, "y": el.y}, refresh_bundle=True)
         # Fallback: iOS left-edge swipe back
         return self._act(
             "iphone_swipe",
             {"from_x": 10, "from_y": self.screen_h // 2, "to_x": 260, "to_y": self.screen_h // 2, "seconds": 0.3},
+            refresh_bundle=True,
         )
 
     def home(self) -> Snapshot:
