@@ -17,6 +17,7 @@ Stages (canonical order; pick any subset with --stages, or `all`):
     parity-ref     transformers + PEFT reference answers for 5 prompts (tool name + args), before vLLM owns the GPU
     parity         vLLM on the merged model answers the same 5 prompts; compare to the reference
     eval-v2        phoneref eval (3 seeds, concurrent) + real-iOS replay + BFCL + IFEval on the v2 merged model
+    ablate         zero-data inference ablations on the v2 model, one seed: PHONEREF_COMPACT_AX=1, PHONEREF_LOOP_RECOVERY=1
     bench          speed benchmark on the merged model: tok/s, TTFT, p50/p95 step latency, DSpark off then on
     eval-base      same evals as eval-v2 on the unmodified base model
 
@@ -48,7 +49,7 @@ REPO = Path(__file__).resolve().parent.parent
 BUCKET = "cioran123/phoneref-v2-eval"
 IMAGE = "vllm/vllm-openai:inkling-2-mini"
 FLAVOR = "rtx-pro-6000"
-PRICE_PER_HOUR = {"rtx-pro-6000": 2.75, "h200": 5.00}
+PRICE_PER_HOUR = {"cpu-basic": 0.01, "cpu-xl": 1.00, "rtx-pro-6000": 2.75, "h200": 5.00}
 DEFAULT_TIMEOUT = "45m"
 DEFAULT_MAX_USD = 4.0  # per job; the overnight budget is $10 shared
 OUT_PREFIX = "outputs/overnight-2026-12-06"
@@ -60,7 +61,7 @@ MERGED_REPO = "cioran123/phoneref-inkling-2-mini-v2-nvfp4"
 SERVED_NAME = "phoneref"
 HF = ["uvx", "--from", "huggingface_hub", "hf"]
 
-STAGES = ("lora-upload", "merge", "merged-upload", "parity-ref", "parity", "eval-v2", "bench", "eval-base")
+STAGES = ("lora-upload", "merge", "merged-upload", "parity-ref", "parity", "eval-v2", "ablate", "bench", "eval-base")
 EVAL_PARTS = ("seeds", "replay", "bfcl", "ifeval")
 
 

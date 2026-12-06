@@ -3,14 +3,18 @@
 # `python scripts/hf_vllm_inkling.py launch ...`; do not run on a laptop (needs a GPU, ~60 GB of disk, HF_TOKEN).
 #
 # env (all set by the launcher):
-#   STAGES        comma list of: lora-upload merge merged-upload parity-ref parity eval-v2 bench eval-base | all
+#   STAGES        comma list of: lora-upload merge merged-upload parity-ref parity eval-v2 ablate bench eval-base | all
 #   RUN_TAG       output subfolder; logs/scorecards land in /bucket/$BUCKET_OUT_PREFIX/$RUN_TAG/ (EXIT trap)
 #   EVAL_PARTS    subset of: seeds replay bfcl ifeval
 #   EVAL_CONCURRENCY, BENCH_DSPARK(1|0), SRC (staged repo copy), BUCKET_OUT_PREFIX
-#   optional: MAX_MODEL_LEN, GPU_UTIL, VLLM_EXTRA, DSPARK_CONFIG, BFCL_LIMIT, IFEVAL_LIMIT, EVAL_COUNT
+#   optional: ABLATE_SEED, MAX_MODEL_LEN, GPU_UTIL, VLLM_EXTRA, DSPARK_CONFIG, BFCL_LIMIT, IFEVAL_LIMIT, EVAL_COUNT
 # The private bucket is mounted read+write at /bucket. HF_TOKEN comes from `hf jobs run -s HF_TOKEN`.
 # Every HF repo is created/uploaded through `hf_vllm_inkling.py upload-repo` (private only). Never `hf upload` here.
 set -uo pipefail
+
+# The vllm image ships only `python3` (3.14, PEP 668 system site): give the helpers a `python` and let pip install.
+command -v python >/dev/null 2>&1 || ln -sf "$(command -v python3)" /usr/local/bin/python
+export PIP_BREAK_SYSTEM_PACKAGES=1 PIP_ROOT_USER_ACTION=ignore
 
 STAGES="${STAGES:-all}"
 RUN_TAG="${RUN_TAG:-run-$(date -u +%Y%m%dT%H%M%S)}"
@@ -93,7 +97,7 @@ ensure_server() {  # variant dspark(on|off): reuse the running server when the c
   log "starting vllm ${args[*]}"
   vllm "${args[@]}" > "$OUT_LOCAL/vllm-$variant-$dspark.log" 2>&1 &
   SERVER_PID=$!; SERVER_CFG=$cfg
-  wait_http "http://127.0.0.1:$PORT/v1/models" "$SERVER_PID" 1500 || { tail -30 "$OUT_LOCAL/vllm-$variant-$dspark.log"; stop_server; return 1; }
+  wait_http "http://127.0.0.1:$PORT/v1/models" "$SERVER_PID" 1200 || { tail -30 "$OUT_LOCAL/vllm-$variant-$dspark.log"; stop_server; return 1; }
   log "vllm ready ($cfg)"
 }
 
@@ -139,7 +143,7 @@ st_parity_ref() {  # transformers + PEFT reference, before vLLM takes the GPU
   "$W/hfref/bin/python" "$SRC/scripts/hf_openai_server.py" --model "$BASE_DIR" --family inkling --adapter "$ADAPTER_DIR" \
     --trust-proxy-auth --port 8001 > "$OUT_LOCAL/hf_ref_server.log" 2>&1 &
   REF_PID=$!
-  wait_http "http://127.0.0.1:8001/v1/models" "$REF_PID" 1500 || { tail -30 "$OUT_LOCAL/hf_ref_server.log"; stop_ref; return 1; }
+  wait_http "http://127.0.0.1:8001/v1/models" "$REF_PID" 900 || { tail -30 "$OUT_LOCAL/hf_ref_server.log"; stop_ref; return 1; }
   $HELPER query --base-url http://127.0.0.1:8001/v1 --model sft --prompts "$PROMPTS" --out "$OUT_LOCAL/parity_ref.json"; local rc=$?
   stop_ref; return $rc
 }
@@ -154,6 +158,15 @@ st_parity() {
   ensure_server v2 off || return 1
   $HELPER query --base-url "$BASE_URL" --model "$SERVED" --prompts "$PROMPTS" --out "$OUT_LOCAL/parity_vllm.json" || return 1
   $HELPER compare --ref "$OUT_LOCAL/parity_ref.json" --got "$OUT_LOCAL/parity_vllm.json" --out "$OUT_LOCAL/parity.json"
+}
+
+parity_gate() {  # numbers from a merged model that disagrees with the transformers+PEFT reference are not published
+  [ "${REQUIRE_PARITY:-1}" = 1 ] || return 0
+  local f="$OUT_LOCAL/parity.json"
+  if [ ! -s "$f" ]; then f=$(ls -t "/bucket/$BUCKET_OUT_PREFIX"/*/parity.json 2>/dev/null | head -1); fi
+  if [ -n "$f" ] && python -c "import json,sys; sys.exit(0 if json.load(open('$f')).get('pass') else 1)"; then return 0; fi
+  log "PARITY GATE: no passing parity.json (${f:-none}); skipping v2 evals (set REQUIRE_PARITY=0 to override)"
+  echo "skipped: parity gate" > "$OUT_LOCAL/PARITY_GATE_SKIPPED.txt"; return 1
 }
 
 run_evals() {  # variant label: needs a server already up on $PORT
@@ -180,7 +193,22 @@ run_evals() {  # variant label: needs a server already up on $PORT
   return $rc
 }
 
-st_eval_v2() { ensure_server v2 off || return 1; run_evals v2; }
+st_eval_v2() { parity_gate || return 1; ensure_server v2 off || return 1; run_evals v2; }
+st_ablate() {  # zero-data inference ablations on v2, one seed each; env vars are read by phoneref.tree / phoneref.runner
+  parity_gate || return 1
+  ensure_server v2 off || return 1
+  local seed="${ABLATE_SEED:-101}" rc=0 name var
+  for name in compact_ax loop_recovery; do
+    case $name in compact_ax) var=PHONEREF_COMPACT_AX ;; loop_recovery) var=PHONEREF_LOOP_RECOVERY ;; esac
+    mkdir -p "$OUT_LOCAL/ablate-$name"
+    env "$var=1" python -m phoneref.cli eval --fresh-seed 7 --eval-count "$EVAL_COUNT" --seeds "$seed" --policy openai \
+      --base-url "$BASE_URL" --model "$SERVED" --concurrency "$EVAL_CONCURRENCY" \
+      --traces-dir "$OUT_LOCAL/ablate-$name/traces" --out "$OUT_LOCAL/ablate-$name/scorecard.json" \
+      > "$OUT_LOCAL/ablate-$name/eval.log" 2>&1 || { log "ablate $name rc!=0"; rc=1; }
+  done
+  return $rc
+}
+
 st_eval_base() { ensure_server base off || return 1; run_evals base; }
 
 spec_metrics() {  # DSpark acceptance lines from the vLLM log, if any
@@ -216,6 +244,7 @@ want merged-upload  && stage_run merged-upload st_merged_upload
 want parity-ref     && stage_run parity-ref st_parity_ref
 want parity         && stage_run parity st_parity
 want eval-v2        && stage_run eval-v2 st_eval_v2
+want ablate         && stage_run ablate st_ablate
 want bench          && stage_run bench st_bench
 want eval-base      && stage_run eval-base st_eval_base
 
