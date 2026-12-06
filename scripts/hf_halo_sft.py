@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Halo SFT for Qwen3.5-4B on Hugging Face Jobs (1x h200): prep data, stage a private bucket, launch.
+
+No Modal, no secrets on disk: the job gets the token through `hf jobs run -s HF_TOKEN`.
+
+    # 1. normalise the v2 rows for Qwen3.5 (see `normalize_row`), written to --out
+    python scripts/hf_halo_sft.py prep --src /tmp/phoneref_qwen35_stage/data --out /tmp/phoneref_qwen35_stage/data-qwen35
+    # 2. render-parity gate (scripts/check_sft_render.py, run separately) then stage the private bucket
+    python scripts/hf_halo_sft.py stage --data /tmp/phoneref_qwen35_stage/data-qwen35
+    # 3. smoke (5 steps), then the full run
+    python scripts/hf_halo_sft.py launch smoke
+    python scripts/hf_halo_sft.py launch full-mix
+
+Everything the job needs is under hf://buckets/<bucket>/inputs/; everything it writes is under outputs/<run>/.
+The Halo image `hopper-1.3.0` predates the Hopper gated-delta backward fix (b88c7fa6, Dec 2), so the job overlays the
+pinned `competition` commit (HALO_SHA) onto /workspace before training.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+BUCKET = "cioran123/phoneref-qwen35-sft"
+IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+FLAVOR = "h200"
+HALO_SHA = "71fadc48426797d70e9f69a90944587dd86d839a"  # whitecircle/halo `competition`, 2026-12-05
+HF = ["uvx", "--from", "huggingface_hub", "hf"]
+REPO = Path(__file__).resolve().parent.parent
+
+RUNS = {
+    # name: (recipe file, extra sft.py args, job timeout)
+    "smoke": ("phoneref-qwen35-4b-sft-500.yaml", ["--max_steps=5", "--save_steps=5", "--eval_steps=5"], "20m"),
+    "full-mix": ("phoneref-qwen35-4b-sft-full-mix.yaml", [], "150m"),
+}
+DATA_FILES = ["train-mix.jsonl", "train-500.jsonl", "eval.jsonl"]
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Data: make every row render with train == serve under the stock Qwen3.5 template
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _is_tool_response(content: Any) -> bool:
+    text = content if isinstance(content, str) else ""
+    text = text.strip()
+    return text.startswith("<tool_response>") and text.endswith("</tool_response>")
+
+
+def last_query_index(messages: list[dict[str, Any]]) -> int:
+    """Index of the last real user query, as the Qwen3.5 template computes `ns.last_query_index`."""
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        if m.get("role") == "user" and not _is_tool_response(m.get("content")):
+            return i
+    return len(messages) - 1
+
+
+def normalize_row(row: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Keep the system message and everything from the last user query on.
+
+    The Qwen3.5 template renders `<think>\\n\\n</think>\\n\\n` only on assistant turns after the last user query, and
+    the serve prompt (thinking off) always ends in that empty block. A multi-user-turn row (the Glaive chat slice) would
+    train its earlier assistant turns without the block, a format never served. Dropping the turns before the last query
+    makes every trained turn match the serve prompt; single-query rows (all phoneref rows) are untouched.
+    """
+    msgs = row["messages"]
+    k = last_query_index(msgs)
+    head = [msgs[0]] if msgs and msgs[0].get("role") == "system" else []
+    first = len(head)
+    if k <= first:
+        return row, False
+    return {**row, "messages": head + msgs[k:]}, True
+
+
+def cmd_prep(args: argparse.Namespace) -> int:
+    src, out = Path(args.src), Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    manifest: dict[str, Any] = {"normalization": "drop turns before the last user query (keep system)", "files": {}}
+    for name in DATA_FILES:
+        rows = [json.loads(line) for line in (src / name).read_text(encoding="utf-8").splitlines() if line.strip()]
+        new, changed = [], 0
+        for row in rows:
+            r, c = normalize_row(row)
+            new.append(r)
+            changed += c
+        body = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in new)
+        (out / name).write_text(body, encoding="utf-8")
+        manifest["files"][name] = {
+            "rows": len(new),
+            "rows_changed": changed,
+            "sha256": hashlib.sha256(body.encode()).hexdigest(),
+            "source_sha256": hashlib.sha256((src / name).read_bytes()).hexdigest(),
+        }
+        print(f"{name}: {len(new)} rows, {changed} normalised")
+    if (src / "manifest-mix.json").exists():
+        shutil.copy(src / "manifest-mix.json", out / "manifest-mix.json")
+    (out / "manifest-qwen35.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    return 0
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# In-job scripts (staged to inputs/)
+# --------------------------------------------------------------------------------------------------------------------
+
+RUN_SFT_SH = r"""#!/usr/bin/env bash
+# Runs inside the Halo image on HF Jobs. The private bucket is mounted read+write at /bucket.
+#   env: RUN (smoke|full-mix), RECIPE, SFT_ARGS (extra sft.py args), HALO_SHA
+set -uo pipefail
+RUN="${RUN:?}"; RECIPE="${RECIPE:-}"; HALO_SHA="${HALO_SHA:-}"; SFT_ARGS="${SFT_ARGS:-}"
+IN=/bucket/inputs; OUT=/bucket/outputs/$RUN; W=/workspace
+OUTDIR=$W/checkpoints/run-$RUN; LOG=/tmp/train-$RUN.log   # Halo refuses a non-empty output_dir, so the log lives outside it
+mkdir -p "$OUT"
+if [ -n "${SANITY_ADAPTER:-}" ]; then  # re-check an adapter already in the bucket, no training
+  echo "== sanity only: $SANITY_ADAPTER"; python "$IN/sanity_generate.py" --adapter "$SANITY_ADAPTER" --data "$IN/data/eval.jsonl" --n 8 2>&1 | grep -v Warning | tee "$OUT/sanity_generate_stopfix.txt"; exit ${PIPESTATUS[0]}
+fi
+KEEP="adapter_model.safetensors adapter_config.json tokenizer.json tokenizer_config.json chat_template.jinja \
+special_tokens_map.json vocab.json merges.txt added_tokens.json generation_config.json trainer_state.json"
+copy_clean() {  # inference-only files: never optimizer.pt / scheduler.pt / rng_state*.pth / scaler.pt
+  local src="$1" dst="$2"; mkdir -p "$dst"
+  for f in $KEEP; do [ -f "$src/$f" ] && cp -f "$src/$f" "$dst/$f"; done
+}
+sync_out() {
+  [ -n "${SYNC_PID:-}" ] && kill "$SYNC_PID" "${VRAM_PID:-}" 2>/dev/null
+  cp -f "$LOG" "$OUT/train.log" 2>/dev/null
+  [ -d "$OUTDIR/log" ] && cp -rf "$OUTDIR/log" "$OUT/halo_log" 2>/dev/null
+  local latest; latest=$(ls -d "$OUTDIR"/checkpoint-* 2>/dev/null | sort -t- -k2 -n | tail -1)
+  if [ -f "$OUTDIR/trainer_state.json" ]; then cp -f "$OUTDIR/trainer_state.json" "$OUT/trainer_state.json"
+  elif [ -n "$latest" ] && [ -f "$latest/trainer_state.json" ]; then cp -f "$latest/trainer_state.json" "$OUT/trainer_state.json"; fi
+  if [ -f "$OUTDIR/adapter_model.safetensors" ]; then copy_clean "$OUTDIR" "$OUT/final_adapter"
+  elif [ "${RC:-x}" = 0 ] && [ -n "$latest" ]; then copy_clean "$latest" "$OUT/final_adapter"; echo "final_adapter = $(basename "$latest") (Trainer saves the last step as a checkpoint)"; fi
+  if [ -n "$latest" ]; then copy_clean "$latest" "$OUT/latest_checkpoint_adapter/$(basename "$latest")"; fi
+  [ -f /tmp/vram.csv ] && cp -f /tmp/vram.csv "$OUT/vram.csv"
+  echo "[sync_out] done $(date -u +%FT%TZ)"; ls -R "$OUT" 2>/dev/null | head -60
+}
+trap sync_out EXIT
+trap 'echo "[trap] SIGTERM"; exit 143' TERM INT
+exec > >(tee -a "$LOG") 2>&1
+echo "== $RUN start $(date -u +%FT%TZ)"
+nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
+
+# 1. overlay the pinned Halo competition commit (image predates the Hopper gated-delta backward fix)
+cd /tmp && curl -fsSL "https://codeload.github.com/whitecircle/halo/tar.gz/$HALO_SHA" -o halo.tgz || { echo "overlay download failed"; exit 2; }
+mkdir -p halo-src && tar xzf halo.tgz -C halo-src --strip-components=1 || exit 2
+for d in halo scripts jinja-templates examples launcher-configs; do cp -a "halo-src/$d/." "$W/$d/"; done
+echo "halo overlay: whitecircle/halo@$HALO_SHA"
+test -f "$W/halo/kernels/gated_delta_backward.py" && echo "hopper gated-delta backward fix present" || { echo "FIX MISSING"; exit 2; }
+cd "$W"
+python - <<'PY'
+import importlib.metadata as md, sys
+for p in ("torch", "transformers", "peft", "triton", "flash-linear-attention", "causal-conv1d", "flash-attn", "trl"):
+    try: print(f"{p}=={md.version(p)}")
+    except Exception as e: print(f"{p}: not found ({e.__class__.__name__})")
+import halo, halo.kernels.gated_delta_backward as g; print("halo from", halo.__file__, "|", g.__file__)
+PY
+
+# 2. data + gate: rows render with train == serve parity, non-zero supervised labels, before any training step
+mkdir -p data/phoneref && cp -f "$IN"/data/* data/phoneref/ && mkdir -p recipes && cp -f "$IN"/recipes/*.yaml recipes/
+CHECK_ROWS=$([ "$RUN" = smoke ] && echo 500 || echo 150)
+head -n "$CHECK_ROWS" data/phoneref/$(grep -m1 '^dataset:' "$RECIPE" | sed 's#.*/##') > /tmp/check_rows.jsonl
+python "$IN/check_sft_render.py" --data /tmp/check_rows.jsonl --tokenizer Qwen/Qwen3.5-4B \
+  --chat-template jinja-templates/qwen3/qwen3.5-native.jinja --max-length 8192 --parity-rows -1 || { echo "RENDER GATE FAILED"; exit 3; }
+
+# 3. periodic log sync (survives a hard kill that skips the trap) + GPU memory sampling for peak VRAM
+( while sleep 120; do cp -f "$LOG" "$OUT/train.log" 2>/dev/null; cp -f /tmp/vram.csv "$OUT/vram.csv" 2>/dev/null; done ) & SYNC_PID=$!
+( while sleep 5; do nvidia-smi --query-gpu=timestamp,memory.used --format=csv,noheader >> /tmp/vram.csv; done ) & VRAM_PID=$!
+
+# 4. train
+export CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+echo "== sft.py $RECIPE $SFT_ARGS"
+python scripts/training/sft.py "$RECIPE" --output_dir="$OUTDIR" --report_to=none $SFT_ARGS
+RC=$?
+echo "== sft.py exit $RC $(date -u +%FT%TZ)"
+find "$OUTDIR" -maxdepth 2 -name '*.safetensors' -o -maxdepth 2 -name 'trainer_state.json' | head
+[ -s /tmp/vram.csv ] && echo "peak VRAM (nvidia-smi, 5s samples): $(awk -F, '{gsub(/[^0-9]/,"",$2); if ($2+0>m) m=$2+0} END {print m " MiB"}' /tmp/vram.csv)"
+sync_out   # adapter is safe in the bucket before the sanity step runs
+
+# 5. post-train sanity: eval prompts through base + adapter, thinking off, must emit valid tool calls
+ADIR=$(ls -d "$OUTDIR"/checkpoint-* 2>/dev/null | sort -t- -k2 -n | tail -1)
+[ -f "$OUTDIR/adapter_model.safetensors" ] && ADIR="$OUTDIR"
+if [ $RC -eq 0 ] && [ -n "$ADIR" ]; then
+  kill "$VRAM_PID" 2>/dev/null
+  timeout 600 python "$IN/sanity_generate.py" --adapter "$ADIR" --data data/phoneref/eval.jsonl --n 8 2>&1 | grep -v Warning | tee "$OUT/sanity_generate.txt" || echo "sanity step failed (non-fatal)"
+fi
+exit $RC
+"""
+
+SANITY_PY = r'''"""Post-train sanity: load Qwen3.5-4B + the LoRA adapter, render eval prompts with the serve template
+(add_generation_prompt, enable_thinking=False), greedy-generate, and check the reply is a valid tool call
+naming the same tool as the gold turn."""
+import argparse, json, re, sys
+import torch
+from peft import PeftModel
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--adapter", required=True); ap.add_argument("--data", required=True)
+ap.add_argument("--base", default="Qwen/Qwen3.5-4B"); ap.add_argument("--n", type=int, default=8)
+a = ap.parse_args()
+tok = AutoTokenizer.from_pretrained(a.adapter)
+model = AutoModelForCausalLM.from_pretrained(a.base, dtype=torch.bfloat16, device_map={"": 0})
+print("base class:", type(model).__name__)
+model = PeftModel.from_pretrained(model, a.adapter)
+model.eval()
+CALL = re.compile(r"^<tool_call>\n<function=([\w.-]+)>\n(?:<parameter=[\w.-]+>\n.*?\n</parameter>\n)*</function>\n</tool_call>$", re.S)
+rows = [json.loads(l) for l in open(a.data) if l.strip()][: a.n]
+IM_END = tok.convert_tokens_to_ids("<|im_end|>")
+ok = 0
+terms = {}
+for i, r in enumerate(rows):
+    msgs = [m for m in r["messages"]]
+    first_asst = next(k for k, m in enumerate(msgs) if m["role"] == "assistant")
+    gold = msgs[first_asst]["tool_calls"][0]["function"]["name"]
+    prompt = tok.apply_chat_template(msgs[:first_asst], tools=r["tools"], tokenize=False, add_generation_prompt=True, enable_thinking=False)
+    ids = tok(prompt, return_tensors="pt", add_special_tokens=False).to("cuda:0")
+    with torch.no_grad():
+        # the base generation_config does not list <|im_end|> as a stop token; serve stacks must (vLLM/SGLang read the template's eos)
+        out = model.generate(**ids, max_new_tokens=160, do_sample=False, eos_token_id=[IM_END, tok.convert_tokens_to_ids("<|endoftext|>")])
+    raw = tok.decode(out[0, ids["input_ids"].shape[1]:], skip_special_tokens=False)
+    term = next((t for t in ("<|im_end|>", "<|endoftext|>") if raw.rstrip().endswith(t)), "none/max_new_tokens")
+    text = raw.replace("<|im_end|>", "").replace("<|endoftext|>", "").strip()
+    terms[term] = terms.get(term, 0) + 1
+    m = CALL.match(text)
+    good = bool(m) and m.group(1) == gold and "<think>" not in text
+    ok += good
+    print(f"--- row {i} gold={gold} valid_call={bool(m)} name_match={bool(m) and m.group(1)==gold}\n{text}")
+print(f"terminators: {terms}")
+print(f"SANITY {ok}/{len(rows)} valid tool calls with the gold tool name, thinking off")
+sys.exit(0 if ok else 1)
+'''
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Bucket + launch
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def hf(*args: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
+    print("+ hf", " ".join(args), flush=True)
+    return subprocess.run([*HF, *args], check=check, text=True, capture_output=capture)
+
+
+def cmd_stage(args: argparse.Namespace) -> int:
+    data = Path(args.data)
+    stage = Path(args.stage_dir)
+    if stage.exists():
+        if any(stage.iterdir()) and not (stage / ".phoneref-stage").exists():
+            raise SystemExit(f"refusing to delete non-empty {stage}: not a previous stage dir (no .phoneref-stage marker)")
+        shutil.rmtree(stage)
+    (stage / "data").mkdir(parents=True)
+    (stage / ".phoneref-stage").write_text("")
+    (stage / "recipes").mkdir()
+    for name in [*DATA_FILES, "manifest-mix.json", "manifest-qwen35.json"]:
+        if name == "manifest-mix.json" and not (data / name).exists():
+            continue  # prep copies it only when the source has one
+        shutil.copy(data / name, stage / "data" / name)
+    for r in RUNS.values():
+        shutil.copy(REPO / "recipes" / r[0], stage / "recipes" / r[0])
+    shutil.copy(REPO / "scripts/check_sft_render.py", stage / "check_sft_render.py")
+    (stage / "run_sft.sh").write_text(RUN_SFT_SH)
+    (stage / "sanity_generate.py").write_text(SANITY_PY)
+    hf("buckets", "create", BUCKET, "--private", "--exist-ok")
+    hf("buckets", "sync", str(stage), f"hf://buckets/{BUCKET}/inputs")
+    hf("buckets", "ls", BUCKET, "-R")
+    return 0
+
+
+def launch_cmd(run: str) -> list[str]:
+    if run == "sanity":  # generation check of the saved full-mix adapter, no training (~3 min)
+        return [
+            *HF, "jobs", "run", "--flavor", FLAVOR, "--timeout", "15m", "--detach", "-s", "HF_TOKEN",
+            "--name", "phoneref-qwen35-4b-sanity", "-e", "RUN=full-mix",
+            "-e", "SANITY_ADAPTER=/bucket/outputs/full-mix/final_adapter",
+            "-v", f"hf://buckets/{BUCKET}:/bucket", IMAGE, "bash", "/bucket/inputs/run_sft.sh",
+        ]
+    recipe, sft_args, timeout = RUNS[run]
+    return [
+        *HF, "jobs", "run", "--flavor", FLAVOR, "--timeout", timeout, "--detach", "-s", "HF_TOKEN",
+        "--name", f"phoneref-qwen35-4b-{run}",
+        "-e", f"RUN={run}", "-e", f"RECIPE=recipes/{recipe}", "-e", f"HALO_SHA={HALO_SHA}",
+        "-e", f"SFT_ARGS={' '.join(sft_args)}",
+        "-v", f"hf://buckets/{BUCKET}:/bucket",
+        IMAGE, "bash", "/bucket/inputs/run_sft.sh",
+    ]
+
+
+def cmd_launch(args: argparse.Namespace) -> int:
+    cmd = launch_cmd(args.run)
+    if args.dry_run:
+        cmd.insert(cmd.index("--detach"), "--dry-run")
+    print("+", " ".join(cmd), flush=True)
+    return subprocess.run(cmd).returncode
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prep"); p.add_argument("--src", required=True); p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_prep)
+    p = sub.add_parser("stage"); p.add_argument("--data", required=True)
+    p.add_argument("--stage-dir", default="/tmp/phoneref_qwen35_stage/bucket-inputs")
+    p.set_defaults(fn=cmd_stage)
+    p = sub.add_parser("launch"); p.add_argument("run", choices=[*sorted(RUNS), "sanity"]); p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(fn=cmd_launch)
+    args = ap.parse_args()
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
