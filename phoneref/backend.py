@@ -13,7 +13,7 @@ import time
 from typing import Any
 
 from phoneref.schema import resolve_bundle_id, validate_tool_call
-from phoneref.tree import Snapshot, render_snapshot
+from phoneref.tree import INPUT_KINDS, Snapshot, render_snapshot
 
 DEFAULT_IPHONE_CONTROL_BIN = (
     os.environ.get("IPHONE_CONTROL_BIN")
@@ -156,6 +156,8 @@ class IphoneControlBackend(PhoneBackend):
         self._proc: subprocess.Popen[str] | None = None
         self._next_id = 1
         self._last_snapshot: Snapshot | None = None
+        self._keyboard_visible = False
+        self._last_typed_sig: tuple[str, str, str, str] | None = None
 
     def __enter__(self) -> "IphoneControlBackend":
         self.start()
@@ -246,6 +248,9 @@ class IphoneControlBackend(PhoneBackend):
         if filter_text:
             args["filter"] = filter_text
         raw = self._call_tool("iphone_list_elements", args)
+        has_keys = any(line.lstrip().startswith("Key ") for line in raw.splitlines())
+        if not filter_text or has_keys:
+            self._keyboard_visible = has_keys
         snap = render_snapshot(raw, bundle_id=fg, filter_text=filter_text)
         self._last_snapshot = snap
         return snap
@@ -271,11 +276,34 @@ class IphoneControlBackend(PhoneBackend):
         submit: bool = False,
     ) -> Snapshot:
         el = self._resolve_ref(ref)
-        # Tap to focus: iphone_type_text types into the focused field and fails when no keyboard is up.
-        self._call_tool("iphone_tap", {"x": el.x, "y": el.y})
-        time.sleep(0.3)
+        snap = self._last_snapshot
+        inputs_on_screen = [e for e in (snap.elements if snap else []) if e.kind in INPUT_KINDS]
+        sig = (snap.bundle_id if snap else "", el.kind, el.label, el.element_id)
+        already_focused = (
+            not clear
+            and self._keyboard_visible
+            and (len(inputs_on_screen) == 1 or self._last_typed_sig == sig)
+        )
+        tap_x, tap_y = el.x, el.y
+        if not clear and el.value and el.w >= 40:
+            # Avoid tapping dead center on non-empty fields: in rich-text composers (Slack @mentions,
+            # Mail replies) a center tap selects an existing pill/word so the subsequent paste overwrites it.
+            tap_x = el.x + min(el.w // 2 - 12, int(el.w * 0.42))
+
         # iphone-control has no key-press tool; replace=True empties the field first, submit=True presses Return.
-        self._call_tool("iphone_type_text", {"text": text, "replace": clear, "submit": submit})
+        if already_focused:
+            try:
+                self._call_tool("iphone_type_text", {"text": text, "replace": False, "submit": submit})
+            except BackendError:
+                self._call_tool("iphone_tap", {"x": tap_x, "y": tap_y})
+                time.sleep(0.3)
+                self._call_tool("iphone_type_text", {"text": text, "replace": False, "submit": submit})
+        else:
+            # Tap to focus: iphone_type_text types into the focused field and fails when no keyboard is up.
+            self._call_tool("iphone_tap", {"x": tap_x, "y": tap_y})
+            time.sleep(0.3)
+            self._call_tool("iphone_type_text", {"text": text, "replace": clear, "submit": submit})
+        self._last_typed_sig = None if submit else sig
         time.sleep(0.4)
         return self.snapshot()
 
@@ -318,11 +346,13 @@ class IphoneControlBackend(PhoneBackend):
             target = cleaned
         if target == "com.apple.springboard":
             return self.home()
+        self._last_typed_sig = None
         self._call_tool("iphone_launch_app", {"app": target, "then": "none", "then_settle": 1.2})
         time.sleep(0.4)
         return self.snapshot()
 
     def back(self) -> Snapshot:
+        self._last_typed_sig = None
         if self._last_snapshot is None:
             self.snapshot()
         assert self._last_snapshot is not None
@@ -340,6 +370,7 @@ class IphoneControlBackend(PhoneBackend):
         return self.snapshot()
 
     def home(self) -> Snapshot:
+        self._last_typed_sig = None
         self._call_tool("iphone_press_button", {"button": "home"})
         time.sleep(0.5)
         return self.snapshot()
