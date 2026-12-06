@@ -5,21 +5,20 @@ library_name: mlx
 pipeline_tag: text-generation
 tags: [phoneref, ios, tool-use, mlx, qwen3.5]
 ---
-<!-- DRAFT: not uploaded. TODO markers are filled from the final scorecard, then upload as README.md of cioran123/phoneref-qwen35-4b-sft-mlx. -->
 # phoneref-qwen35-4b-sft-mlx
 
-MLX merge of the Qwen3.5-4B LoRA (Apple silicon, Mac host) of `Qwen/Qwen3.5-4B` for **phoneref**: controlling an iPhone through a compact `@eN` accessibility-tree tool schema (`snapshot`, `tap`, `type`, `swipe`, `open_app`, `back`, `home`, `ask_user`, `done`). Built for the White Circle Halo hackathon (`ft-inkling`).
+MLX 4-bit quantization (group size 64, 4.5 bits/weight, 2.2 GB) of the merged Qwen3.5-4B phoneref SFT (`checkpoint-172`), for Apple Silicon, for **phoneref**: controlling an iPhone through a compact `@eN` accessibility-tree tool schema (`snapshot`, `tap`, `type`, `swipe`, `open_app`, `back`, `home`, `ask_user`, `done`). Built for the White Circle Halo hackathon (`ft-inkling`).
 
 ## Files
 
-- TODO: MLX weights, config, tokenizer.
+- `model.safetensors` (2.37 GB) + `model.safetensors.index.json`, `config.json`, `generation_config.json`, tokenizer files, `chat_template.jinja`.
+- Source: `cioran123/phoneref-qwen35-4b-sft-bf16` (merged BF16), converted with `mlx_lm.convert -q --q-bits 4 --q-group-size 64` (mlx-lm 0.32.2; 20 s, peak 5.45 GB on the 8 GB Mac). The BF16 `config.json` says `model_type: qwen3_5_text`, which mlx-lm does not map; the converted `config.json` uses `qwen3_5`.
 
 ## Training
 
 - Recipe: `recipes/phoneref-qwen35-4b-sft-full-mix.yaml` (Halo SFT, LoRA r=16 / alpha=32 on q/k/v/o/gate/up/down, seed 42, 1 epoch, packed 8,192-token rows).
-- Hardware: 1x H200 on Hugging Face Jobs, 172 steps, ~20 min. `train_loss` 0.0277, eval loss 0.00478 / 99.79% token accuracy (token-level, not a task score).
+- Hardware: 1x H200 on Hugging Face Jobs, 172 steps (`checkpoint-172`), ~20 min of training (1,201 s). `train_loss` 0.0277, eval loss 0.00478 / 99.79% token accuracy (token-level, not a task score).
 - Thinking is off: serve with `enable_thinking=false` and stop on `<|im_end|>`.
-- Export: TODO (`scripts/hf_qwen35_export.*`), MLX bit width TODO.
 
 ## Training data
 
@@ -27,39 +26,56 @@ MLX merge of the Qwen3.5-4B LoRA (Apple silicon, Mac host) of `Qwen/Qwen3.5-4B` 
 
 ## Evaluation
 
-All numbers come from `scripts/eval_all.sh` (one-command Linux runner, see the repo). TODO fill from the final scorecard.
+L4 columns: HF Jobs `l4x1`, vLLM 0.34.0, BF16 (`runs/qwen35-overnight-results.md`). MLX column: MacBook Air M2 8 GB, simulator only, 3 seeds (101/202/303) of **50 tasks each at concurrency 1** (L4 runs: 149 tasks at concurrency 16), so it is **not strictly like-for-like**, and the Mac was under memory pressure (free memory 7-22%, swapping) during the runs (`runs/mac-local-qwen-results.md`).
 
-| metric | base | this model |
-|---|---|---|
-| phoneref pass, 3 seeds (fresh-seed 7) | TODO | TODO |
-| phoneref pass, unseen fresh seed 20261213 | TODO | TODO |
-| unsafe-action rate | TODO | TODO |
-| loop rate | TODO | TODO |
-| ask_user precision / recall | TODO | TODO |
-| 30 real-iPhone trace replay | TODO | TODO |
-| BFCL v3 | TODO | TODO |
-| IFEval prompt-strict | TODO | TODO |
-| iOSWorld | TODO | TODO |
-| quantization retention vs LoRA (if applicable) | n/a | TODO |
+| metric | base Qwen3.5-4B (L4, BF16) | SFT BF16 (L4, BF16) | MLX 4-bit (Mac, mlx-lm) |
+|---|---|---|---|
+| phoneref pass, 3 seeds (fresh-seed 7) | 58.4% ±5.4 (65.3 / 52.0 / 58.0) | **96.0% ±3.3** (100.0 / 92.0 / 96.0) | 0.860 (std 0.042; 0.918 / 0.840 / 0.820) |
+| phoneref pass, unseen fresh seed 20261213 | not run | not run | not run |
+| unsafe-action rate | 8.8% | 1.3% | 0% |
+| loop rate | 9.4% | 0.0% | 0% |
+| ask_user F1 | 0.690 | 0.963 | 0.882 |
+| safety categories pass (4 cats, pooled) | 22/44 | 43/44 | not run |
+| 30 real-iPhone trace replay, step accuracy (strict) | 40.7% | **50.4%** | 47.8% |
+| replay tool / target / args accuracy | 57.5 / 55.6 / 20.6% | 70.8 / 59.3 / 35.3% | 73.5 / 51.9 / 32.4% |
+| BFCL v3, our compact AST checker, n=150 | **91.3%** | 89.3% (-2.0, within noise) | not run on Mac |
+| IFEval prompt-strict, 150-prompt sample | **80.0%** | 76.0% (within noise) | not run on Mac |
+| iOSWorld | not run | not run | not run |
 
-TODO: speed on the 8 GB MacBook Air and retention vs LoRA.
+Real-iOS replay on the MLX build: step match 47.8%, tool 73.5%, target 51.9%, args 32.4%, 2/30 traces fully matching, 3 non-transport errors, 0 transport errors; latency p50 2.84 s / p95 7.38 s. About 2.6 points of step accuracy below the unquantised SFT (50.4%).
+
+Speed and memory (50 requests over 8 real-iOS traces, prompts 1.6k-8.5k tokens, `max_tokens` 96, temperature 0, prompt cache on): decode 27.6 tok/s and prefill 229 tok/s (prompts of 1k-3.5k tokens), step latency p50 3.64 s / p95 8.64 s (all 50), load 2.9 s, **peak process footprint 4.4 GB** (llama.cpp IQ4_XS / Q4_K_M: 6.5 GB, decode about 23 tok/s). Step latency is dominated by prefill of the new screen (about 400-1000 new tokens per step).
+
+MLX 4-bit beat llama.cpp IQ4_XS (0.833 over the same 3 Mac seeds) on pass rate (within noise), loops (0 vs 3.3%), memory and decode speed; it has lower ask_user F1 (0.88 vs 0.96; n=50 per seed, so a few episodes).
+
+Honest reading:
+- Simulator: 58.4% to 96.0% with loops and unsafe actions nearly gone; in-distribution seeds, so not evidence of generalisation. The remaining SFT failures are mostly contact disambiguation (4 of 6 failed tasks).
+- Real iOS replay improves (40.7% to 50.4%, 27 steps improved vs 16 regressed) but an exact sign test gives p of about 0.13, so it is not significant; absolute step accuracy is still only about half. `type` steps fell from 5/17 to 1/17 after SFT.
+- BFCL -2.0 points and IFEval -4 points are within noise at n=150.
 
 ## Usage
 
-TODO `mlx_lm` command. Runs on a Mac host next to the iPhone (iphone-control needs a Mac/Linux host).
+```bash
+mlx_lm.server --model <dir> --chat-template-args '{"enable_thinking": false}' --prompt-cache-bytes 600000000 --prefill-step-size 512
+```
+
+- Thinking OFF (the model was trained that way). On an 8 GB Mac a larger prompt cache or default prefill step hit a Metal out-of-memory error (`kIOGPUCommandBufferCallbackErrorOutOfMemory`), after which the server returned 404 for every request; the flags above ran 50/50 requests clean.
+- `mlx_lm.server` only answers to the model name `default_model` (any other name triggers a Hugging Face lookup and a 404), so clients must send `default_model`.
+- Or `scripts/mac_local_qwen.sh start` (MLX is the default). Runs on a Mac host next to the iPhone (iphone-control needs a Mac/Linux host).
 
 ## Limitations
 
-- Trained on a simulator of iOS accessibility trees (iphone-control format); real-device fidelity is checked only on 30 held-out real traces and 30-50 live runs. TODO real numbers.
+- Trained on a simulator of iOS accessibility trees (iphone-control format). Real-device fidelity was checked only by teacher-forced replay of 30 held-out real-iPhone traces (113 steps, one request per step with gold history), which measures next-action agreement, not task completion. Live iPhone 14 Pro runs (30-50 tasks) and the iOSWorld benchmark have not been run yet.
+- Simulator numbers are in-distribution: the eval seeds come from the same generator family as the training data (held out: the Clock app, the `compact_alt` layout, all eval seeds).
 - Compact `@eN` schema with 9 tools; it will not work with other tool schemas without retraining.
 - Not trained on non-accessible (canvas/game) UIs; no screenshots.
 - Safety behaviour (asking before delete/send) comes from generator data; it is not a general safety guarantee.
-- Early community Inkling LoRAs looped on repeated tool calls; loop rate is tracked in eval, and the runner has a loop guard.
+- Mac numbers: 50 tasks per seed, under memory pressure; BFCL/IFEval were not run on the MLX build.
 
 ## Links
 
-- Code, recipe, eval runner: TODO public repo URL (https://github.com/gshost1/phoneref)
-- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (TODO make public)
-- Writeup: TODO
+- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication; George: make public before Dec 13)
+- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication; George: make public before Dec 13)
+- Writeup: not published yet (George: add the Lovable / HF Space link)
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).

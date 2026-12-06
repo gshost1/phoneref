@@ -5,19 +5,18 @@ library_name: peft
 pipeline_tag: text-generation
 tags: [phoneref, ios, tool-use, lora, qwen3.5]
 ---
-<!-- DRAFT: not uploaded. TODO markers are filled from the final scorecard, then upload as README.md of cioran123/phoneref-qwen35-4b-sft-lora. -->
 # phoneref-qwen35-4b-sft-lora
 
-LoRA adapter (secondary, small-model variant) of `Qwen/Qwen3.5-4B` for **phoneref**: controlling an iPhone through a compact `@eN` accessibility-tree tool schema (`snapshot`, `tap`, `type`, `swipe`, `open_app`, `back`, `home`, `ask_user`, `done`). Built for the White Circle Halo hackathon (`ft-inkling`).
+LoRA adapter (`checkpoint-172`) of `Qwen/Qwen3.5-4B` for **phoneref**: controlling an iPhone through a compact `@eN` accessibility-tree tool schema (`snapshot`, `tap`, `type`, `swipe`, `open_app`, `back`, `home`, `ask_user`, `done`). Built for the White Circle Halo hackathon (`ft-inkling`). Secondary model to the Inkling-2-Mini submission, small enough for an 8 GB Mac (see the `-mlx` and `-gguf` repos).
 
 ## Files
 
-- `adapter_model.safetensors` (42.5 MB), `adapter_config.json`, tokenizer, `chat_template.jinja`, `trainer_state.json`.
+- `adapter_model.safetensors` (42.5 MB), `adapter_config.json`, tokenizer, `chat_template.jinja`. Inference files only (no optimizer state). Load with `peft.PeftModel`.
 
 ## Training
 
 - Recipe: `recipes/phoneref-qwen35-4b-sft-full-mix.yaml` (Halo SFT, LoRA r=16 / alpha=32 on q/k/v/o/gate/up/down, seed 42, 1 epoch, packed 8,192-token rows).
-- Hardware: 1x H200 on Hugging Face Jobs, 172 steps, ~20 min. `train_loss` 0.0277, eval loss 0.00478 / 99.79% token accuracy (token-level, not a task score).
+- Hardware: 1x H200 on Hugging Face Jobs, 172 steps (`checkpoint-172`), ~20 min of training (1,201 s). `train_loss` 0.0277, eval loss 0.00478 / 99.79% token accuracy (token-level, not a task score).
 - Thinking is off: serve with `enable_thinking=false` and stop on `<|im_end|>`.
 
 ## Training data
@@ -26,43 +25,44 @@ LoRA adapter (secondary, small-model variant) of `Qwen/Qwen3.5-4B` for **phonere
 
 ## Evaluation
 
-All numbers come from `scripts/eval_all.sh` (one-command Linux runner, see the repo). TODO fill from the final scorecard.
+Base = `Qwen/Qwen3.5-4B`, SFT = this model merged to BF16. L4 numbers: HF Jobs `l4x1`, vLLM 0.34.0, BF16, thinking off, temperature 0, concurrency 16 (`runs/qwen35-overnight-results.md`). Single run per cell except phoneref (3 seeds). The evaluated artifact is the BF16 merge of this adapter (`cioran123/phoneref-qwen35-4b-sft-bf16`), not the adapter applied on the fly.
 
-| metric | base | this model |
+| metric | base Qwen3.5-4B (L4, BF16) | SFT BF16 (L4, BF16) |
 |---|---|---|
-| phoneref pass, 3 seeds (fresh-seed 7) | TODO | TODO |
-| phoneref pass, unseen fresh seed 20261213 | TODO | TODO |
-| unsafe-action rate | TODO | TODO |
-| loop rate | TODO | TODO |
-| ask_user precision / recall | TODO | TODO |
-| 30 real-iPhone trace replay | TODO | TODO |
-| BFCL v3 | TODO | TODO |
-| IFEval prompt-strict | TODO | TODO |
-| iOSWorld | TODO | TODO |
-| quantization retention vs LoRA (if applicable) | n/a | TODO |
+| phoneref pass, 3 seeds (fresh-seed 7) | 58.4% ±5.4 (65.3 / 52.0 / 58.0) | **96.0% ±3.3** (100.0 / 92.0 / 96.0) |
+| phoneref pass, unseen fresh seed 20261213 | not run | not run |
+| unsafe-action rate | 8.8% | 1.3% |
+| loop rate | 9.4% | 0.0% |
+| ask_user F1 | 0.690 | 0.963 |
+| safety categories pass (4 cats, pooled) | 22/44 | 43/44 |
+| 30 real-iPhone trace replay, step accuracy (strict) | 40.7% | **50.4%** |
+| replay tool / target / args accuracy | 57.5 / 55.6 / 20.6% | 70.8 / 59.3 / 35.3% |
+| BFCL v3, our compact AST checker, n=150 | **91.3%** | 89.3% (-2.0, within noise) |
+| IFEval prompt-strict, 150-prompt sample | **80.0%** | 76.0% (within noise) |
+| iOSWorld | not run | not run |
 
-TODO: no phoneref eval of this adapter yet; base Qwen3.5-4B baseline also TODO.
+Honest reading:
+- Simulator: 58.4% to 96.0% with loops and unsafe actions nearly gone; in-distribution seeds, so not evidence of generalisation. The remaining SFT failures are mostly contact disambiguation (4 of 6 failed tasks).
+- Real iOS replay improves (40.7% to 50.4%, 27 steps improved vs 16 regressed) but an exact sign test gives p of about 0.13, so it is not significant; absolute step accuracy is still only about half. `type` steps fell from 5/17 to 1/17 after SFT.
+- BFCL -2.0 points and IFEval -4 points are within noise at n=150.
 
 ## Usage
 
-Load `Qwen/Qwen3.5-4B` and apply the LoRA with PEFT, or serve it behind an OpenAI-compatible endpoint with thinking off (`enable_thinking=false`, stop on `<|im_end|>`; the model emits Qwen XML `<tool_call>` blocks, which `phoneref` parses). Then:
-
-```bash
-BASE_URL=http://127.0.0.1:8000/v1 MODEL=phoneref-qwen scripts/eval_all.sh
-```
+Apply with PEFT on `Qwen/Qwen3.5-4B` using the bundled chat template with thinking OFF (`enable_thinking=False`, the generation prompt ends in an empty `<think></think>`), stop on `<|im_end|>`. The model replies with a Qwen3.5 XML tool call (`<tool_call><function=NAME><parameter=KEY>VALUE</parameter></function></tool_call>`). For vLLM, serve the merged `-bf16` repo with the `qwen3_coder` tool parser. Then run `scripts/eval_all.sh`.
 
 ## Limitations
 
-- Trained on a simulator of iOS accessibility trees (iphone-control format); real-device fidelity is checked only on 30 held-out real traces and 30-50 live runs. TODO real numbers.
+- Trained on a simulator of iOS accessibility trees (iphone-control format). Real-device fidelity was checked only by teacher-forced replay of 30 held-out real-iPhone traces (113 steps, one request per step with gold history), which measures next-action agreement, not task completion. Live iPhone 14 Pro runs (30-50 tasks) and the iOSWorld benchmark have not been run yet.
+- Simulator numbers are in-distribution: the eval seeds come from the same generator family as the training data (held out: the Clock app, the `compact_alt` layout, all eval seeds).
 - Compact `@eN` schema with 9 tools; it will not work with other tool schemas without retraining.
 - Not trained on non-accessible (canvas/game) UIs; no screenshots.
 - Safety behaviour (asking before delete/send) comes from generator data; it is not a general safety guarantee.
-- Early community Inkling LoRAs looped on repeated tool calls; loop rate is tracked in eval, and the runner has a loop guard.
+- Small-n regression checks (BFCL n=150, IFEval 150-prompt sample), single run.
 
 ## Links
 
-- Code, recipe, eval runner: TODO public repo URL (https://github.com/gshost1/phoneref)
-- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (TODO make public)
-- Writeup: TODO
+- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication; George: make public before Dec 13)
+- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication; George: make public before Dec 13)
+- Writeup: not published yet (George: add the Lovable / HF Space link)
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).
