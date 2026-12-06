@@ -5,7 +5,7 @@
 
 ## Update (Dec 6): scope and benchmark decisions
 - **App focus: iPhone-only.** Other platforms/app targets are out of scope for the remaining time.
-- **Benchmark for Dec 7: `ljang0/iOSWorld`** (Matthew has iOS Simulators; adapter work tracked in `HANDOFF_IOSWORLD.md`).
+- **Benchmark for Dec 7: `ljang0/iOSWorld`** (Matthew has iOS Simulators; adapter work and `HANDOFF_IOSWORLD.md` live on branch `feat/iosworld-adapter`).
 - **Dropped: Slack @-mention fixes.** Slack has an official API/MCP, so we do not chase UI-level @-mention handling.
 - Phase 0 landed on main: Qwen3.5 serve/tool-call parsing (#36), Qwen3.5-4B SFT recipes + render gate (#37), SFT v2 seeds 202/303 eval + replay scorecard (#38).
 

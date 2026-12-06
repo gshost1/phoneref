@@ -8,7 +8,7 @@
 
 ## Goal & Direction (Locked)
 - **Update (Dec 6):** deadline moved to **Dec 13**; **iPhone-only** app focus; **`ljang0/iOSWorld`** is the benchmark for Dec 7 (Matthew has iOS Simulators); Slack @-mention fixes dropped (official Slack API/MCP exists).
-- **Competition:** White Circle Halo competition (accepted, Dec 1–10, 22 tracks, multi-track entry allowed).
+- **Competition:** White Circle Halo competition (accepted, Dec 1–13, 22 tracks, multi-track entry allowed).
 - **Primary Tracks:** `track: "ft-inkling"` (**Thinking Machines — Best Inkling Post-Training**), **Hugging Face — Best HF Post-Training**, **Overall / AWS** (+ stackable `partner_tracks`: **Modal**, **Nebius Token Factory**, **OpenRouter**, **Lovable**, optional **Baseten** & **White Circle**).
 - **Pitch:** **"Local hands for cloud brains"** — give **Grok Bot** private, fast iPhone control via one remote Streamable HTTP MCP server (`phoneref mcp` behind a **Cloudflare Tunnel** + bearer token) exposing `iphone_do` / `iphone_reply`, backed by local **`Inkling-2-Mini` LoRA** + **`Derrors/iphone-control`**.
 - **3-Layer Architecture (Locked):**
