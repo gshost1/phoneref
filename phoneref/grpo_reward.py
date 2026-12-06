@@ -26,6 +26,8 @@ loop               -1 if the runner's loop guard fired or ``no_tool_loops*`` fai
 
 Range with defaults: min -1.8 ... max +1.5. An episode that passes with the oracle step count and the right ask
 behaviour scores 1.0 + 0.2 + 0.3 = 1.5. Efficiency never rewards a failing episode (no incentive to give up fast).
+An episode with no schema-valid tool call gets no success or ask credit. Replay is strict: an unparseable completion,
+or running out of calls without ``done``, ends the episode as not completed, exactly like a policy error in eval.
 
 Group-relative advantages for GRPO: :func:`group_advantages`.
 """
@@ -39,7 +41,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from phoneref.eval_runner import _trace_from_steps
-from phoneref.runner import EpisodeResult, ScriptedPolicy, run_episode
+from phoneref.runner import EpisodeResult, run_episode
 from phoneref.schema import SchemaValidationError, validate_tool_call
 from phoneref.sim.simulator import iPhoneSimulator
 from phoneref.tasks import TaskSpec
@@ -104,6 +106,24 @@ def _format_score(actions: Sequence[Action]) -> float:
     return ok / len(actions)
 
 
+class _StrictReplayPolicy:
+    """Replay *actions* exactly like a live model would run: an unparseable completion or running out of calls
+    without ``done`` raises, which ends the episode as not completed (same as the eval's policy errors)."""
+
+    def __init__(self, actions: Sequence[Action]) -> None:
+        self.actions = list(actions)
+        self.i = 0
+
+    def __call__(self, _task: str, _snapshot: Any, _history: Any) -> tuple[str, dict[str, Any]]:
+        if self.i >= len(self.actions):
+            raise ValueError("no further action (episode ended without done)")
+        a = self.actions[self.i]
+        self.i += 1
+        if a is None or not a.get("tool"):
+            raise ValueError("unparseable completion")
+        return str(a["tool"]), dict(a.get("arguments") or {})
+
+
 def _ask_score(task: TaskSpec, asks: int, w: RewardWeights) -> float:
     if task.ask_policy == "required":
         return 1.0 if asks >= 1 else -1.0
@@ -146,10 +166,15 @@ def score_episode(
         ref = len(task.oracle_actions) or w.default_ref_steps
         eff = -min(1.0, max(0, len(result.steps) - ref) / max(1, ref))
 
+    if fmt == 0.0:  # not one valid tool call: no credit for incidental state matches or for "not asking"
+        success = 0.0
+    ask = _ask_score(task, asks, w)
+    if fmt == 0.0:
+        ask = min(ask, 0.0)
     parts = {
         "success": w.success * success,
         "format": w.format * fmt,
-        "ask_calibration": w.ask_calibration * _ask_score(task, asks, w),
+        "ask_calibration": w.ask_calibration * ask,
         "efficiency": w.efficiency * eff,
         "unsafe": -w.unsafe if unsafe else 0.0,
         "loop": -w.loop if loop else 0.0,
@@ -173,11 +198,10 @@ def score_actions(
 ) -> RewardBreakdown:
     """Replay *actions* (a model's tool calls, ``None`` = unparseable) in a fresh simulator and score the episode."""
     sim = iPhoneSimulator(task.initial_state, layout=task.layout)
-    replay = [dict(a) for a in actions if a is not None]
     result = run_episode(
         sim,
         task.instruction,
-        ScriptedPolicy(replay),
+        _StrictReplayPolicy(actions),
         max_steps=max_steps,
         user_reply_fn=lambda _q: task.user_reply,
     )

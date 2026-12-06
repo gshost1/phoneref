@@ -22,11 +22,11 @@ finetune:
     base_model: "thinkingmachines/Inkling-2-Mini"
     # Run: phoneref-sft-full-mix-20261204-073844-v2/checkpoint-173 (173 steps, 1h13m, 1x H200, Modal)
   recipe: "recipes/phoneref-sft-full-mix.yaml"   # Halo SFT, LoRA r16/alpha32, seed 42, data_seed 42
+  # Run inside the Halo image public.ecr.aws/whitecircle/halo:hopper-1.3.0 with data at data/phoneref/train-mix.jsonl.
+  # We launched it through `modal run scripts/modal_halo.py::train --recipe phoneref-sft-full-mix`.
   command: >-
     CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
     python scripts/training/sft.py recipes/phoneref-sft-full-mix.yaml
-    # inside the Halo image public.ecr.aws/whitecircle/halo:hopper-1.3.0, data at data/phoneref/train-mix.jsonl;
-    # we ran it through `modal run scripts/modal_halo.py::train --recipe phoneref-sft-full-mix`
   dataset: "https://huggingface.co/datasets/gshost1/phoneref-ios-sft"   # v2 @ fb3407a9; TODO make public; TODO maybe move to cioran123/ org
   dataset_code: "https://github.com/gshost1/phoneref"                   # TODO public repo URL; generator: phoneref/generator.py, export: phoneref/halo_export.py
   generated_with:

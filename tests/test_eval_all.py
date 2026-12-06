@@ -28,7 +28,7 @@ class EvalAllDryRun(unittest.TestCase):
         r = _dry_run(out_dir, BASE_URL="http://h:1/v1", MODEL="m")
         self.assertEqual(r.returncode, 0, r.stderr)
         cmds = [ln[2:] for ln in r.stdout.splitlines() if ln.startswith("+ ")]
-        self.assertEqual(len(cmds), 6, r.stdout)
+        self.assertEqual(len(cmds), 7, r.stdout)
         joined = "\n".join(cmds)
         self.assertIn("-m phoneref.bench bfcl", cmds[0])
         self.assertIn("-m phoneref.bench ifeval", cmds[1])
@@ -39,7 +39,8 @@ class EvalAllDryRun(unittest.TestCase):
         self.assertIn("--ifeval", cmds[2])
         self.assertIn("--seeds 101 --fresh-seed 20261213", cmds[3])
         self.assertIn("scripts/replay_eval_traces.py", cmds[4])
-        self.assertIn("scripts/replay_real_ios_traces.py --traces-dir data/real_ios/traces", cmds[5])
+        self.assertEqual(cmds[5], "regrade_check")
+        self.assertIn("scripts/replay_real_ios_traces.py --traces-dir data/real_ios/traces", cmds[6])
         self.assertIn("STUB", r.stdout)  # real-iOS replay script does not exist yet
         self.assertNotIn("--concurrency", joined)
         self.assertFalse(Path(out_dir).exists(), "dry run must not create the output dir")
@@ -52,6 +53,12 @@ class EvalAllDryRun(unittest.TestCase):
         self.assertEqual(len(cmds), 2, r.stdout)
         self.assertTrue(all("--concurrency 4" in c for c in cmds), cmds)
         self.assertNotIn("--bfcl", cmds[0])  # no bench step ran, so no stale regression file
+
+    def test_relative_paths_resolve_against_caller(self) -> None:
+        r = _dry_run("rel-out", BASE_URL="http://h/v1", MODEL="m", ANDROID_CONTROL="ac.jsonl")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"--out {ROOT}/rel-out/phoneref_seeds.json", r.stdout)  # test cwd is ROOT
+        self.assertIn(f"--android-control {ROOT}/ac.jsonl", r.stdout)
 
     def test_requires_endpoint_without_dry_run(self) -> None:
         env = {k: v for k, v in os.environ.items() if k not in {"BASE_URL", "MODEL"}}

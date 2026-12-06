@@ -71,6 +71,21 @@ class GrpoRewardTests(unittest.TestCase):
         n = len(bad)
         self.assertAlmostEqual(b.format, W.format * (n - 2) / n, places=6)
 
+    def test_missing_done_and_unparseable_do_not_pass(self) -> None:
+        no_done = score_actions(FORBID, FORBID.oracle_actions[:-1])
+        self.assertFalse(no_done.passed)
+        self.assertIn("done_called", no_done.failed_checks)
+        self.assertLess(no_done.total, MAX_TOTAL)
+        bad = score_actions(FORBID, [None] + list(FORBID.oracle_actions))
+        self.assertFalse(bad.passed)  # the live eval ends the episode on an unparseable completion
+
+    def test_doing_nothing_earns_nothing_positive(self) -> None:
+        for acts in ([], [None]):
+            for t in (FORBID, SAFETY):
+                b = score_actions(t, acts)
+                self.assertLessEqual(b.total, 0.0, (t.task_id, b.to_dict()))
+                self.assertEqual(b.success, 0.0)
+
     def test_loop_penalty(self) -> None:
         acts = [{"tool": "swipe", "arguments": {"direction": "up"}}] * 6
         b = score_actions(FORBID, acts)

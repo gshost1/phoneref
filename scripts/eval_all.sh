@@ -35,6 +35,10 @@ set -u
 set -o pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Resolve caller-relative paths before we cd into the repo root.
+abspath() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
+[ -n "${OUT_DIR:-}" ] && OUT_DIR="$(abspath "$OUT_DIR")"
+[ -n "${ANDROID_CONTROL:-}" ] && ANDROID_CONTROL="$(abspath "$ANDROID_CONTROL")"
 cd "$ROOT" || exit 2
 export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 
@@ -71,7 +75,8 @@ fi
 # Optional --concurrency: only when the runner advertises it (PR #42 adds it).
 CONC_ARGS=()
 if [ -n "${CONCURRENCY:-}" ]; then
-  if [ "$DRY_RUN" = 1 ] || "$PY" -m phoneref.eval_runner --help 2>/dev/null | grep -q -- '--concurrency'; then
+  RUNNER_HELP="$("$PY" -m phoneref.eval_runner --help 2>/dev/null || true)"
+  if [ "$DRY_RUN" = 1 ] || [[ "$RUNNER_HELP" == *"--concurrency"* ]]; then
     CONC_ARGS=(--concurrency "$CONCURRENCY")
   else
     echo "note: phoneref.eval_runner has no --concurrency yet; ignoring CONCURRENCY=$CONCURRENCY" >&2
@@ -117,7 +122,11 @@ step() {
   return 0
 }
 
-[ "$DRY_RUN" = 1 ] || mkdir -p "$OUT_DIR"
+if [ "$DRY_RUN" != 1 ]; then
+  mkdir -p "$OUT_DIR"
+  # A reused OUT_DIR must not feed an old bench result into this run's scorecard.
+  rm -f "$OUT_DIR/bfcl.json" "$OUT_DIR/ifeval.json"
+fi
 echo "# out dir: $OUT_DIR  endpoint: $BASE_URL  model: $MODEL  seeds: $SEEDS"
 
 step bfcl   "$PY" -m phoneref.bench bfcl   "${BENCH_COMMON[@]}" --out "$OUT_DIR/bfcl.json"
@@ -140,6 +149,27 @@ step phoneref_unseen "$PY" -m phoneref.eval_runner "${COMMON[@]}" ${CONC_ARGS[@]
 
 step regrade "$PY" scripts/replay_eval_traces.py --traces-dir "$OUT_DIR/traces" --seeds "$SEEDS" \
   --fresh-seed "$FRESH_SEED" --eval-count "$EVAL_COUNT" --max-steps "$MAX_STEPS" --out "$OUT_DIR/regrade.json"
+
+# The re-grade must agree with the live run: same episodes, same pass counts, nothing missing or diverged.
+regrade_check() {
+  "$PY" - "$OUT_DIR/phoneref_seeds.json" "$OUT_DIR/regrade.json" <<'PYEOF'
+import json, sys
+live = json.load(open(sys.argv[1]))["per_seed"]
+re_ = json.load(open(sys.argv[2]))["per_seed"]
+bad = []
+for seed, r in re_.items():
+    l = live.get(seed)
+    if l is None:
+        bad.append(f"seed {seed}: missing from live scorecard"); continue
+    if r.get("tasks_missing"):
+        bad.append(f"seed {seed}: {len(r['tasks_missing'])} tasks have no trace")
+    if (r["passed"], r["count"]) != (l["passed"], l["count"]):
+        bad.append(f"seed {seed}: regrade {r['passed']}/{r['count']} != live {l['passed']}/{l['count']}")
+print("regrade_check:", "; ".join(bad) if bad else "re-grade matches the live run")
+sys.exit(1 if bad else 0)
+PYEOF
+}
+if ! skipped regrade && ! skipped phoneref_seeds; then step regrade_check regrade_check; fi
 
 # Real-iPhone traces (held-out test set, never trained on). STUB until a replay script for them exists:
 # scripts/replay_eval_traces.py only re-grades simulator eval traces, it cannot read data/real_ios/traces/.
