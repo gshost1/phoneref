@@ -60,5 +60,24 @@ class EvalAllDryRun(unittest.TestCase):
         self.assertIn("BASE_URL and MODEL are required", r.stderr)
 
 
+class SubmissionDraft(unittest.TestCase):
+    def test_submission_yaml_has_required_fields(self) -> None:
+        yaml = __import__("pytest").importorskip("yaml")
+        d = yaml.safe_load((ROOT / "competition" / "submission.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(d["track"], "ft-inkling")
+        self.assertIn("partner_tracks", d)
+        for key in ("checkpoint", "recipe", "command", "dataset", "dataset_code", "generated_with",
+                    "eval_command", "eval_data", "post"):
+            self.assertIn(key, d["finetune"], key)
+        self.assertIn("writeup", d)
+        self.assertIs(d["final_review"], False)  # flipped by hand on the last pushed commit
+        self.assertTrue((ROOT / d["finetune"]["recipe"]).is_file())
+        self.assertIn("eval_all.sh", d["finetune"]["eval_command"])
+
+    def test_submission_md_has_platforms_section(self) -> None:
+        text = (ROOT / "SUBMISSION.md").read_text(encoding="utf-8")
+        self.assertIn("## Platforms used", text)
+
+
 if __name__ == "__main__":
     unittest.main()
