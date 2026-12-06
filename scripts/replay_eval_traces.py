@@ -37,6 +37,7 @@ def main() -> int:
 
     root = Path(args.traces_dir)
     per_seed: dict[str, dict] = {}
+    replay_warnings: list[str] = []
     missing: dict[str, list[str]] = {}
     for seed in [int(s) for s in args.seeds.split(",") if s.strip()]:
         tasks = load_eval_tasks(fresh_seed=args.fresh_seed + seed, eval_count=args.eval_count)
@@ -54,7 +55,9 @@ def main() -> int:
             steps = files[task.task_id]
 
             def policy(_instr, _snap, history):
-                rec = steps[len(history)]  # IndexError => recorded episode had ended; never reached on a faithful replay
+                if len(history) >= len(steps):  # recorded episode had ended; never reached on a faithful replay
+                    replay_warnings.append(f"seed {seed} {task.task_id}: trace exhausted at step {len(history)}")
+                rec = steps[len(history)]
                 if not rec.get("tool"):
                     raise ValueError(rec.get("error") or "policy error")
                 return rec["tool"], dict(rec.get("arguments") or {})
@@ -64,6 +67,8 @@ def main() -> int:
         per_seed[str(seed)] = evaluate_tasks(done, builder, seed=seed, max_steps=args.max_steps)
         per_seed[str(seed)]["tasks_total"] = len(tasks)
         per_seed[str(seed)]["tasks_missing"] = missing[str(seed)]
+    for w in replay_warnings:
+        print("WARNING (replay diverged from trace, episode counts as failed):", w)
     out = {"seeds": sorted(int(s) for s in per_seed), "per_seed": per_seed, "note": "offline replay of saved traces"}
     Path(args.out).write_text(json.dumps(out, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
     for s, d in per_seed.items():
