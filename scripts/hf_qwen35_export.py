@@ -248,6 +248,23 @@ def cmd_merge(args: argparse.Namespace) -> int:
     return 0
 
 
+def parse_tool_arguments(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The Qwen3.5 template iterates `arguments.items()`, so JSON-string arguments (as stored in the rows) become dicts."""
+    out = []
+    for m in messages:
+        calls = m.get("tool_calls")
+        if calls:
+            fixed = []
+            for c in calls:
+                fn = dict(c.get("function", {}))
+                if isinstance(fn.get("arguments"), str):
+                    fn["arguments"] = json.loads(fn["arguments"] or "{}")
+                fixed.append({**c, "function": fn})
+            m = {**m, "tool_calls": fixed}
+        out.append(m)
+    return out
+
+
 def cmd_calib(args: argparse.Namespace) -> int:
     """Write an imatrix calibration text: rendered PhoneRef train rows (tool schema + UI tree + tool calls)."""
     from transformers import AutoTokenizer
@@ -259,7 +276,9 @@ def cmd_calib(args: argparse.Namespace) -> int:
             if not line.strip():
                 continue
             row = json.loads(line)
-            parts.append(tok.apply_chat_template(row["messages"], tools=row.get("tools"), tokenize=False, enable_thinking=False))
+            # the tool schema is identical in every row: render it once, so the few imatrix chunks see varied UI trees + calls
+            tools = row.get("tools") if not parts else None
+            parts.append(tok.apply_chat_template(parse_tool_arguments(row["messages"]), tools=tools, tokenize=False, enable_thinking=False))
             if len(parts) >= args.rows:
                 break
     Path(args.out).write_text("\n".join(parts), encoding="utf-8")

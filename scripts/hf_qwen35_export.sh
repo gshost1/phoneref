@@ -117,11 +117,11 @@ gguf_stage() {
   ls -la "$GGUF"
   # IQ4_XS: imatrix from PhoneRef-rendered rows, computed on a Q8_0 copy (fast on CPU); fall back to plain IQ4_XS.
   local NOTE=""
-  if python "$PY_SCRIPT" calib --data "$TRAIN_DATA" --tokenizer "$MERGED" --out "$WORK/calib.txt" --rows 30 \
+  if python "$PY_SCRIPT" calib --data "$TRAIN_DATA" --tokenizer "$MERGED" --out "$WORK/calib.txt" --rows 40 \
      && "$Q" "$BF16" "$WORK/model-q8_0.tmp" Q8_0 "$NPROC" \
-     && timeout 480 "$IM" -m "$WORK/model-q8_0.tmp" -f "$WORK/calib.txt" -o "$WORK/imatrix.gguf" -c 512 --chunks 8 -t "$NPROC"; then
+     && timeout 600 "$IM" -m "$WORK/model-q8_0.tmp" -f "$WORK/calib.txt" -o "$WORK/imatrix.gguf" -c 512 --chunks 16 -t "$NPROC"; then
     "$Q" --imatrix "$WORK/imatrix.gguf" "$BF16" "$GGUF/$NAME-IQ4_XS.gguf" IQ4_XS "$NPROC"
-    NOTE="- IQ4_XS was quantised with an imatrix (8 chunks x 512 tokens of PhoneRef-rendered train rows).\n"
+    NOTE="- IQ4_XS was quantised with an imatrix (16 chunks x 512 tokens of PhoneRef-rendered train rows).\n"
   else
     echo "imatrix step failed or timed out; falling back to plain IQ4_XS"
     "$Q" "$BF16" "$GGUF/$NAME-IQ4_XS.gguf" IQ4_XS "$NPROC"

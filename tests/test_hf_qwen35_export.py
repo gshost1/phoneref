@@ -105,6 +105,14 @@ def test_shortest_row_picks_shortest_tool_call_row(tmp_path):
     assert exp.shortest_row(data, 10)["messages"][0]["content"] == "z" * 10
 
 
+def test_parse_tool_arguments_turns_json_strings_into_dicts():
+    msgs = [{"role": "assistant", "tool_calls": [{"function": {"name": "tap", "arguments": '{"ref": "@e1"}'}}]}, {"role": "user", "content": "x"}]
+    out = exp.parse_tool_arguments(msgs)
+    assert out[0]["tool_calls"][0]["function"]["arguments"] == {"ref": "@e1"}
+    assert msgs[0]["tool_calls"][0]["function"]["arguments"] == '{"ref": "@e1"}'  # input untouched
+    assert out[1] == msgs[1]
+
+
 def test_shell_script_is_strict_and_always_uploads_log():
     sh = SH.read_text()
     assert "set -euo pipefail" in sh
