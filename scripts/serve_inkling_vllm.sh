@@ -165,7 +165,12 @@ st_parity() {
 parity_gate() {  # numbers from a merged model that disagrees with the transformers+PEFT reference are not published
   [ "${REQUIRE_PARITY:-1}" = 1 ] || return 0
   local f="$OUT_LOCAL/parity.json"
+  if [ ! -s "$f" ] && want parity; then  # this job ran parity but it produced nothing: never fall back to another run's result
+    log "PARITY GATE: stage parity ran in this job without a parity.json; skipping v2 evals"
+    echo "skipped: parity gate (parity stage produced no result)" > "$OUT_LOCAL/PARITY_GATE_SKIPPED.txt"; return 1
+  fi
   if [ ! -s "$f" ]; then f=$(ls -t "/bucket/$BUCKET_OUT_PREFIX"/*/parity.json 2>/dev/null | head -1); fi
+  [ "$f" != "$OUT_LOCAL/parity.json" ] && [ -n "$f" ] && log "parity gate uses earlier result $f"
   if [ -n "$f" ] && python -c "import json,sys; sys.exit(0 if json.load(open('$f')).get('pass') else 1)"; then return 0; fi
   log "PARITY GATE: no passing parity.json (${f:-none}); skipping v2 evals (set REQUIRE_PARITY=0 to override)"
   echo "skipped: parity gate" > "$OUT_LOCAL/PARITY_GATE_SKIPPED.txt"; return 1
@@ -224,6 +229,7 @@ spec_metrics() {  # DSpark acceptance lines from the vLLM log, if any
 
 st_bench() {
   ensure_prompts || return 1
+  if [ "${BENCH_DSPARK_ONLY:-0}" = 1 ] && [ "$BENCH_DSPARK" != 1 ]; then log "BENCH_DSPARK_ONLY=1 with BENCH_DSPARK=0: nothing to run"; return 1; fi
   if [ "${BENCH_DSPARK_ONLY:-0}" != 1 ]; then  # BENCH_DSPARK_ONLY=1: debug a DSpark start without paying for the off pass
     ensure_server v2 off || return 1
     $HELPER bench --base-url "$BASE_URL" --model "$SERVED" --prompts "$PROMPTS" --label v2-dspark-off --out "$OUT_LOCAL/bench_dspark_off.json" || return 1

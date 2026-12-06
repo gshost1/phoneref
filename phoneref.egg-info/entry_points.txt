@@ -1,0 +1,2 @@
+[console_scripts]
+phoneref = phoneref.cli:main

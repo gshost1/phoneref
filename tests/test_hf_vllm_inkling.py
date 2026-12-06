@@ -286,3 +286,16 @@ def test_requests_pin_reasoning_effort_none():
     assert text.count("--reasoning-effort none") == 3  # bfcl + ifeval + official replay
     src = Path(mod.__file__).read_text()
     assert src.count("reasoning_effort=REASONING_EFFORT") == 2  # parity prompts + replay requests
+
+
+def test_env_cannot_override_launcher_controlled_vars():
+    for kv in ("HF_TOKEN=x", "RUN_TAG=../../x", "STAGES=all", "SRC=/x", "BUCKET_OUT_PREFIX=x"):
+        with pytest.raises(SystemExit):
+            mod.build_job_command(stages=["bench"], extra_env=[kv])
+    mod.build_job_command(stages=["bench"], extra_env=["BFCL_LIMIT=200", "CUDA_LAUNCH_BLOCKING=1"])
+
+
+def test_parity_gate_has_no_stale_fallback_when_parity_ran():
+    text = SH.read_text()
+    assert "never fall back to another run's result" in text
+    assert "nothing to run" in text  # BENCH_DSPARK_ONLY with BENCH_DSPARK=0 is an error, not a green no-op

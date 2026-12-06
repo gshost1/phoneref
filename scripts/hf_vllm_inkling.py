@@ -65,6 +65,8 @@ SERVED_NAME = "phoneref"
 REASONING_EFFORT = "none"  # SFT rows and eval_runner pin it; vLLM's template otherwise defaults to 0.9 (thinking)
 HF = ["uvx", "--from", "huggingface_hub", "hf"]
 
+# set by the launcher itself (or a secret); never overridable through --env
+RESERVED_ENV = frozenset({"HF_TOKEN", "STAGES", "RUN_TAG", "SRC", "BUCKET_OUT_PREFIX", "EVAL_PARTS", "EVAL_PARTS_V2", "EVAL_CONCURRENCY", "BENCH_DSPARK"})
 STAGES = ("lora-upload", "merge", "merged-upload", "parity-ref", "parity", "eval-v2", "ablate", "bench", "eval-base", "gguf")
 EVAL_PARTS = ("seeds", "replay", "bfcl", "ifeval")
 
@@ -150,6 +152,8 @@ def build_job_command(
         "-v", f"hf://buckets/{BUCKET}:/bucket",
     ]
     for kv in extra_env:
+        if kv.split("=", 1)[0] in RESERVED_ENV:
+            raise SystemExit(f"--env cannot set {kv.split('=', 1)[0]}: the launcher controls it")
         if not re.fullmatch(r"[A-Z_][A-Z0-9_]*=[A-Za-z0-9._,:/+-]*", kv):
             raise SystemExit(f"--env must be KEY=VALUE with safe characters, got {kv!r}")
         cmd[cmd.index("-v"):cmd.index("-v")] = ["-e", kv]
