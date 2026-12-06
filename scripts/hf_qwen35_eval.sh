@@ -49,7 +49,10 @@ stop_server() { if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null; wa
 sync_out() {  # EXIT trap: scorecards and logs must reach the bucket even on failure or timeout
   stop_server 2>/dev/null
   [ -n "$SYNC_LOOP" ] && kill "$SYNC_LOOP" 2>/dev/null
+  [ -f "$OUT_LOCAL/stages.tsv" ] && [ ! -f "$OUT_LOCAL/scorecard.json" ] && \
+    $HELPER summarize --dir "$OUT_LOCAL" --variant "$VARIANT" --out "$OUT_LOCAL/scorecard.json" >/dev/null 2>&1
   [ -d "$OUT_LOCAL" ] && cp -rf "$OUT_LOCAL"/. "$OUT_BUCKET"/ 2>/dev/null
+  [ -f "$OUT_BUCKET/job.log" ] || echo "[sync_out] WARNING: nothing reached $OUT_BUCKET (bucket mount problem?)" >&2
   echo "[sync_out] $(date -u +%FT%TZ) -> $OUT_BUCKET"; ls "$OUT_BUCKET" 2>/dev/null | head -40
 }
 trap sync_out EXIT
@@ -105,7 +108,7 @@ start_server() {
 stage_run() {  # name function
   local name=$1; shift; local t0=$SECONDS
   log "=== part $name start"
-  "$@"; local rc=$?
+  "$@" & wait $!; local rc=$?  # background+wait so the SIGTERM trap fires while a stage runs
   log "=== part $name rc=$rc ($((SECONDS - t0))s)"
   printf '%s\t%s\t%s\n' "$name" "$rc" "$((SECONDS - t0))" >> "$OUT_LOCAL/stages.tsv"
   [ $rc -ne 0 ] && FAILED+=("$name")

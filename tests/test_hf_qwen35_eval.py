@@ -152,6 +152,36 @@ def test_run_bench_with_fake_stream():
     assert len(calls) == 2 + 6 + 6 and set(calls) == {"m"}  # 2 warm-ups, then each level
 
 
+def test_bench_survives_failed_requests():
+    n = {"i": 0}
+
+    def stream(body):
+        n["i"] += 1
+        if n["i"] % 3 == 0:
+            raise TimeoutError("slow")
+        return {"ttft": 0.1, "total": 0.5, "completion_tokens": 5, "prompt_tokens": 10}
+
+    rep = mod.run_bench("http://x", "m", [{}, {}], concurrencies=(1,), repeats=3, stream=stream)
+    lvl = rep["by_concurrency"]["1"]
+    assert lvl["request_errors"] >= 1 and lvl["requests"] + lvl["request_errors"] == 6
+
+
+def test_run_tag_and_nan_guard():
+    for bad in (".", ".."):
+        with pytest.raises(SystemExit):
+            mod.build_job_command(variant="base", run_tag=bad)
+    with pytest.raises(SystemExit):
+        mod.build_job_command(variant="base", max_usd=float("nan"))
+
+
+def test_summarize_picks_the_log_of_the_server_that_served(tmp_path):
+    (tmp_path / "vllm-main.log").write_text("Prefix cache hit rate: 1.0%")
+    (tmp_path / "vllm-nocache.log").write_text("Prefix cache hit rate: 9.0%")
+    assert mod.summarize_run(tmp_path, "b")["vllm_log"]["prefix_cache_hit_rate_pct_last"] == 1.0
+    (tmp_path / "server.txt").write_text("vllm prefix-caching OFF (first start failed)")
+    assert mod.summarize_run(tmp_path, "b")["vllm_log"]["prefix_cache_hit_rate_pct_last"] == 9.0
+
+
 def test_log_metrics():
     text = ("INFO Avg generation throughput: 41.5 tokens/s, Prefix cache hit rate: 10.0%\n"
             "INFO Avg generation throughput: 180.2 tokens/s, Running: 8 reqs, Prefix cache hit rate: 72.5%\n")
@@ -215,7 +245,7 @@ def test_fake_server_answers_tool_and_stream_requests():
 def test_shell_syntax_and_guards():
     assert subprocess.run(["bash", "-n", str(SH)], capture_output=True).returncode == 0
     text = SH.read_text()
-    assert "trap sync_out EXIT" in text
+    assert "trap sync_out EXIT" in text and "& wait $!" in text
     assert "--enable-prefix-caching" in text and "--tool-call-parser qwen3_coder" in text
     assert "hf_openai_server.py" in text  # fallback when vLLM cannot serve the model
     assert "hf upload" not in text and "HF_TOKEN=" not in text

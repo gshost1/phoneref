@@ -110,11 +110,11 @@ def build_job_command(
     if variant not in VARIANTS:
         raise SystemExit(f"unknown variant {variant!r}; valid: {', '.join(VARIANTS)}")
     cost = max_cost_usd(flavor, timeout)
-    if cost > max_usd:
+    if not cost <= max_usd:  # also rejects a NaN limit
         raise SystemExit(f"worst-case cost ${cost:.2f} ({flavor}, {timeout}) exceeds --max-usd {max_usd:.2f}; "
                          "shorten --timeout or raise --max-usd on purpose")
     tag = run_tag or variant
-    if not re.fullmatch(r"[A-Za-z0-9._+-]+", tag):
+    if not re.fullmatch(r"[A-Za-z0-9._+-]+", tag) or tag.strip(".") == "":
         raise SystemExit(f"--run-tag has unsafe characters: {tag!r}")
     cmd = [
         *hf, "jobs", "run",
@@ -268,6 +268,15 @@ def summarize_requests(rows: Sequence[dict[str, Any]], wall: float | None = None
     return out
 
 
+def _safe(fn: Any) -> Any:
+    def call(body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return fn(body)
+        except Exception as exc:  # noqa: BLE001 - one failed request must not lose the whole bench
+            return {"error": f"{type(exc).__name__}: {exc}"[:200]}
+    return call
+
+
 def run_bench(base_url: str, model: str, bodies: Sequence[dict[str, Any]], *, concurrencies: Sequence[int] = (1, 8),
               repeats: int = 2, label: str = "", stream: Any = None) -> dict[str, Any]:
     """Streaming latency/throughput on fixed prompts. Two warm-up requests first; the prefix cache stays warm on
@@ -281,8 +290,10 @@ def run_bench(base_url: str, model: str, bodies: Sequence[dict[str, Any]], *, co
         reqs = [bodies[i % len(bodies)] for i in range(max(1, len(bodies) * repeats))]
         t0 = time.perf_counter()
         with ThreadPoolExecutor(max_workers=max(1, c)) as pool:
-            rows = list(pool.map(stream, reqs))
-        report["by_concurrency"][str(c)] = summarize_requests(rows, time.perf_counter() - t0)
+            results = list(pool.map(_safe(stream), reqs))
+        rows = [r for r in results if "error" not in r]
+        report["by_concurrency"][str(c)] = dict(summarize_requests(rows, time.perf_counter() - t0),
+                                                request_errors=len(results) - len(rows))
     return report
 
 
@@ -350,14 +361,15 @@ def summarize_run(d: Path, variant: str) -> dict[str, Any]:
     bench = _read_json(d / "bench.json")
     if bench:
         out["bench"] = bench.get("by_concurrency")
-    for f in sorted(d.glob("vllm*.log")):
-        out["vllm_log"] = log_metrics(f.read_text(errors="replace"))
-        break
     for fname, key in (("server.txt", "server"), ("gpu.txt", "gpu"), ("vllm_version.txt", "vllm_version")):
         try:
             out[key] = (d / fname).read_text().strip().splitlines()[-1]
         except (OSError, IndexError):
             pass
+    # the server that actually served is the one named in server.txt ("... prefix-caching on" -> main, "OFF" -> nocache)
+    logs = sorted(d.glob("vllm-*.log"), key=lambda f: f.name != ("vllm-nocache.log" if "OFF" in out.get("server", "") else "vllm-main.log"))
+    if logs:
+        out["vllm_log"] = log_metrics(logs[0].read_text(errors="replace"))
     try:
         out["stages"] = {ln.split("\t")[0]: {"rc": int(ln.split("\t")[1]), "secs": int(ln.split("\t")[2])}
                          for ln in (d / "stages.tsv").read_text().splitlines() if ln.count("\t") == 2}
