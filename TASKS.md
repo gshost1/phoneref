@@ -9,6 +9,23 @@
 - **Dropped: Slack @-mention fixes.** Slack has an official API/MCP, so we do not chase UI-level @-mention handling.
 - Phase 0 landed on main: Qwen3.5 serve/tool-call parsing (#36), Qwen3.5-4B SFT recipes + render gate (#37), SFT v2 seeds 202/303 eval + replay scorecard (#38).
 
+## Overnight 2026-12-06 results
+Landed on main: #36–#49; this pass adds the numbers; numbers in `runs/benchmark-scorecard-2026-12-06.md`, `runs/inkling-overnight-results.md`, `runs/qwen35-overnight-results.md`, `runs/mac-local-qwen-results.md`, `runs/failure-forensics-2026-12-06.md`.
+- [x] Inkling-2-Mini v2 NVFP4 (vLLM, RTX PRO 6000) vs base: phoneref 98.67% vs 74.45%, unsafe 0% vs 19.5%, parity gate PASS; private HF repos `phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}` (GGUF 22.9 GB, CPU smoke only)
+- [x] Qwen3.5-4B SFT vs base (L4 vLLM): phoneref 96.0% vs 58.4%; private repos `phoneref-qwen35-4b-sft-{lora,bf16,gguf,mlx}`
+- [x] Real-iOS trace replay scorer (30 traces / 113 steps, `scripts/replay_real_ios_traces.py`) wired into `eval_all.sh`
+- [x] Mac zero-cloud launcher (`scripts/mac_local_qwen.sh`): MLX 4-bit on MBA M2 8 GB, decode 27.6 tok/s, peak 4.4 GB, step p50 3.64 s / p95 8.64 s, 3-seed pass 0.860 (49/50/50 tasks, concurrency 1, not strictly comparable), real-iOS replay step 47.8%
+- [x] 5-way scorecard + charts (Mac column filled), failure forensics, submission drafts (`competition/`, `SUBMISSION.md`) and 7 model cards filled with real numbers; cards uploaded as README.md to the existing private HF repos (no new repos, visibility unchanged)
+- Open follow-ups:
+  - [ ] Verify iOSWorld V1–V5 assumptions with Matthew (`HANDOFF_IOSWORLD.md`), then run the iOSWorld eval
+  - [ ] `then: "elements"` (iphone-control) is unverified on real hardware
+  - [ ] **Inkling v2 regressions:** BFCL 78.0% vs 87.2% base (n=600), IFEval prompt-strict 68% vs 73% (n=100), strict real-iOS replay step 61.1% vs 66.4% (type/args errors). Decide: more general-tool-use mix, a replay-aware data fix (see failure-forensics §5), or disclose as is
+  - [ ] `mlx_lm.server` only serves the model name `default_model` (clients must send it); fine for the launcher, a quirk for any generic client
+  - [ ] Halo template fields: partner-track slugs, whether Hugging Face is a partner slug, Baseten/White Circle, `final_review` (all marked "George: verify against Halo template" in `competition/submission.yaml`)
+  - [ ] Make code repo and dataset public (and decide dataset org), add per-category dataset counts to the dataset card, Lovable writeup + link, X post, real-iPhone videos
+  - [ ] Unseen fresh seed 20261213 and AndroidControl external eval were not run; live iPhone 14 Pro runs (30-50 tasks) not done
+  - [ ] `scripts/make_scorecard_charts.py` latency chart title still says "Mac pending" (hard-coded; scorecard data now has the Mac column)
+
 ## Day 1–2: Unblock Halo, Credits & Real iPhone Capture (Dec 1–2)
 - [x] **(George)** Redeem Mistral $100 + 2 months Vibe before **Dec 3** (done Dec 1)
 - [x] **(George)** Partner credits received except Modal and Brev (Dec 2). Nebius and Baseten are model-API only (no raw GPU): use them for enrichment / API inference, not training

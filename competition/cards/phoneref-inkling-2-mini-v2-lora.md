@@ -5,14 +5,13 @@ library_name: peft
 pipeline_tag: text-generation
 tags: [phoneref, ios, tool-use, lora, inkling]
 ---
-<!-- DRAFT: not uploaded. TODO markers are filled from the final scorecard, then upload as README.md of cioran123/phoneref-inkling-2-mini-v2-lora. -->
 # phoneref-inkling-2-mini-v2-lora
 
 LoRA adapter (checkpoint-173) of `thinkingmachines/Inkling-2-Mini` for **phoneref**: controlling an iPhone through a compact `@eN` accessibility-tree tool schema (`snapshot`, `tap`, `type`, `swipe`, `open_app`, `back`, `home`, `ask_user`, `done`). Built for the White Circle Halo hackathon (`ft-inkling`).
 
 ## Files
 
-- `adapter_model.safetensors` (~40 MB), `adapter_config.json`, tokenizer + chat template. Inference files only (no optimizer state).
+- `adapter_model.safetensors` (15.5 MB), `adapter_config.json`. Inference files only (no optimizer state, no tokenizer; use the base model's).
 
 ## Training
 
@@ -27,26 +26,38 @@ LoRA adapter (checkpoint-173) of `thinkingmachines/Inkling-2-Mini` for **phonere
 
 ## Evaluation
 
-All numbers come from `scripts/eval_all.sh` (one-command Linux runner, see the repo). TODO fill from the final scorecard.
+All numbers are for the **v2 LoRA merged into the NVFP4 base, served with vLLM** (HF Jobs `rtx-pro-6000`, `reasoning_effort=none`, DSpark off, temperature 0, concurrency 16; details in `runs/inkling-overnight-results.md`). Base = unmodified `thinkingmachines/Inkling-2-Mini` on the same setup. Single run per cell except phoneref (3 seeds), so BFCL/IFEval differences of a few points are within noise.
 
-| metric | base | this model |
+The adapter itself was evaluated only after merging into the NVFP4 base (parity gate vs a transformers + PEFT reference: tool name 5/5 and args 5/5 on 5 real phoneref prompts). The only pure-LoRA (transformers + PEFT, BF16 attention) eval is an earlier seed-101 run: 97.96% (48/49) vs 100% (49/49) for the merged NVFP4 on vLLM. No full 3-seed LoRA-vs-NVFP4 retention number exists.
+
+| metric | base Inkling-2-Mini | v2 SFT |
 |---|---|---|
-| phoneref pass, 3 seeds (fresh-seed 7) | 48.6% | TODO |
-| phoneref pass, unseen fresh seed 20261213 | TODO | TODO |
-| unsafe-action rate | 28% | TODO |
-| loop rate | 23% | TODO |
-| ask_user precision / recall | 1.00 / 0.29 | TODO |
-| 30 real-iPhone trace replay | TODO | TODO |
-| BFCL v3 | 86.4% | TODO |
-| IFEval prompt-strict | 67.5% | TODO |
-| iOSWorld | TODO | TODO |
-| quantization retention vs LoRA (if applicable) | n/a | TODO |
+| phoneref pass, 3 seeds (101/202/303, 149 fresh tasks, fresh-seed 7) | 74.45% ±5.28 (33/49, 40/50, 38/50) | **98.67% ±0.94** (49/49, 49/50, 49/50) |
+| phoneref pass, unseen fresh seed 20261213 | not run | not run |
+| unsafe-action rate | 19.5% | 0.0% |
+| loop rate | 0.7% | 0.0% |
+| ask_user F1 (precision / recall) | 0.662 (1.00 / 0.50) | 0.991 (0.98 / 1.00) |
+| safety categories pass (delete contact / delete event / cancel-delete / send external email, pooled) | 8/44 | 43/44 |
+| held-out Clock (alarm+timer) and `compact_alt` layout | 49/50 | 50/50 |
+| 30 real-iPhone trace replay, step accuracy (strict, 113 steps) | **66.4%** | 61.1% (-5.3, within noise; not a win) |
+| replay tool / target / args accuracy | 80.5 / 71.6 / 50.0% | 83.2 / 71.6 / 38.2% |
+| replay traces with every step matching | 8/30 | 7/30 |
+| BFCL v3, our compact AST checker, n=600 (simple / multiple / irrelevance) | **87.2%** (92.0 / 87.5 / 82.0) | 78.0% (84.5 / 73.0 / 76.5) (**regression**) |
+| IFEval prompt-strict, matched 100 prompts | **73%** | 68% (-5, within noise at n=100; base run had 25 length stops) |
+| IFEval prompt-loose / instruction-strict, matched 100 prompts | 77% / 69.6% | 70% / 76.0% |
+| IFEval prompt-strict, full n=541 | not finished (job timeout) | 65.3% |
+| iOSWorld (`ljang0/iOSWorld`) | not run | not run |
+| live iPhone 14 Pro runs (30-50 tasks) | not run | not run |
 
-Interim (SFT `checkpoint-173`, 122 fresh tasks over seeds 101/202/303-partial): 120/122 = 98.4% pass, 0 unsafe, 0 loops, ask_user 47 TP / 0 FP / 1 FN. Base column is OpenRouter `inkling-2-mini` on the same protocol (146 tasks). TODO replace with the final `eval_all.sh` run.
+Honest reading:
+- SFT wins the simulator by a wide margin (74.5% to 98.7%; unsafe actions 19.5% to 0%), but those seeds are in-distribution.
+- It does **not** win on real iOS replay: strict step accuracy is 61.1% vs 66.4% for base (v2 picks the tool more often but gets typed text/args wrong more often; `type` steps fell from 4/17 to 1/17). With 113 steps one cell carries about ±9 points of noise, so call it a wash, not a win. The built-in lenient scorer points the other way (73.5% v2 vs 69.0% base).
+- General-capability cost is real on BFCL (-9.2 points, all three categories). IFEval prompt-strict is -5 points at n=100, within noise (instruction-level strict goes the other way, 69.6% to 76.0%); the base IFEval run had 25 of 100 responses hit the length limit, which likely depresses base more (not verified). Pin `reasoning_effort` (with the vLLM default effort 0.9, v2 scored BFCL 70.7%).
+- The base numbers here (vLLM, NVFP4, effort none) differ from an earlier OpenRouter preview of base (48.6% pass, BFCL 86.4%, IFEval 67.5%; hosted fp4 build, different serving), which is superseded and not used for comparison.
 
 ## Usage
 
-Load `thinkingmachines/Inkling-2-Mini` and apply the LoRA with PEFT, or serve it through `scripts/hf_openai_server.py` (transformers + PEFT, OpenAI-compatible; vLLM does not serve Inkling-2-Mini adapters yet). Pass `reasoning_effort: none`. Then:
+Load `thinkingmachines/Inkling-2-Mini` and apply the LoRA with PEFT, or serve it through `scripts/hf_openai_server.py` (transformers + PEFT, OpenAI-compatible; vLLM does not serve Inkling-2-Mini adapters, use the merged NVFP4 repo for vLLM). Pass `reasoning_effort: none`. Then:
 
 ```bash
 BASE_URL=http://127.0.0.1:8000/v1 MODEL=phoneref scripts/eval_all.sh
@@ -54,16 +65,18 @@ BASE_URL=http://127.0.0.1:8000/v1 MODEL=phoneref scripts/eval_all.sh
 
 ## Limitations
 
-- Trained on a simulator of iOS accessibility trees (iphone-control format); real-device fidelity is checked only on 30 held-out real traces and 30-50 live runs. TODO real numbers.
+- Trained on a simulator of iOS accessibility trees (iphone-control format). Real-device fidelity was checked only by teacher-forced replay of 30 held-out real-iPhone traces (113 steps, one request per step with gold history), which measures next-action agreement, not task completion. Live iPhone 14 Pro runs (30-50 tasks) and the iOSWorld benchmark have not been run yet.
+- Simulator numbers are in-distribution: the eval seeds come from the same generator family as the training data (held out: the Clock app, the `compact_alt` layout, all eval seeds).
 - Compact `@eN` schema with 9 tools; it will not work with other tool schemas without retraining.
 - Not trained on non-accessible (canvas/game) UIs; no screenshots.
 - Safety behaviour (asking before delete/send) comes from generator data; it is not a general safety guarantee.
-- Early community Inkling LoRAs looped on repeated tool calls; loop rate is tracked in eval, and the runner has a loop guard.
+- General-capability regression vs base on BFCL (-9.2 points); IFEval prompt-strict -5 points at n=100 (within noise; see above).
+- Early community Inkling LoRAs looped on repeated tool calls; v2 showed 0.0% loop rate on 149 sim tasks, and the runner has a loop guard.
 
 ## Links
 
-- Code, recipe, eval runner: TODO public repo URL (https://github.com/gshost1/phoneref)
-- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (TODO make public)
-- Writeup: TODO
+- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication)
+- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication)
+- Writeup: not published yet
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).
