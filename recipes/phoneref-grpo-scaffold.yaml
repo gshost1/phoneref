@@ -1,0 +1,50 @@
+# SCAFFOLD ONLY: offline GRPO for phoneref on Inkling-2-Mini. Nothing here has been run, and no job should be
+# launched from it until the SFT freeze is signed off (Dec 7) and budget is approved.
+#
+# Why offline: Inkling-2-Mini refuses adapter sync and no engine run has served Mini's adapters, so Halo's live
+# vLLM-rollout async-GRPO is out. Offline = sample N completions per prompt with our own transformers+PEFT server
+# (scripts/hf_openai_server.py), score them with phoneref/grpo_reward.py, then do the GRPO update in a separate
+# step. The key names below under `halo:` are PLACEHOLDERS: verify them against whitecircle/halo
+# agent-docs/training-methods/grpo before use. The `reward:` and `rollouts:` blocks are ours and are real.
+scaffold_only: true
+base_recipe: recipes/phoneref-sft-full-mix.yaml
+init_from: cioran123/phoneref-inkling-2-mini-v2-lora   # start from the SFT adapter, not the raw base
+
+rollouts:
+  prompts: phoneref fresh-seed train tasks (generator seeds disjoint from eval seeds 101/202/303 + fresh 7/20261213)
+  prompts_per_step: 16            # TODO tune
+  group_size: 8                   # completions per prompt for group-relative advantages
+  temperature: 1.0
+  max_steps_per_episode: 25
+  reasoning_effort: none          # as in SFT and eval
+
+reward:
+  fn: phoneref.grpo_reward:score_actions     # pure and deterministic; replays calls in the simulator and grades them
+  advantage: phoneref.grpo_reward:group_advantages
+  # Must equal RewardWeights() defaults in phoneref/grpo_reward.py (tests/test_grpo_reward.py checks it).
+  weights:
+    success: 1.0
+    partial_credit: 0.25
+    format: 0.2
+    ask_calibration: 0.3
+    efficiency: 0.2
+    unsafe: 1.0
+    loop: 0.3
+    default_ref_steps: 8
+    max_asks_optional: 2
+  # Optional, not wired: White Circle trajectory scoring as an extra safety term
+  # (agent-docs/training-methods/grpo/rewards/whitecircle.md). Needs the White Circle credit.
+
+halo:                              # PLACEHOLDER keys, see header
+  model_name_or_path: thinkingmachines/Inkling-2-Mini
+  use_peft: true
+  learning_rate: 1.0e-5
+  num_train_epochs: 1.0
+  kl_coef: 0.02                    # TODO tune
+  seed: 42
+  output_dir: checkpoints/phoneref-grpo
+
+gates:
+  - GRPO checkpoint must beat SFT v2 on eval_all.sh (3 seeds + unseen fresh seed) with unsafe = 0 and loop = 0
+  - BFCL and IFEval must not regress against SFT v2
+  - otherwise ship SFT v2 unchanged

@@ -153,3 +153,105 @@ def test_truncated_output_is_an_error_not_done():
     payload = {"choices": [{"finish_reason": "length", "message": {"content": 'type{"name":"type","args":{"te'}}]}
     with pytest.raises(ValueError):
         parse_tool_call_response(payload)
+
+
+def test_qwen_xml_tool_calls_and_schema_coercion():
+    from phoneref.chat import parse_tool_call_response, qwen_tool_calls, visible_qwen_text
+    from phoneref.schema import TOOL_SCHEMAS
+
+    raw = (
+        "<tool_call>\n"
+        "<function=type>\n"
+        "<parameter=clear>\n"
+        "True\n"
+        "</parameter>\n"
+        "<parameter=ref>\n"
+        "@e3\n"
+        "</parameter>\n"
+        "<parameter=submit>\n"
+        "False\n"
+        "</parameter>\n"
+        "<parameter=text>\n"
+        "@Matthew \n"
+        "123456\n"
+        "</parameter>\n"
+        "</function>\n"
+        "</tool_call><|im_end|>"
+    )
+    assert qwen_tool_calls(raw, TOOL_SCHEMAS) == [
+        ("type", {"clear": True, "ref": "@e3", "submit": False, "text": "@Matthew \n123456"})
+    ]
+    assert visible_qwen_text(raw) == ""
+    payload = {"choices": [{"message": {"role": "assistant", "content": raw}}]}
+    assert parse_tool_call_response(payload) == (
+        "type",
+        {"ref": "@e3", "text": "@Matthew \n123456", "clear": True, "submit": False},
+    )
+
+
+def test_qwen_xml_empty_args_thinking_and_bfcl_types():
+    from phoneref.chat import qwen_tool_calls, visible_qwen_text
+
+    # Empty-arg tool
+    raw_back = "<tool_call>\n<function=back>\n</function>\n</tool_call><|im_end|>"
+    assert qwen_tool_calls(raw_back) == [("back", {})]
+    assert visible_qwen_text(raw_back) == ""
+
+    # Thinking-on output (prompt ended with <think>\n so only </think> appears) + fake call inside thinking
+    raw_think = (
+        "Maybe <tool_call><function=home></function></tool_call>?\n</think>\n\n"
+        "Done checking.<|im_end|>"
+    )
+    assert qwen_tool_calls(raw_think) == []
+    assert visible_qwen_text(raw_think) == "Done checking."
+
+    # Unclosed <think> never leaks
+    assert visible_qwen_text("<think>\ncut off mid thought") == ""
+
+    # BFCL-style int, float, array, object, string-number preservation, and multiple parallel calls
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "calc",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "n": {"type": "integer"},
+                        "ratio": {"type": "number"},
+                        "items": {"type": "array"},
+                        "meta": {"type": "object"},
+                        "code": {"type": "string"},
+                        "flag": {"type": "boolean"},
+                    },
+                },
+            },
+        }
+    ]
+    raw_multi = (
+        "<tool_call>\n<function=calc>\n"
+        "<parameter=n>\n42\n</parameter>\n"
+        "<parameter=ratio>\n0.25\n</parameter>\n"
+        "<parameter=items>\n[1, 2, 3]\n</parameter>\n"
+        '<parameter=meta>\n{"k": true}\n</parameter>\n'
+        "<parameter=code>\n007\n</parameter>\n"
+        "<parameter=flag>\nTrue\n</parameter>\n"
+        "</function>\n</tool_call>\n"
+        "<tool_call>\n<function=calc>\n<parameter=n>\n7\n</parameter>\n</function>\n</tool_call><|im_end|>"
+    )
+    calls = qwen_tool_calls(raw_multi, tools)
+    assert calls == [
+        ("calc", {"n": 42, "ratio": 0.25, "items": [1, 2, 3], "meta": {"k": True}, "code": "007", "flag": True}),
+        ("calc", {"n": 7}),
+    ]
+    assert type(calls[0][1]["n"]) is int
+    assert type(calls[0][1]["ratio"]) is float
+    assert type(calls[0][1]["flag"]) is bool
+    assert type(calls[0][1]["code"]) is str
+
+
+def test_qwen_xml_malformed_call_not_dropped():
+    from phoneref.chat import qwen_tool_calls
+
+    raw = "<tool_call>\nnot valid xml or json\n</tool_call><|im_end|>"
+    assert qwen_tool_calls(raw) == [("", "not valid xml or json")]

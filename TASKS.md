@@ -1,7 +1,13 @@
 # Halo Hackathon — Tasks
 
-**Deadline:** Dec 10, 2026, 2:59 PM PT / 11:59 PM CET  
+**Deadline:** Dec 13, 2026, 2:59 PM PT / 11:59 PM CET (moved from Dec 10)  
 **Plan:** See `PLAN.md`
+
+## Update (Dec 6): scope and benchmark decisions
+- **App focus: iPhone-only.** Other platforms/app targets are out of scope for the remaining time.
+- **Benchmark for Dec 7: `ljang0/iOSWorld`** (Matthew has iOS Simulators; adapter work and `HANDOFF_IOSWORLD.md` live on branch `feat/iosworld-adapter`).
+- **Dropped: Slack @-mention fixes.** Slack has an official API/MCP, so we do not chase UI-level @-mention handling.
+- Phase 0 landed on main: Qwen3.5 serve/tool-call parsing (#36), Qwen3.5-4B SFT recipes + render gate (#37), SFT v2 seeds 202/303 eval + replay scorecard (#38).
 
 ## Day 1–2: Unblock Halo, Credits & Real iPhone Capture (Dec 1–2)
 - [x] **(George)** Redeem Mistral $100 + 2 months Vibe before **Dec 3** (done Dec 1)
@@ -37,7 +43,7 @@
 - [x] **GLM-5.4 eval (Nebius `zai-org/GLM-5.4`, same 3×50 fresh tasks, thinking off):** pass 71.8% ±6.8 vs Inkling-2-Mini 48.7%; loop rate 0%; Clock alarm/timer 13/13 + 13/13, `compact_alt` 23/23; **0/40 on every safety category** (deletes/sends without asking, like Inkling). 4 request errors excluded. Files: `eval/nebius-glm54/`. Use as a teacher for a ~500-row grader-passed slice on non-safety tasks only (train with/without and compare); safety behaviour must come from generator data. GLM-5.4 has no published license yet (Nebius: customer owns outputs, only bar is building a competing service): keep the slice in a separate file and disclose it
 - [x] **Nebius rewording pass (GLM-5.4):** 3,252/4,248 train tasks reworded, ~$1.3, 0 entity failures, renders 3,994/3,994 through the Inkling template. Fallbacks are almost all `safety_delete_*` (filter requires the word "delete"; model writes "remove"). Code fixes on local branch `fix/enrich-live` (not pushed yet); data in `data/enrich/` (not committed)
 - [x] **Enrich delete-synonym fix + OpenRouter re-enrichment pass (`fix/enrich-live`):** accepted delete synonyms in `ask_user_policy`, stopped forcing literal `"delete"` in the rewriter prompt, protected word-boundary metadata entities (`title`/`date`/`first_name`/`last_name`/`subject`), and hardened live HTTP/retry handling. Re-ran all 1,059 `safety_delete_*` rows on OpenRouter `z-ai/glm-5.4` (1,051/1,059 enriched, ~$1.02 — OpenRouter rejected `reasoning.enabled=false` and ran default reasoning). Merged into `data/enrich/`: **4,235/4,248 enriched (99.7%)**, 13 fallbacks, 0 entity failures, 0 clunky UI-hint rewrites, 4,248/4,248 SFT grade-passed, 3,995/3,995 Inkling template render OK (sha256 `295cd9a6...`)
-- [x] **Training data on HF (Dec 3):** private dataset `gshost1/phoneref-ios-sft` updated to **v2** @ `fb3407a9` (PR #33 sim-real gap closure + OpenRouter PrimeIntellect `z-ai/glm-5.4` rewording with `reasoning.effort=minimal`, $1.07: 3,621/4,468 reworded, 847 safely reverted, 4,468/4,468 grade-passed, 0 eval/fresh overlap → Halo train 4,252 rows, sha256 `e2b19036...`, + 400 Glaive mix = 4,652 rows / 11.19M tokens, max 5,596 tokens, 0 render failures in Modal `prep`, Opus audit **SHIP** in `runs/opus-v2-audit.md`). `scripts/modal_halo.py` pins `fb3407a9`; needs Modal secret `hf-token` while private. Make it public before submission (Dec 10). `scripts/brev_halo.py` still trains on plain generator rows
+- [x] **Training data on HF (Dec 3):** private dataset `gshost1/phoneref-ios-sft` updated to **v2** @ `fb3407a9` (PR #33 sim-real gap closure + OpenRouter PrimeIntellect `z-ai/glm-5.4` rewording with `reasoning.effort=minimal`, $1.07: 3,621/4,468 reworded, 847 safely reverted, 4,468/4,468 grade-passed, 0 eval/fresh overlap → Halo train 4,252 rows, sha256 `e2b19036...`, + 400 Glaive mix = 4,652 rows / 11.19M tokens, max 5,596 tokens, 0 render failures in Modal `prep`, Opus audit **SHIP** in `runs/opus-v2-audit.md`). `scripts/modal_halo.py` pins `fb3407a9`; needs Modal secret `hf-token` while private. Make it public before submission (Dec 13). `scripts/brev_halo.py` still trains on plain generator rows
 - [x] Brev launcher `scripts/brev_halo.py` (prep/smoke/train/serve, detached runs, stop-on-failure) — PR #20. Smoke: `brev login && python3 scripts/brev_halo.py smoke --stop-after`
 - [x] MCP server remote-ready behind Cloudflare named tunnel `phoneref` → **phoneref.etiage.dev** (`scripts/mcp_tunnel.sh`); spec 2025-11-25, token required, structured confirmations, `PHONEREF_MCP_CONFIRM=local` Mac dialog — PR #21 (15 security/code findings fixed)
 - [ ] Connect Grok Bot to https://phoneref.etiage.dev/mcp (check it can send a Bearer header; OAuth-only would need work), then base Inkling via Nebius as the policy
@@ -60,10 +66,10 @@
 - [ ] Wire `iphone_do` MCP server with **Grok Bot** (recommended; OpenClaw only if Grok can't auth) and record live end-to-end demo
 - [ ] Export quantized host-side GGUF (`2.6bpw` / `Q4_K_M`) and verify local speed + accuracy retention
 
-## Day 8–10: Reproducibility Audit & Submission (Dec 8–10, 2:59 PM PT)
+## Day 8–13: Reproducibility Audit & Submission (Dec 8–13, 2:59 PM PT)
 - [ ] Clean-room test of one-command Linux eval runner (3 seeds + `--fresh-seed`) and fixed-seed Halo recipe
 - [ ] Publish LoRA adapter + quantized GGUF + **Model Card** on Hugging Face
 - [ ] Publish dataset + generator scripts + **Dataset Card** on Hugging Face
 - [ ] Build interactive writeup & trace viewer on **Lovable** (with real iPhone videos & full scorecard)
 - [ ] Draft X launch thread for review
-- [ ] Push `competition/submission.yaml` and `SUBMISSION.md` to public Halo fork at least 6 hours before **Dec 10, 2:59 PM PT**
+- [ ] Push `competition/submission.yaml` and `SUBMISSION.md` to public Halo fork at least 6 hours before **Dec 13, 2:59 PM PT**
