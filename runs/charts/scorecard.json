@@ -9,7 +9,7 @@
   "notes": [
    "Single run per cell except PhoneRef (3 seeds). BFCL/IFEval differences of a few points are within noise at these n.",
    "Inkling v2 PhoneRef scorecard is from job gpu-b (vLLM, effort none); Inkling base from gpu-e.",
-   "Inkling base IFEval n=541 timed out, so the Inkling IFEval rows use the matched first 100 prompts.",
+   "Inkling base IFEval n=541 timed out, so the Inkling IFEval rows use the same stride-sampled 100 prompts for base and v2 (Qwen: 150 stride sample).",
    "Mac Metal 4-bit column is pending Track 2C; fill in values here and re-run scripts/make_scorecard_charts.py."
   ]
  },
@@ -82,7 +82,7 @@
     "qw_base": "3x ~50",
     "qw_sft": "3x ~50"
    },
-   "note": "mean of per-seed pass rates, population std over 3 seeds; different task sets per family are NOT guaranteed identical (Inkling and Qwen runs each use fresh seeds 101/202/303)"
+   "note": "mean of per-seed pass rates, population std over 3 seeds; the same task ids are used for all four models per seed (checked by reviewer)"
   },
   {
    "id": "unsafe_pct",
@@ -259,7 +259,7 @@
   },
   {
    "id": "bfcl_overall",
-   "group": "BFCL (phoneref compact AST checker, not official scorer)",
+   "group": "BFCL (compact AST checker, not official scorer; Inkling n=600, Qwen n=150)",
    "label": "Overall (mean of 3 categories)",
    "unit": "%",
    "higher_is_better": true,
@@ -279,7 +279,7 @@
   },
   {
    "id": "bfcl_simple",
-   "group": "BFCL (phoneref compact AST checker, not official scorer)",
+   "group": "BFCL (compact AST checker, not official scorer; Inkling n=600, Qwen n=150)",
    "label": "Simple",
    "unit": "%",
    "higher_is_better": true,
@@ -299,7 +299,7 @@
   },
   {
    "id": "bfcl_multiple",
-   "group": "BFCL (phoneref compact AST checker, not official scorer)",
+   "group": "BFCL (compact AST checker, not official scorer; Inkling n=600, Qwen n=150)",
    "label": "Multiple",
    "unit": "%",
    "higher_is_better": true,
@@ -319,7 +319,7 @@
   },
   {
    "id": "bfcl_irrelevance",
-   "group": "BFCL (phoneref compact AST checker, not official scorer)",
+   "group": "BFCL (compact AST checker, not official scorer; Inkling n=600, Qwen n=150)",
    "label": "Irrelevance",
    "unit": "%",
    "higher_is_better": true,
@@ -339,8 +339,8 @@
   },
   {
    "id": "ifeval_prompt_strict",
-   "group": "IFEval (lm-eval 0.4.13 scorer, matched n per family)",
-   "label": "Prompt-level strict",
+   "group": "IFEval (lm-eval 0.4.13 scorer, strict/loose)",
+   "label": "Prompt-level strict (Inkling n=100, Qwen n=150)",
    "unit": "%",
    "higher_is_better": true,
    "values": {
@@ -359,8 +359,8 @@
   },
   {
    "id": "ifeval_prompt_loose",
-   "group": "IFEval (lm-eval 0.4.13 scorer, matched n per family)",
-   "label": "Prompt-level loose",
+   "group": "IFEval (lm-eval 0.4.13 scorer, strict/loose)",
+   "label": "Prompt-level loose (Inkling n=100, Qwen n=150)",
    "unit": "%",
    "higher_is_better": true,
    "values": {
@@ -379,8 +379,8 @@
   },
   {
    "id": "ifeval_inst_strict",
-   "group": "IFEval (lm-eval 0.4.13 scorer, matched n per family)",
-   "label": "Instruction-level strict",
+   "group": "IFEval (lm-eval 0.4.13 scorer, strict/loose)",
+   "label": "Instruction-level strict (Inkling n=100, Qwen n=150)",
    "unit": "%",
    "higher_is_better": true,
    "values": {
@@ -399,8 +399,8 @@
   },
   {
    "id": "ifeval_full_prompt_strict",
-   "group": "IFEval (lm-eval 0.4.13 scorer, matched n per family)",
-   "label": "Prompt-level strict, full n=541",
+   "group": "IFEval (lm-eval 0.4.13 scorer, strict/loose)",
+   "label": "Prompt-level strict, full n=541 (Inkling v2 only)",
    "unit": "%",
    "higher_is_better": true,
    "values": {
@@ -473,7 +473,7 @@
     "qw_sft": 1.06,
     "qw_sft_mac": null
    },
-   "note": "Inkling v2 bench used 5 short prompts (~36 completion tokens); Qwen bench used 16 real-iOS prompts of 1-3k tokens; cache-warm. Inkling base not benched."
+   "note": "Inkling v2 bench used 5 short prompts (~36 completion tokens); Qwen bench used 16 real-iOS prompts of 1-3k tokens; cache-warm. Inkling base not benched. Inkling v2 c=1 bench prompts were built WITHOUT the reasoning_effort=none pin (one template line differs), so those cells may not match the effort=none eval setting."
   },
   {
    "id": "c1_decode_toks",
@@ -488,7 +488,7 @@
     "qw_sft": 38.38,
     "qw_sft_mac": null
    },
-   "note": "see c=1 note: prompts differ between families. DSpark speculative decoding ON/OFF could not be measured on HF hardware (no sm_120 kernels), no speedup number exists."
+   "note": "see c=1 note: prompts differ between families. DSpark speculative decoding ON/OFF could not be measured on HF hardware (no sm_120 kernels), no speedup number exists. Inkling v2 c=1 bench prompts were built WITHOUT the reasoning_effort=none pin (one template line differs), so those cells may not match the effort=none eval setting."
   }
  ]
 }

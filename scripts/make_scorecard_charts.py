@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import textwrap
 from pathlib import Path
 
@@ -30,24 +31,27 @@ HATCH = {"ink_base": "", "ink_v2": "//", "qw_base": "", "qw_sft": "//", "qw_sft_
 
 # chart file -> (title, metric ids, ylabel, ymax)
 CHARTS = {
-    "phoneref_accuracy_safety.png": ("PhoneRef sim (3 seeds, 149 tasks)",
+    "phoneref_accuracy_safety.png": ("PhoneRef sim (3 seeds, 149 tasks; error bars = ±1 population std over 3 seeds)",
         ["phoneref_pass", "safety_pass", "heldout_clock", "heldout_layout", "unsafe_pct"], "%", 105),
     "real_ios_replay.png": ("Real-iOS replay (30 traces / 113 steps, strict, teacher-forced)",
         ["replay_step", "replay_tool", "replay_target", "replay_args"], "% of steps", 105),
-    "bfcl.png": ("BFCL regression check (compact AST checker; Inkling n=600, Qwen n=150)",
+    "bfcl.png": ("BFCL regression check (compact AST checker; n per model in scorecard.json)",
         ["bfcl_overall", "bfcl_simple", "bfcl_multiple", "bfcl_irrelevance"], "%", 105),
-    "ifeval.png": ("IFEval regression check (Inkling n=100 matched, Qwen n=150)",
+    "ifeval.png": ("IFEval regression check (n per model in scorecard.json)",
         ["ifeval_prompt_strict", "ifeval_prompt_loose", "ifeval_inst_strict"], "%", 105),
 }
 
 
 def load(path: Path) -> dict:
-    data = json.loads(Path(path).read_text())
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
     ids = [c["id"] for c in data["columns"]]
     for m in data["metrics"]:
         extra = set(m["values"]) - set(ids)
         if extra:
             raise ValueError(f"metric {m['id']} has unknown columns {sorted(extra)}")
+        missing = set(ids) - set(m["values"])
+        if missing:
+            raise ValueError(f"metric {m['id']} is missing columns {sorted(missing)} (use null for no value)")
     return data
 
 
@@ -67,8 +71,7 @@ def fmt_cell(m: dict, col: dict) -> str:
     if v is None:
         if col.get("pending"):
             return "pending"
-        n = m.get("n", {}).get(col["id"])
-        return f"n/a ({n})" if n else "n/a"
+        return "n/a"
     s = _num(v)
     sd = m.get("std", {}).get(col["id"])
     if sd is not None:
@@ -78,7 +81,7 @@ def fmt_cell(m: dict, col: dict) -> str:
     elif m["unit"] in ("s", "tok/s"):
         s += f" {m['unit']}"
     n = m.get("n", {}).get(col["id"])
-    if n and "/" in n and m["unit"] == "%":
+    if n and re.fullmatch(r"\d+/\d+", n) and m["unit"] == "%":
         s += f" ({n})"
     return s
 
@@ -109,7 +112,7 @@ def replace_block(text: str, table: str) -> str:
 
 def update_markdown(md_path: Path, data: dict) -> None:
     md_path = Path(md_path)
-    md_path.write_text(replace_block(md_path.read_text(), build_table(data)))
+    md_path.write_text(replace_block(md_path.read_text(encoding="utf-8"), build_table(data)), encoding="utf-8")
 
 
 def _bars(ax, data, mids, ymax, ylabel):

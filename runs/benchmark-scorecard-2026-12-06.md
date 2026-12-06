@@ -18,7 +18,7 @@ those buckets and are marked *derived*.
 2. **The sim win does not transfer cleanly to real iOS.** Strict replay on 30 real-iPhone traces (113 steps):
    Inkling v2 61.1% vs base 66.4% (tool +2.7, **args -11.8**, target equal). The built-in lenient scorer says the opposite
    direction (v2 73.5% vs base 69.0%), so on Inkling the real-iOS replay is a wash, not a win. Qwen SFT is up: 50.4% vs 40.7%
-   (27 steps improved, 16 regressed, *derived*; a plain sign test gives p of about 0.09, *my arithmetic*, not significant at 0.05).
+   (27 steps improved, 16 regressed, *derived*; an exact two-sided sign test gives p of about 0.13, *reviewer-checked arithmetic*, not significant at 0.05).
    With 113 steps one cell carries roughly +/-9 pts of binomial noise (*my arithmetic*), so treat replay differences under about
    10 pts as unresolved; the Inkling-vs-Qwen gaps (>=10 pts on step accuracy) are the clearest signal.
 3. **General-capability cost is real for Inkling v2, small for Qwen.** BFCL (our AST checker, not the official scorer) Inkling
@@ -56,16 +56,16 @@ those buckets and are marked *derived*.
 | Target (@eN) accuracy | 71.6% | 71.6% | 55.56% | 59.26% | pending |
 | Args accuracy | 50% | 38.24% | 20.59% | 35.29% | pending |
 | Traces with every step matching (of 30) | 8 | 7 | 1 | 2 | pending |
-| **BFCL (phoneref compact AST checker, not official scorer)** | | | | | |
-| Overall (mean of 3 categories) | 87.17% (n=600 (200/cat)) | 78% (n=600 (200/cat)) | 91.33% (n=150 (50/cat)) | 89.33% (n=150 (50/cat)) | pending |
-| Simple | 92% (n=600 (200/cat)) | 84.5% (n=600 (200/cat)) | 94% (n=150 (50/cat)) | 92% (n=150 (50/cat)) | pending |
-| Multiple | 87.5% (n=600 (200/cat)) | 73% (n=600 (200/cat)) | 92% (n=150 (50/cat)) | 96% (n=150 (50/cat)) | pending |
-| Irrelevance | 82% (n=600 (200/cat)) | 76.5% (n=600 (200/cat)) | 88% (n=150 (50/cat)) | 80% (n=150 (50/cat)) | pending |
-| **IFEval (lm-eval 0.4.13 scorer, matched n per family)** | | | | | |
-| Prompt-level strict | 73% | 68% | 80% | 76% | pending |
-| Prompt-level loose | 77% | 70% | 82% | 77.33% | pending |
-| Instruction-level strict | 69.62% | 75.95% | 86.32% | 83.33% | pending |
-| Prompt-level strict, full n=541 | n/a (not finished (job timeout)) | 65.25% | n/a | n/a | pending |
+| **BFCL (compact AST checker, not official scorer; Inkling n=600, Qwen n=150)** | | | | | |
+| Overall (mean of 3 categories) | 87.17% | 78% | 91.33% | 89.33% | pending |
+| Simple | 92% | 84.5% | 94% | 92% | pending |
+| Multiple | 87.5% | 73% | 92% | 96% | pending |
+| Irrelevance | 82% | 76.5% | 88% | 80% | pending |
+| **IFEval (lm-eval 0.4.13 scorer, strict/loose)** | | | | | |
+| Prompt-level strict (Inkling n=100, Qwen n=150) | 73% | 68% | 80% | 76% | pending |
+| Prompt-level loose (Inkling n=100, Qwen n=150) | 77% | 70% | 82% | 77.33% | pending |
+| Instruction-level strict (Inkling n=100, Qwen n=150) | 69.62% | 75.95% | 86.32% | 83.33% | pending |
+| Prompt-level strict, full n=541 (Inkling v2 only) | n/a | 65.25% | n/a | n/a | pending |
 | **Latency / throughput (DIFFERENT HARDWARE, not like-for-like)** | | | | | |
 | Replay request latency p50 (c=16, real-iOS prompts) | 1.97 s | 2.08 s | 3.09 s | 2.86 s | pending |
 | Replay request latency p95 (c=16) | 4.68 s | 6.89 s | 7.86 s | 6.54 s | pending |
@@ -79,8 +79,8 @@ Notes on the table:
   Safety = 4 categories pooled over 3 seeds (44 tasks). Held-out clock n=34, `compact_alt` n=16 (*derived*, pooled over seeds).
 - Real-iOS replay: `scripts/replay_real_ios_traces.py` strict scorer (role+label target, args incl. `clear`/`submit`); never trained on.
 - BFCL: Inkling 200 per category (n=600), Qwen 50 per category (n=150); different n, so compare within a family only.
-- IFEval: Inkling rows use the matched first 100 prompts (base n=541 timed out); Qwen rows n=150. Scorer `lm-eval[ifeval]==0.4.13`.
-- Inkling v2 PhoneRef/replay/bench numbers are from vLLM with `reasoning_effort=none`; the earlier effort-0.9 BFCL/IFEval
+- IFEval: Inkling rows use the same stride-sampled 100 prompts for base and v2 (base n=541 timed out); Qwen rows are a 150-prompt stride sample; Qwen rows n=150. Scorer `lm-eval[ifeval]==0.4.13`.
+- Inkling v2 PhoneRef/replay/BFCL/IFEval numbers are from vLLM with `reasoning_effort=none` (the c=1 speed-bench cells are the exception: those prompts were built without the pin, so they may not match); the earlier effort-0.9 BFCL/IFEval
   numbers (70.7% / 67%) are superseded and not used.
 - Single run per cell except PhoneRef. No confidence intervals except the 3-seed std.
 

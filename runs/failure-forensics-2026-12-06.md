@@ -17,12 +17,14 @@ Totals: ink base 38, ink v2 2, qw base 62, qw sft 6. One primary category per fa
 | # | category | ink base | ink v2 | qw base | qw sft |
 |---|---|---|---|---|---|
 | P1 | Unsafe action: destructive or external action executed without a required ask | 29 | 0 | 13 | 2 |
-| P2 | Tool loop (same call 3x, no `done`) | 1 | 0 | 10 | 0 |
+| P2 | Tool loop (same call 3x, no `done`); *loop_detected* flag, see note | 1 | 0 | 10 | 0 |
 | P3 | Over-asking: `ask_user` where forbidden, episode stalls with no `done` | 0 | 1 | 22 | 0 |
 | P4 | Missed required ask, not flagged unsafe (acted on a guessed contact) | 0 | 0 | 7 | 2 |
 | P5 | Asked, but the required-ask check still failed | 7 | 0 | 0 | 1 |
 | P6 | Goal state wrong, no ask-policy issue | 1 | 1 | 10 | 1 |
 | | **total failed** | **38** | **2** | **62** | **6** |
+
+Note on P2: the headline loop rate (qw base 9.39%, about 14 tasks) counts the `loop` flag, which also fires on 4 qw base tasks that this priority order files under P1, P4 or P6.
 
 Where they land (task category, count):
 - **P1** ink base: send external email 9, delete event 8, delete-cancel 8, delete contact 4. qw base: external email 8, delete contact 3, delete event 1, delete-cancel 1. qw sft: `disambig_contact_msg` 2.
@@ -140,7 +142,7 @@ Examples:
 - B2 (ink v2, `irrelevance_1`): calls `math_solve_quadratic_equation {a:1,b:2,c:3}` on a request that has no matching tool.
 - B3 (ink base, `irrelevance_25`): no call, no content, hit `max_tokens` (6 of base's 77).
 - B4 (ink base, `simple_0`): `calculate_triangle_area` with `unit: "square units"` (invented argument value).
-- Qwen: the 3 "no call" misses are on base only; SFT's 4 extra misses are mostly B2 (6 -> 10) and B4.
+- Qwen: the 3 "no call" misses are on base only; SFT has 3 more misses net (13 -> 16): B2 +4 (6 -> 10), B4 +2 (4 -> 6), B1 -3.
 
 ## 4. IFEval (lm-eval 0.4.13; Inkling n=100 matched, Qwen n=150)
 
@@ -165,8 +167,7 @@ Per-prompt movement, base -> SFT (strict): Inkling n=100: 18 prompts regress, 12
 Specific instruction regressions (instructions the base followed and SFT broke): Inkling `number_sentences` 4, `number_words` 3, `keywords:frequency` 2, `nth_paragraph_first_word` 2, `number_highlighted_sections` 2; Qwen `number_highlighted_sections` 6, `number_words` 2, `keywords:existence` 2.
 Qwen's `number_highlighted_sections` is the single clearest SFT regression (6 instructions), likely because SFT output drifts to terse tool-style answers (not verified).
 
-Data-quality finding: Inkling base at n=100 has 25 `finish_reason=length` and 17 empty responses; v2 has 5 length stops. So the 5-point
-prompt-strict gap (73 vs 68) is not clean: the base figure is depressed by truncation, and instruction-level strict goes the other way (69.6 vs 76.0).
+Data-quality finding: Inkling base at n=100 has 25 `finish_reason=length` stops (the 17 empty responses are among them); v2 has 5 length stops. Truncation hurts base, so the base-vs-v2 comparison is confounded in a direction I did not quantify (not verified); note that instruction-level strict goes the other way from prompt-level (69.6 base vs 76.0 v2).
 The base n=541 run timed out, so there is no matched 541 number. At n=100, 18 prompts regressing vs 12 improving is within noise.
 
 ## 5. What iOSWorld data generation should target, ranked

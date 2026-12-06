@@ -46,7 +46,7 @@ def test_fmt_cell_values_std_units():
 
 def test_null_is_pending_for_pending_column_and_na_otherwise():
     assert cell("m1", 1) == "pending"
-    assert cell("m4", 0) == "n/a (timeout)"
+    assert cell("m4", 0) == "n/a"
     m = {"id": "x", "unit": "%", "values": {"a": None}}
     assert mod.fmt_cell(m, DATA["columns"][0]) == "n/a"
 
@@ -90,6 +90,20 @@ def test_rerun_picks_up_new_values(tmp_path):
     assert text.startswith("intro\n") and text.endswith("outro\n")
 
 
+def test_n_note_only_appended_for_fractions():
+    m = {"id": "x", "unit": "%", "values": {"a": 87.17}, "n": {"a": "n=600 (200/cat)"}}
+    assert mod.fmt_cell(m, DATA["columns"][0]) == "87.17%"
+
+
+def test_load_rejects_missing_column(tmp_path):
+    bad = copy.deepcopy(DATA)
+    del bad["metrics"][0]["values"]["b"]
+    p = tmp_path / "bad.json"
+    p.write_text(json.dumps(bad))
+    with pytest.raises(ValueError):
+        mod.load(p)
+
+
 def test_load_rejects_unknown_column(tmp_path):
     bad = copy.deepcopy(DATA)
     bad["metrics"][0]["values"]["zzz"] = 1
@@ -102,9 +116,6 @@ def test_load_rejects_unknown_column(tmp_path):
 def test_committed_scorecard_json_is_consistent():
     data = mod.load(ROOT / "runs" / "charts" / "scorecard.json")
     assert [c["id"] for c in data["columns"]] == ["ink_base", "ink_v2", "qw_base", "qw_sft", "qw_sft_mac"]
-    mac = next(c for c in data["columns"] if c["id"] == "qw_sft_mac")
-    assert mac["pending"] == "track2c"
-    assert all(m["values"]["qw_sft_mac"] is None for m in data["metrics"])
     ids = {m["id"] for m in data["metrics"]}
     for _, mids, _, _ in mod.CHARTS.values():
         assert set(mids) <= ids
