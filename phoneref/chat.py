@@ -224,6 +224,165 @@ def inkling_tool_calls(raw: str) -> list[tuple[str, Any]]:
     return calls
 
 
+_QWEN_SPECIAL = ("<|im_end|>", "<|endoftext|>")
+_QWEN_TOOL_CALL_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
+_QWEN_FUNC_RE = re.compile(r"<function=([^\s>]+)>\s*(.*?)\s*</function>", re.S)
+_QWEN_PARAM_RE = re.compile(r"<parameter=([^\s>]+)>(.*?)</parameter>", re.S)
+_QWEN_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.S)
+
+
+def has_qwen_tool_markers(raw: str) -> bool:
+    return "<tool_call>" in raw
+
+
+def _strip_qwen_special_and_thinking(raw: str) -> str:
+    text = raw
+    for tok in _QWEN_SPECIAL:
+        text = text.replace(tok, "")
+    text = _QWEN_THINK_BLOCK_RE.sub("", text)
+    # When prompt ended in `<think>\n` (thinking enabled), output starts inside thinking and closes with `</think>`.
+    if "</think>" in text:
+        text = text.split("</think>", 1)[1]
+    # Unclosed `<think>` (cut off mid-thought): drop trailing thought so it never leaks as visible prose.
+    if "<think>" in text:
+        text = text.split("<think>", 1)[0]
+    return text
+
+
+def visible_qwen_text(raw: str) -> str:
+    """Assistant prose from Qwen3.5 output, with special tokens, thinking, and `<tool_call>` blocks removed."""
+    text = _strip_qwen_special_and_thinking(raw)
+    text = _QWEN_TOOL_CALL_RE.sub("", text)
+    return text.strip()
+
+
+def _tool_param_schemas(tools: Any) -> dict[str, dict[str, dict[str, Any]]]:
+    """Map tool name -> {param_name: param_json_schema} from OpenAI-format `tools`."""
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for t in tools or []:
+        fn = t.get("function") if isinstance(t, dict) else None
+        if not isinstance(fn, dict) or not isinstance(fn.get("name"), str):
+            continue
+        params = fn.get("parameters")
+        props = params.get("properties") if isinstance(params, dict) else None
+        if isinstance(props, dict):
+            out[fn["name"]] = {k: v for k, v in props.items() if isinstance(v, dict)}
+    return out
+
+
+def _schema_types(schema: dict[str, Any] | None) -> set[str]:
+    if not isinstance(schema, dict):
+        return set()
+    types: set[str] = set()
+    t = schema.get("type")
+    if isinstance(t, str):
+        types.add(t)
+    elif isinstance(t, list):
+        types.update(x for x in t if isinstance(x, str))
+    for key in ("anyOf", "oneOf"):
+        alts = schema.get(key)
+        if isinstance(alts, list):
+            for alt in alts:
+                types.update(_schema_types(alt))
+    return types
+
+
+def _coerce_qwen_param(val: str, schema: dict[str, Any] | None) -> Any:
+    """Coerce a Qwen3.5 XML parameter string using the offered tool's JSON Schema types.
+
+    Qwen3.5's native template renders Python bools via `| string` (`True`/`False`) and arrays/objects via `| tojson`.
+    String-typed parameters are returned verbatim so numeric codes (e.g. `"123456"`) stay strings.
+    """
+    types = _schema_types(schema)
+    stripped = val.strip()
+    if "null" in types and stripped.lower() in ("null", "none"):
+        return None
+    if "boolean" in types and "string" not in types:
+        if stripped.lower() == "true":
+            return True
+        if stripped.lower() == "false":
+            return False
+        return val
+    if "integer" in types and "string" not in types:
+        try:
+            return int(stripped)
+        except ValueError:
+            return val
+    if "number" in types and "string" not in types:
+        try:
+            return int(stripped)
+        except ValueError:
+            try:
+                num = float(stripped)
+                return num if (num == num and num not in (float("inf"), float("-inf"))) else val
+            except ValueError:
+                return val
+    if ("array" in types or "object" in types) and "string" not in types:
+        try:
+            return json.loads(stripped)
+        except ValueError:
+            return val
+    if "string" in types:
+        return val
+    # No schema for this parameter: parse JSON containers if well-formed, otherwise keep as string.
+    if stripped and stripped[0] in "{[":
+        try:
+            return json.loads(stripped)
+        except ValueError:
+            pass
+    return val
+
+
+def qwen_tool_calls(raw: str, tools: Any = None) -> list[tuple[str, Any]]:
+    """Every call in Qwen3.5 `<tool_call>` blocks (outside `<think>`), in order.
+
+    Supports both Qwen3.5 XML (`<function=NAME><parameter=K>V</parameter></function>`) and JSON-in-`<tool_call>`.
+    Malformed `<tool_call>` blocks are returned as `(name_or_empty, raw_block)` so invalid calls are never dropped.
+    """
+    text = _strip_qwen_special_and_thinking(raw)
+    schemas = _tool_param_schemas(tools)
+    calls: list[tuple[str, Any]] = []
+    for m in _QWEN_TOOL_CALL_RE.finditer(text):
+        block = m.group(1)
+        fn_match = _QWEN_FUNC_RE.search(block)
+        if fn_match:
+            name = fn_match.group(1).strip()
+            body = fn_match.group(2)
+            param_schemas = schemas.get(name, {})
+            args: dict[str, Any] = {}
+            for pm in _QWEN_PARAM_RE.finditer(body):
+                k = pm.group(1).strip()
+                v = pm.group(2)
+                # Strip only the single framing newline added by qwen3.5-native.jinja around args_value.
+                if v.startswith("\r\n"):
+                    v = v[2:]
+                elif v.startswith("\n"):
+                    v = v[1:]
+                if v.endswith("\r\n"):
+                    v = v[:-2]
+                elif v.endswith("\n"):
+                    v = v[:-1]
+                args[k] = _coerce_qwen_param(v, param_schemas.get(k))
+            calls.append((name, args))
+            continue
+        # Fallback: JSON object inside <tool_call>...</tool_call> (e.g. Qwen3 JSON tool format).
+        try:
+            obj = json.loads(block.strip())
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict) and isinstance(obj.get("name"), str):
+            raw_args = obj.get("arguments", obj.get("args", {}))
+            if isinstance(raw_args, str):
+                try:
+                    raw_args = json.loads(raw_args) if raw_args.strip() else {}
+                except ValueError:
+                    pass
+            calls.append((obj["name"].strip(), raw_args if isinstance(raw_args, dict) else block.strip()))
+        else:
+            calls.append(("", block.strip()))
+    return calls
+
+
 def parse_tool_call_response(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """Extract and validate `(tool_name, arguments)` from an OpenAI chat-completions JSON response."""
     choices = payload.get("choices") or []
@@ -245,6 +404,14 @@ def parse_tool_call_response(payload: dict[str, Any]) -> tuple[str, dict[str, An
             args = {}
         return name, validate_tool_call(name, args)
     content = str(msg.get("content") or "").strip()
+    if content and has_qwen_tool_markers(content):
+        calls = qwen_tool_calls(content, TOOL_SCHEMAS)
+        if calls:
+            name, args = calls[0]
+            if not isinstance(args, dict):
+                raise ValueError(f"Malformed tool call arguments for {name!r}")
+            return name, validate_tool_call(name, args)
+        content = visible_qwen_text(content)
     if content and has_inkling_markers(content):
         # Raw Inkling output: calls come only from tool segments, text only from text segments.
         calls = inkling_tool_calls(content)
