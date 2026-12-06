@@ -27,6 +27,14 @@ REAL_TOOLS = {
     "iphone_press_button": ["button", "then", "then_filter", "then_region", "then_settle"],
 }
 
+FAST = {"settle": 0.0, "settle_interval": 0.0, "launch_settle": 0.0}  # no real waiting in tests
+THEN_KEYS = ("then", "then_settle", "then_filter", "then_region")
+
+
+def strip_then(args: dict) -> dict:
+    return {k: v for k, v in args.items() if k not in THEN_KEYS}
+
+
 SCREEN = 'TextField "Search" id="search" @(196,142) 353x36\nButton "Cancel" @(355,142) 60x36\n'
 
 FAKE_SERVER = r'''
@@ -70,7 +78,7 @@ class TestBackendUsesRealTools(unittest.TestCase):
         args = " ".join(json.dumps(a) for a in (json.dumps(REAL_TOOLS), str(self.log), json.dumps(SCREEN)))
         binary.write_text(f"#!/bin/sh\nexec {sys.executable} {server} \"$@\" {args}\n")
         binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
-        self.backend = IphoneControlBackend(str(binary))
+        self.backend = IphoneControlBackend(str(binary), **FAST)
         self.backend.start()
 
     def tearDown(self) -> None:
@@ -83,7 +91,7 @@ class TestBackendUsesRealTools(unittest.TestCase):
         snap = self.backend.snapshot()
         ref = next(r for r, el in snap.refs.items() if el.label == "Search")
         self.backend.type_text(ref, "Alex", clear=True, submit=True)
-        typed = [args for name, args in self.calls() if name == "iphone_type_text"]
+        typed = [strip_then(args) for name, args in self.calls() if name == "iphone_type_text"]
         self.assertEqual(typed, [{"text": "Alex", "replace": True, "submit": True}])
         names = [name for name, _ in self.calls()]
         self.assertNotIn("iphone_key", names)
@@ -149,7 +157,7 @@ class TestBackendUsesRealTools(unittest.TestCase):
         args = " ".join(json.dumps(a) for a in (str(log), json.dumps(screen), "1" if fail_first_type else "0", str(flag)))
         binary.write_text(f"#!/bin/sh\nexec {sys.executable} {script} \"$@\" {args}\n")
         binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
-        b = IphoneControlBackend(str(binary))
+        b = IphoneControlBackend(str(binary), **FAST)
         b.start()
         return b, log
 
@@ -167,7 +175,7 @@ class TestBackendUsesRealTools(unittest.TestCase):
             calls = [json.loads(line) for line in log.read_text().splitlines()]
             taps = [a for n, a in calls if n == "iphone_tap"]
             self.assertEqual(taps, [], "must not center-tap an already-focused rich-text field")
-            typed = [a for n, a in calls if n == "iphone_type_text"]
+            typed = [strip_then(a) for n, a in calls if n == "iphone_type_text"]
             self.assertEqual(typed, [{"text": "holy shit it works", "replace": False, "submit": False}])
         finally:
             b.close()
@@ -208,6 +216,306 @@ class TestBackendUsesRealTools(unittest.TestCase):
             self.assertEqual(taps, [{"x": 200, "y": 200}])
         finally:
             b.close()
+
+
+# --- `then: "elements"` fast path, settle polling, idempotent typing: stateful fake of iphone-control ----------
+
+STATEFUL_SERVER = r'''
+import json, sys
+CFG = json.loads(sys.argv[2])
+LOG = sys.argv[3]
+THEN_MODE = CFG.get("then_mode", "elements")  # elements | reject | ignore
+SCREENS = CFG["screens"]                      # name -> raw element text; "{VALUE}" is replaced by the field value
+state = {"screen": CFG.get("start", "a"), "value": CFG.get("value", ""), "lists": 0, "type_calls": 0,
+         "fg": CFG.get("fg", "com.apple.Preferences")}
+
+def render():
+    return SCREENS[state["screen"]].replace("{VALUE}", state["value"])
+
+def reply(msg, **res):
+    print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": res}), flush=True)
+
+def text(msg, t, error=False):
+    out = {"content": [{"type": "text", "text": t}]}
+    if error:
+        out["isError"] = True
+    reply(msg, **out)
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    if msg["method"] == "initialize":
+        reply(msg, protocolVersion="2024-11-05", capabilities={}, serverInfo={"name": "fake", "version": "0"})
+        continue
+    name, args = msg["params"]["name"], msg["params"].get("arguments", {})
+    with open(LOG, "a") as fh:
+        fh.write(json.dumps([name, args]) + "\n")
+    if name == "iphone_status":
+        text(msg, "Foreground app: " + state["fg"]); continue
+    if name == "iphone_list_elements":
+        state["lists"] += 1
+        if state["lists"] > CFG.get("changes_after_lists", 0) and "on_list" in CFG:
+            state["screen"] = CFG["on_list"]
+        text(msg, render()); continue
+    then = args.get("then")
+    if then == "elements" and THEN_MODE == "reject":
+        text(msg, "unknown argument 'then' value 'elements'", error=True); continue
+    if name == "iphone_type_text":
+        state["type_calls"] += 1
+        if CFG.get("fail_type_after_typing") and state["type_calls"] == 1:
+            state["value"] += args["text"]
+            text(msg, "keyboard focus lost", error=True); continue
+        if CFG.get("fail_type_before_typing") and state["type_calls"] == 1:
+            text(msg, "keyboard focus lost", error=True); continue
+        state["value"] = args["text"] if args.get("replace") else state["value"] + args["text"]
+    elif name == "iphone_tap" and CFG.get("fail_tap"):
+        text(msg, "device is locked", error=True); continue
+    elif name in ("iphone_tap", "iphone_swipe", "iphone_press_button", "iphone_launch_app") and "on_action" in CFG:
+        state["screen"] = CFG["on_action"]
+        if name == "iphone_launch_app":
+            state["fg"] = CFG.get("launch_fg", state["fg"])
+    if then == "elements" and THEN_MODE == "elements":
+        text(msg, "ok\n" + render())
+    else:
+        text(msg, "ok")
+'''
+
+SCREEN_A = 'Button "Next" id="next" @(196,300) 100x40\nStaticText "Page A" @(196,100) 80x20\n'
+SCREEN_B = 'Button "Done" id="done" @(196,300) 100x40\nStaticText "Page B" @(196,100) 80x20\n'
+SCREEN_FIELD = (
+    'TextField "Search" id="search" value="{VALUE}" @(196,142) 353x36\n'
+    'Button "Cancel" @(355,142) 60x36\n'
+    'Key "q" @(24,602) 38x54\n'
+)
+
+
+class FakePhone:
+    """A running stateful fake `iphone-control mcp` plus a backend connected to it."""
+
+    def __init__(self, cfg: dict, **backend_kwargs) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.log = self.tmp / "calls.jsonl"
+        self.log.write_text("")
+        server = self.tmp / "server.py"
+        server.write_text(STATEFUL_SERVER)
+        binary = self.tmp / "iphone-control"
+        args = " ".join(json.dumps(a) for a in (json.dumps(cfg), str(self.log)))
+        binary.write_text(f"#!/bin/sh\nexec {sys.executable} {server} \"$@\" {args}\n")
+        binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+        opts = {**FAST, **backend_kwargs}
+        self.backend = IphoneControlBackend(str(binary), **opts)
+        self.backend.start()
+
+    def calls(self) -> list[list]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def names(self) -> list[str]:
+        return [n for n, _ in self.calls()]
+
+    def clear(self) -> None:
+        self.log.write_text("")
+
+    def close(self) -> None:
+        self.backend.close()
+
+
+class TestThenElementsFastPath(unittest.TestCase):
+    def phone(self, cfg: dict, **kw) -> FakePhone:
+        p = FakePhone(cfg, **kw)
+        self.addCleanup(p.close)
+        return p
+
+    def test_each_action_is_a_single_call_with_then_elements(self) -> None:
+        cfg = {"screens": {"a": SCREEN_A, "b": SCREEN_B}, "on_action": "b"}
+        p = self.phone(cfg)
+        snap = p.backend.snapshot()
+        ref = next(r for r, el in snap.refs.items() if el.label == "Next")
+        for label, action in (
+            ("tap", lambda: p.backend.tap(ref)),
+            ("swipe", lambda: p.backend.swipe("up")),
+            ("back", lambda: p.backend.back()),
+            ("home", lambda: p.backend.home()),
+            ("open_app", lambda: p.backend.open_app("Settings")),
+        ):
+            p.clear()
+            p.backend._last_snapshot = snap  # reset the 'before' screen so the action visibly changes it
+            result = action()
+            calls = p.calls()
+            self.assertEqual(len(calls), 1, f"{label}: {calls}")
+            name, args = calls[0]
+            self.assertEqual(args["then"], "elements", label)
+            self.assertIn("then_settle", args)
+            self.assertIn("Done", [e.label for e in result.refs.values()], label)
+            self.assertNotIn("iphone_status", p.names())
+            self.assertNotIn("iphone_list_elements", p.names())
+
+    def test_bundle_id_tracking_without_status_calls(self) -> None:
+        cfg = {"screens": {"a": SCREEN_A, "b": SCREEN_B}, "on_action": "b"}
+        p = self.phone(cfg, settle_polls=0)
+        p.backend.snapshot()
+        self.assertEqual(p.backend.home().bundle_id, "com.apple.springboard")
+        self.assertEqual(p.backend.open_app("Settings").bundle_id, "com.apple.Preferences")
+        self.assertNotIn("iphone_status", p.names()[2:])
+        # a display name unknown to phoneref needs exactly one status call to learn the foreground app
+        p.clear()
+        snap = p.backend.open_app("Slack")
+        self.assertEqual(p.names(), ["iphone_launch_app", "iphone_status"])
+        self.assertEqual(snap.bundle_id, "com.apple.Preferences")  # fake reports its own fg
+
+    def test_type_text_is_tap_then_one_call_with_elements(self) -> None:
+        cfg = {"screens": {"f": SCREEN_FIELD}, "start": "f"}
+        p = self.phone(cfg)
+        snap = p.backend.snapshot()
+        ref = next(r for r, el in snap.refs.items() if el.label == "Search")
+        p.clear()
+        result = p.backend.type_text(ref, "Alex", clear=True, submit=True)
+        self.assertEqual(p.names(), ["iphone_tap", "iphone_type_text"])
+        self.assertEqual(p.calls()[1][1]["then"], "elements")
+        self.assertIn('val="Alex"', result.text)
+
+    def test_server_rejecting_then_falls_back_and_stays_off(self) -> None:
+        cfg = {"screens": {"a": SCREEN_A, "b": SCREEN_B}, "on_action": "b", "then_mode": "reject"}
+        p = self.phone(cfg)
+        snap = p.backend.snapshot()
+        ref = next(iter(snap.refs))
+        p.clear()
+        result = p.backend.tap(ref)
+        self.assertEqual(p.names(), ["iphone_tap", "iphone_tap", "iphone_status", "iphone_list_elements"])
+        self.assertIn("then", p.calls()[0][1])
+        self.assertNotIn("then", p.calls()[1][1])
+        self.assertIn("Done", [e.label for e in result.refs.values()])
+        self.assertFalse(p.backend.then_elements_active)
+        p.clear()
+        p.backend.tap(next(iter(result.refs)))
+        self.assertNotIn("then", p.calls()[0][1])
+
+    def test_unparseable_then_response_falls_back_then_disables(self) -> None:
+        cfg = {"screens": {"a": SCREEN_A, "b": SCREEN_B}, "on_action": "b", "then_mode": "ignore"}
+        p = self.phone(cfg)
+        snap = p.backend.snapshot()
+        ref = next(iter(snap.refs))
+        p.clear()
+        result = p.backend.tap(ref)
+        self.assertEqual(p.names(), ["iphone_tap", "iphone_status", "iphone_list_elements"])
+        self.assertIn("Done", [e.label for e in result.refs.values()])
+        self.assertTrue(p.backend.then_elements_active)  # one miss is tolerated
+        p.backend.tap(next(iter(result.refs)))
+        self.assertFalse(p.backend.then_elements_active)
+
+    def test_off_mode_never_sends_then(self) -> None:
+        cfg = {"screens": {"a": SCREEN_A, "b": SCREEN_B}, "on_action": "b"}
+        p = self.phone(cfg, then_elements="off")
+        snap = p.backend.snapshot()
+        p.backend.tap(next(iter(snap.refs)))
+        p.backend.swipe("down")
+        for name, args in p.calls():
+            self.assertNotIn("then", args, name)
+
+    def test_env_off_and_bad_mode(self) -> None:
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"PHONEREF_THEN_ELEMENTS": "off"}):
+            self.assertFalse(IphoneControlBackend("x").then_elements_active)
+        with self.assertRaises(ValueError):
+            IphoneControlBackend("x", then_elements="maybe")
+
+    def test_unrelated_action_error_is_raised_and_keeps_fast_path(self) -> None:
+        cfg = {"screens": {"a": SCREEN_A}, "fail_tap": True}
+        p = self.phone(cfg)
+        snap = p.backend.snapshot()
+        p.clear()
+        with self.assertRaises(BackendError):
+            p.backend.tap(next(iter(snap.refs)))
+        self.assertEqual(p.names(), ["iphone_tap"])  # not retried
+        self.assertTrue(p.backend.then_elements_active)
+
+    def test_settle_polls_until_screen_changes_and_is_bounded(self) -> None:
+        # The tap response still shows the old screen (animation not started); the 2nd re-list shows the new one.
+        cfg = {"screens": {"a": SCREEN_A, "b": SCREEN_B}, "on_list": "b", "changes_after_lists": 2}
+        p = self.phone(cfg, settle_polls=3)
+        snap = p.backend.snapshot()  # list #1
+        p.clear()
+        result = p.backend.tap(next(iter(snap.refs)))
+        self.assertEqual(p.names(), ["iphone_tap", "iphone_list_elements", "iphone_list_elements"])
+        self.assertIn("Done", [e.label for e in result.refs.values()])
+
+        never = self.phone({"screens": {"a": SCREEN_A}}, settle_polls=2)
+        snap = never.backend.snapshot()
+        never.clear()
+        never.backend.tap(next(iter(snap.refs)))
+        self.assertEqual(never.names(), ["iphone_tap", "iphone_list_elements", "iphone_list_elements"])  # bounded
+
+        none = self.phone({"screens": {"a": SCREEN_A}}, settle_polls=0)
+        snap = none.backend.snapshot()
+        none.clear()
+        none.backend.tap(next(iter(snap.refs)))
+        self.assertEqual(none.names(), ["iphone_tap"])
+
+    def test_element_limit_truncates_then_response(self) -> None:
+        many = "".join(f'Button "B{i}" @(100,{20 + i}) 50x20\n' for i in range(10))
+        p = self.phone({"screens": {"a": many}}, settle_polls=0)
+        p.backend.element_limit = 4
+        snap = p.backend.snapshot()
+        self.assertLessEqual(len(snap.refs), 10)  # list_elements limit is the server's job
+        result = p.backend.tap("@e1")
+        self.assertEqual(len(result.refs), 4)
+
+    def test_compact_ax_passthrough(self) -> None:
+        screen = 'StaticText "Hi" @(10,10) 20x20\nStaticText "Hi" @(10,40) 20x20\nButton "Go" @(50,50) 40x20\n'
+        off = self.phone({"screens": {"a": screen}}).backend.snapshot()
+        on = self.phone({"screens": {"a": screen}}, compact_ax=True).backend.snapshot()
+        self.assertEqual(off.text.count('text "Hi"'), 2)
+        self.assertEqual(on.text.count('text "Hi"'), 1)
+        self.assertEqual(list(off.refs), list(on.refs))
+
+
+class TestTypeTextRetryIsIdempotent(unittest.TestCase):
+    def test_retry_after_error_that_already_typed_does_not_duplicate(self) -> None:
+        cfg = {"screens": {"f": SCREEN_FIELD}, "start": "f", "fail_type_after_typing": True}
+        p = FakePhone(cfg)
+        self.addCleanup(p.close)
+        snap = p.backend.snapshot()
+        ref = next(r for r, el in snap.refs.items() if el.label == "Search")
+        result = p.backend.type_text(ref, "hello", clear=False, submit=False)
+        typed = [a for n, a in p.calls() if n == "iphone_type_text"]
+        self.assertEqual(len(typed), 1, "must not retype when the field already shows the text")
+        self.assertIn('val="hello"', result.text)
+        self.assertNotIn("hellohello", result.text)
+
+    def test_retry_when_nothing_was_typed_types_once_more(self) -> None:
+        cfg = {"screens": {"f": SCREEN_FIELD}, "start": "f", "fail_type_before_typing": True}
+        p = FakePhone(cfg)
+        self.addCleanup(p.close)
+        snap = p.backend.snapshot()
+        ref = next(r for r, el in snap.refs.items() if el.label == "Search")
+        result = p.backend.type_text(ref, "hello", clear=False, submit=False)
+        typed = [a for n, a in p.calls() if n == "iphone_type_text"]
+        self.assertEqual(len(typed), 2)
+        self.assertEqual(len([n for n in p.names() if n == "iphone_tap"]), 1)
+        self.assertIn('val="hello"', result.text)
+
+    def test_submit_is_still_attempted_when_text_already_typed(self) -> None:
+        cfg = {"screens": {"f": SCREEN_FIELD}, "start": "f", "fail_type_after_typing": True}
+        p = FakePhone(cfg)
+        self.addCleanup(p.close)
+        snap = p.backend.snapshot()
+        ref = next(r for r, el in snap.refs.items() if el.label == "Search")
+        p.backend.type_text(ref, "hello", clear=False, submit=True)
+        typed = [a for n, a in p.calls() if n == "iphone_type_text"]
+        self.assertEqual([a["text"] for a in typed], ["hello", ""])
+        self.assertTrue(typed[1]["submit"])
+
+    def test_existing_suffix_in_field_is_not_mistaken_for_typed(self) -> None:
+        # Field already ends with the text before we type (value unchanged) -> a retry must still type.
+        screen = 'TextField "Search" id="search" value="hello" @(196,142) 353x36\nKey "q" @(24,602) 38x54\n'
+        cfg = {"screens": {"f": screen}, "start": "f", "fail_type_before_typing": True}
+        p = FakePhone(cfg)
+        self.addCleanup(p.close)
+        snap = p.backend.snapshot()
+        ref = next(iter(snap.refs))
+        p.backend.type_text(ref, "hello", clear=False, submit=False)
+        self.assertEqual(len([a for n, a in p.calls() if n == "iphone_type_text"]), 2)
 
 
 if __name__ == "__main__":

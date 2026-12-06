@@ -9,6 +9,7 @@ ref -> Element lookup table for execution on either the simulator or real iOS.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import os
 import re
 from typing import Iterable
 
@@ -158,6 +159,59 @@ def _is_noise(el: Element) -> bool:
     return False
 
 
+COMPACT_AX_ENV = "PHONEREF_COMPACT_AX"
+
+
+def compact_ax_default() -> bool:
+    """`--compact-ax` default: off, unless PHONEREF_COMPACT_AX is 1/true/yes/on."""
+    return os.environ.get(COMPACT_AX_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _fully_offscreen(el: Element, screen_w: int, screen_h: int) -> bool:
+    half_w, half_h = el.w // 2, el.h // 2
+    return (
+        el.x + half_w < 0
+        or el.x - half_w > screen_w
+        or el.y + half_h < 0
+        or el.y - half_h > screen_h
+    )
+
+
+def prune_noise_elements(
+    elements: Iterable[Element],
+    *,
+    screen_w: int = 393,
+    screen_h: int = 852,
+) -> list[Element]:
+    """Drop clearly-noise *non-interactive* nodes; every interactive element (every future @eN) is kept.
+
+    Pruned: unlabeled+valueless text/containers, fully off-screen text, and static text that repeats an
+    earlier text line or equals the label of the interactive element just before it. Ref numbering is
+    unaffected because refs are only assigned to interactive elements.
+    """
+    out: list[Element] = []
+    seen_text: set[tuple[str, str, str]] = set()
+    prev_interactive_label = ""
+    for el in elements:
+        if el.interactive:
+            out.append(el)
+            prev_interactive_label = el.label
+            continue
+        if not el.label.strip() and not el.value.strip():
+            continue
+        if _fully_offscreen(el, screen_w, screen_h):
+            continue
+        key = (el.kind, el.label, el.value)
+        if key in seen_text:
+            continue
+        if el.label and el.label == prev_interactive_label and not el.value:
+            continue
+        seen_text.add(key)
+        out.append(el)
+        prev_interactive_label = ""
+    return out
+
+
 _LINE_START_RE = re.compile(r'^[A-Za-z0-9_]+\s+"')
 _MAX_CONTINUATION_LINES = 10
 
@@ -249,11 +303,17 @@ def render_snapshot(
     filter_text: str = "",
     drop_noise: bool = True,
     include_debug_header: bool = False,
+    compact: bool | None = None,
+    screen_w: int = 393,
+    screen_h: int = 852,
 ) -> Snapshot:
     """Build a Snapshot with sequential @eN refs and compact text output.
 
     By default emits only `app: <AppName>` so the Python simulator and real
     iOS `iphone-control` backend produce identical headers (zero train/serve skew).
+
+    `compact=True` (`--compact-ax`) additionally prunes noise text nodes via `prune_noise_elements`;
+    `None` follows PHONEREF_COMPACT_AX (default off), so base vs ablated runs stay comparable.
     """
     if isinstance(raw_text_or_elements, str):
         raw_text = raw_text_or_elements
@@ -275,6 +335,17 @@ def render_snapshot(
     refs: dict[str, Element] = {}
     out_elements: list[Element] = []
     next_ref = 1
+
+    if compact is None:
+        compact = compact_ax_default()
+    if compact:
+        kept = [el for el in parsed if not (drop_noise and _is_noise(el))]
+        if flt:
+            kept = [
+                el for el in kept
+                if flt in f"{el.kind} {el.label} {el.value} {el.element_id}".lower()
+            ]
+        parsed = prune_noise_elements(kept, screen_w=screen_w, screen_h=screen_h)
 
     for el in parsed:
         if drop_noise and _is_noise(el):

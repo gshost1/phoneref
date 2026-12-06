@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -111,6 +112,51 @@ def _trailing_repeat_count(steps: list[StepRecord]) -> int:
     return count
 
 
+LOOP_RECOVERY_ENV = "PHONEREF_LOOP_RECOVERY"
+DEFAULT_MAX_SINGLE_CHAR_TYPING = 4
+
+REPEAT_HINT = (
+    "NOTE: you have repeated the same action several times without progress. Do not repeat it again. "
+    "Re-read the latest screen and try a different element or approach (tap the field first, scroll, go back), "
+    "or call ask_user / done if you are stuck."
+)
+
+
+def loop_recovery_default() -> bool:
+    return os.environ.get(LOOP_RECOVERY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _single_char(rec: StepRecord) -> str:
+    """The one character a `type` step typed ('' if it typed anything else)."""
+    if rec.tool != "type":
+        return ""
+    text = rec.arguments.get("text")
+    return text if isinstance(text, str) and len(text) == 1 else ""
+
+
+def _trailing_single_char_typing(steps: list[StepRecord]) -> tuple[str, int]:
+    """(char, n): the last n `type` steps each typed that same single character (failed attempts count)."""
+    if not steps:
+        return "", 0
+    ch = _single_char(steps[-1])
+    if not ch:
+        return "", 0
+    n = 0
+    for s in reversed(steps):
+        if _single_char(s) != ch:
+            break
+        n += 1
+    return ch, n
+
+
+def single_char_hint(ch: str, n: int) -> str:
+    return (
+        f"NOTE: you typed the single character {ch!r} {n} times in a row. Do not type one character at a time. "
+        "Tap the input field if it is not focused, then call type once with the COMPLETE text; "
+        "if typing is not working, try a different element or call ask_user / done."
+    )
+
+
 @dataclass
 class _RunnerState:
     backend: PhoneBackend
@@ -123,6 +169,55 @@ class _RunnerState:
     consecutive_repeats: int = 0
     last_key: str = ""
     deadline: float | None = None  # time.monotonic() value; checked between steps
+    max_single_char_typing: int = DEFAULT_MAX_SINGLE_CHAR_TYPING  # 0 disables the single-char guard
+    loop_recovery: bool = field(default_factory=lambda: loop_recovery_default())  # inject one recovery hint at the first trigger, break on the next
+    recovery_sent: bool = False
+    guard_floor: int = 0  # steps before this index no longer count toward loop detection
+
+
+def _loop_reason(state: _RunnerState, tool: str) -> tuple[str, str] | None:
+    """(summary, hint) when a loop guard fires on the latest step, else None."""
+    window = state.steps[state.guard_floor:]
+    if state.max_single_char_typing > 0:
+        ch, n = _trailing_single_char_typing(window)
+        if n >= state.max_single_char_typing:
+            return (
+                f"loop detected: repeated single-character typing ({ch!r} x{n})",
+                single_char_hint(ch, n),
+            )
+    if tool != "done" and state.consecutive_repeats >= state.max_consecutive_repeats:
+        return ("loop detected: repeated action", REPEAT_HINT)
+    return None
+
+
+def _loop_result(state: _RunnerState, tool: str) -> EpisodeResult | None:
+    """Apply the loop guard: None to continue (possibly after injecting the one recovery hint), else the failure."""
+    found = _loop_reason(state, tool)
+    if found is None:
+        return None
+    summary, hint = found
+    if state.loop_recovery and not state.recovery_sent and state.steps:
+        # Append to the newest observation only: earlier turns stay byte-identical (prefix-cache stable).
+        last = state.steps[-1]
+        if last.error:
+            last.error = f"{last.error}\n{hint}"
+        else:
+            last.observation = f"{last.observation}\n{hint}" if last.observation else hint
+        state.recovery_sent = True
+        state.guard_floor = len(state.steps)
+        state.consecutive_repeats = 0
+        state.last_key = ""
+        return None
+    if state.recovery_sent:
+        summary += " (recovery hint ignored)"
+    return EpisodeResult(
+        task=state.task,
+        completed=False,
+        summary=summary,
+        steps=state.steps,
+        loop_detected=True,
+        waiting_for_user=False,
+    )
 
 
 def _run_state(
@@ -143,7 +238,7 @@ def _run_state(
                 waiting_for_user=False,
             )
     if state.steps:
-        state.consecutive_repeats = _trailing_repeat_count(state.steps)
+        state.consecutive_repeats = _trailing_repeat_count(state.steps[state.guard_floor:])
         if state.steps[-1].tool not in ("done", "ask_user") and not state.steps[-1].error:
             state.last_key = _action_key(state.steps[-1].tool, state.steps[-1].arguments)
 
@@ -208,15 +303,9 @@ def _run_state(
             else:
                 state.last_key = key
                 state.consecutive_repeats = 1
-            if state.consecutive_repeats >= state.max_consecutive_repeats and tool not in ("done",):
-                return EpisodeResult(
-                    task=state.task,
-                    completed=False,
-                    summary="loop detected: repeated action",
-                    steps=state.steps,
-                    loop_detected=True,
-                    waiting_for_user=False,
-                )
+            looped = _loop_result(state, tool)
+            if looped is not None:
+                return looped
             continue
 
         if outcome.snapshot is not None:
@@ -271,15 +360,9 @@ def _run_state(
         else:
             state.last_key = key
             state.consecutive_repeats = 1
-        if state.consecutive_repeats >= state.max_consecutive_repeats:
-            return EpisodeResult(
-                task=state.task,
-                completed=False,
-                summary="loop detected: repeated action",
-                steps=state.steps,
-                loop_detected=True,
-                waiting_for_user=False,
-            )
+        looped = _loop_result(state, outcome.tool)
+        if looped is not None:
+            return looped
 
     return EpisodeResult(
         task=state.task,
@@ -298,15 +381,25 @@ def run_episode(
     *,
     max_steps: int = 25,
     max_consecutive_repeats: int = 3,
+    max_single_char_typing: int = DEFAULT_MAX_SINGLE_CHAR_TYPING,
+    loop_recovery: bool | None = None,
     user_reply_fn: Callable[[str], str] | None = None,
     record_path: Path | None = None,
 ) -> EpisodeResult:
+    """Drive *backend* with *policy_fn*.
+
+    Loop guard: `max_consecutive_repeats` identical actions or `max_single_char_typing` identical single-character
+    `type` calls end the episode with loop_detected=True. With `loop_recovery` (default: PHONEREF_LOOP_RECOVERY,
+    off) the first trigger instead appends a recovery hint to the latest observation and only the next trigger breaks.
+    """
     state = _RunnerState(
         backend=backend,
         task=task,
         policy_fn=policy_fn,
         max_steps=max_steps,
         max_consecutive_repeats=max_consecutive_repeats,
+        max_single_char_typing=max_single_char_typing,
+        loop_recovery=loop_recovery_default() if loop_recovery is None else loop_recovery,
     )
     result = _run_state(state, user_reply_fn=user_reply_fn)
     if record_path is not None:
