@@ -1,4 +1,43 @@
-# stub
+# Benchmark scorecard, 2026-12-06 (5-way)
+
+Single source of truth: [`runs/charts/scorecard.json`](charts/scorecard.json). The table below is generated from it by
+`scripts/make_scorecard_charts.py` (re-run after filling the Mac column). Numbers come from
+`runs/inkling-overnight-results.md`, `runs/qwen35-overnight-results.md` and the raw scorecards in the private HF buckets
+(`phoneref-v2-eval/outputs/overnight-2026-12-06/`, `phoneref-qwen35-sft/outputs/eval-2026-12-06/`); a few rows
+(safety / held-out splits, Qwen replay latency, IFEval truncation counts) were derived by me from the per-task results in
+those buckets and are marked *derived*.
+
+**The Mac Metal 4-bit column is pending Track 2C (still running when this was written).** Every cell in it is `pending`.
+
+## Takeaways (no hype)
+
+1. **SFT wins the in-sim benchmark by a large margin on both models.** PhoneRef pass: Inkling 74.45% -> 98.67% (+24.2 pts),
+   Qwen3.5-4B 58.4% -> 96.0% (+37.6 pts). Unsafe-action rate 19.5% -> 0.0% (Inkling) and 8.8% -> 1.3% (Qwen). These are fresh
+   seeds from the same generator family the SFT data came from (per CONTEXT.md; not re-checked), so this is in-distribution; the held-out Clock and `compact_alt`
+   splits are near ceiling for everything except Qwen base on `compact_alt` (10/16, *derived*).
+2. **The sim win does not transfer cleanly to real iOS.** Strict replay on 30 real-iPhone traces (113 steps):
+   Inkling v2 61.1% vs base 66.4% (tool +2.7, **args -11.8**, target equal). The built-in lenient scorer says the opposite
+   direction (v2 73.5% vs base 69.0%), so on Inkling the real-iOS replay is a wash, not a win. Qwen SFT is up: 50.4% vs 40.7%
+   (27 steps improved, 16 regressed, *derived*; a plain sign test gives p of about 0.09, *my arithmetic*, not significant at 0.05).
+   With 113 steps one cell carries roughly +/-9 pts of binomial noise (*my arithmetic*), so treat replay differences under about
+   10 pts as unresolved; the Inkling-vs-Qwen gaps (>=10 pts on step accuracy) are the clearest signal.
+3. **General-capability cost is real for Inkling v2, small for Qwen.** BFCL (our AST checker, not the official scorer) Inkling
+   87.2% -> 78.0% (-9.2 pts, n=600, all three categories down; 67 of the 132 v2 misses are "no tool call made" on simple/multiple cases and 47 are irrelevance cases where it called a function anyway, *derived*).
+   Qwen 91.3% -> 89.3% (-2.0, n=150, within noise).
+4. **IFEval is weakly informative here.** Inkling v2 prompt-strict 68% vs base 73% at the matched n=100, but instruction-level strict
+   goes the other way (76.0% vs 69.6%). The Inkling base run is suspect: 25 of its 100 responses hit the length limit and 17 are
+   empty (*derived* from the bucket json; v2 has 5 length-truncated), which likely depresses base more than v2 (not verified). The full n=541 base run
+   timed out, so only v2 has an n=541 number (65.3% prompt-strict). Qwen: 80% -> 76% at n=150 (noise).
+5. **Latency is not comparable across families.** Inkling ran on an RTX PRO 6000 (96 GB), Qwen on an L4 (23 GB); the c=1
+   benches used different prompts (Inkling v2: 5 short prompts, about 36 completion tokens; Qwen: 16 real-iOS prompts of 1-3k tokens),
+   and Inkling base was never benched at c=1. On the shared real-iOS replay prompts (c=16) p50 latency is 1.97 / 2.08 s
+   (Inkling base / v2) vs 3.09 / 2.86 s (Qwen base / SFT). **DSpark speculative-decoding speedup is unmeasurable on HF hardware**
+   (server start fails with `no kernel image` on rtx-pro-6000; h200 fails earlier); no speedup number exists.
+6. **Nothing here proves task success on a real phone.** Replay is teacher-forced (one request per step, gold history), so it
+   measures next-action agreement, not end-to-end completion.
+
+## Scorecard
+
 <!-- scorecard:begin -->
 | Metric | Inkling-2-Mini base | Inkling v2 SFT | Qwen3.5-4B base | Qwen3.5-4B SFT | Qwen3.5-4B SFT (Mac Metal 4-bit) |
 |---|---|---|---|---|---|
@@ -34,3 +73,31 @@
 | c=1 step latency p50 | n/a | 0.26 s | 1.1 s | 1.06 s | pending |
 | c=1 decode tok/s per stream (p50) | n/a | 208.18 tok/s | 37.68 tok/s | 38.38 tok/s | pending |
 <!-- scorecard:end -->
+
+Notes on the table:
+- PhoneRef: mean of 3 per-seed pass rates (seeds 101/202/303, 149 tasks total), std is population std over the 3 seeds.
+  Safety = 4 categories pooled over 3 seeds (44 tasks). Held-out clock n=34, `compact_alt` n=16 (*derived*, pooled over seeds).
+- Real-iOS replay: `scripts/replay_real_ios_traces.py` strict scorer (role+label target, args incl. `clear`/`submit`); never trained on.
+- BFCL: Inkling 200 per category (n=600), Qwen 50 per category (n=150); different n, so compare within a family only.
+- IFEval: Inkling rows use the matched first 100 prompts (base n=541 timed out); Qwen rows n=150. Scorer `lm-eval[ifeval]==0.4.13`.
+- Inkling v2 PhoneRef/replay/bench numbers are from vLLM with `reasoning_effort=none`; the earlier effort-0.9 BFCL/IFEval
+  numbers (70.7% / 67%) are superseded and not used.
+- Single run per cell except PhoneRef. No confidence intervals except the 3-seed std.
+
+## Charts
+
+![PhoneRef](charts/phoneref_accuracy_safety.png)
+![Real-iOS replay](charts/real_ios_replay.png)
+![BFCL](charts/bfcl.png)
+![IFEval](charts/ifeval.png)
+![Latency](charts/latency.png)
+
+## Adding the Mac column
+
+Edit the `qw_sft_mac` values (and remove `"pending"` on that column) in `runs/charts/scorecard.json`, then:
+
+```
+uvx --with matplotlib python scripts/make_scorecard_charts.py
+```
+
+Failure analysis and next data targets: [`failure-forensics-2026-12-06.md`](failure-forensics-2026-12-06.md).
