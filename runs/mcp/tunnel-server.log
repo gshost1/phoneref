@@ -1,3 +1,0 @@
-phoneref mcp listening on http://127.0.0.1:48277/mcp
-20:39:01 GET /health 200 origin=- ua='curl/8.18.0'
-20:39:01 GET /health 200 origin=- ua='curl/8.18.0'
