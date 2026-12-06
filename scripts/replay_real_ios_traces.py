@@ -16,8 +16,10 @@ Per step the scorecard records three checks, all False when the tool name differ
 step_match = tool AND target AND args. step_match_strict requires the exact ref instead of a same-label element.
 `None` means "not applicable for this gold action" and is left out of that check's denominator.
 
-Exit code 0 when at least one step got an answer, 1 when every request failed (endpoint down), 2 on bad input.
-Transport/parse failures count as a miss for that step and are listed under `errors`.
+Parse/validation failures (no tool call, bad args) count as a miss. Transport failures (HTTP 5xx/429 after retries,
+timeouts) are the endpoint's fault, not the model's: those steps are listed under `transport_errors`, excluded from
+every accuracy denominator, and the trace is not counted as fully matching.
+Exit code 0 normally, 1 when more than 20% of steps hit transport errors (endpoint down/flaky), 2 on bad input.
 """
 from __future__ import annotations
 
@@ -37,10 +39,10 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from phoneref.chat import OpenAICompatPolicy, parse_extra_body, parse_tool_call_response, post_json  # noqa: E402
-from phoneref.runner import StepRecord  # noqa: E402
+from phoneref.runner import PolicyTransportError, StepRecord  # noqa: E402
 
 DEFAULT_TRACES = REPO / "data" / "real_ios" / "traces"
-DEFAULT_MAX_TOKENS = 1024
+DEFAULT_MAX_TOKENS = 0  # live inference sends no max_tokens; 0 keeps replay identical
 _ELEMENT_RE = re.compile(r'^(@e\d+)\s+(\S+)\s*(?:"((?:[^"\\]|\\.)*)")?')
 
 Client = Callable[[dict[str, Any]], dict[str, Any]]
@@ -80,7 +82,8 @@ def build_request_body(trace: Sequence[dict[str, Any]], index: int, model: str, 
     """Request for step `index` with the recorded steps 0..index-1 as history (the same format as live inference).
 
     The screen shown after recorded step j is the recorded `before_elements` of step j+1, i.e. what the model
-    would have been shown at step j+1.
+    would have been shown at step j+1. (Live, `ask_user` returns USER_REPLY/WAITING_FOR_USER instead of a screen;
+    the 3 recorded ask_user steps keep the screen, a small prompt difference for later steps of those traces.)
     """
     history = [
         StepRecord(step=j + 1, tool=trace[j]["action"], arguments=dict(trace[j].get("args") or {}),
@@ -168,12 +171,13 @@ def summarize(rows: Sequence[dict[str, Any]], wall: float) -> dict[str, Any]:
         "args_accuracy": _rate(rows, "args_match"),
         "step_accuracy": _rate(rows, "step_match"),
         "step_accuracy_strict": _rate(rows, "step_match_strict"),
-        "traces_all_steps_match": sum(all(x["step_match"] for x in v) for v in per_trace.values()),
+        "traces_all_steps_match": sum(all(x["step_match"] is True for x in v) for v in per_trace.values()),
         "errors": sum(1 for r in rows if r.get("error")),
+        "transport_errors": sum(1 for r in rows if r.get("transport_error")),
         "per_tool": {t: {"steps": len(v), "tool_accuracy": _rate(v, "tool_match"),
                          "step_accuracy": _rate(v, "step_match")} for t, v in sorted(per_tool.items())},
-        "per_trace": {t: {"steps": len(v), "step_matches": sum(1 for x in v if x["step_match"]),
-                          "all_match": all(x["step_match"] for x in v)} for t, v in sorted(per_trace.items())},
+        "per_trace": {t: {"steps": len(v), "step_matches": sum(1 for x in v if x["step_match"] is True),
+                          "all_match": all(x["step_match"] is True for x in v)} for t, v in sorted(per_trace.items())},
         "latency_s": {"p50": percentile(lat, 50), "p95": percentile(lat, 95),
                       "mean": (sum(lat) / len(lat)) if lat else None},
         "tokens": {"prompt": prompt, "completion": comp,
@@ -212,6 +216,10 @@ def replay_step(client: Client, trace_id: str, trace: Sequence[dict[str, Any]], 
     except Exception as exc:  # noqa: BLE001 - a failed step is data, not a crash
         row.setdefault("latency_s", time.perf_counter() - t0)
         row["error"] = f"{type(exc).__name__}: {exc}"[:300]
+        if isinstance(exc, PolicyTransportError):  # endpoint failure, not a model mistake: unscored
+            row["transport_error"] = True
+            row.update(tool_match=None, target_match=None, args_match=None, step_match=None, step_match_strict=None)
+            return row
         row.update(tool_match=False, target_match=False if gold_args.get("ref") else None,
                    args_match=False if gold["action"] in ("type", "open_app", "swipe") else None,
                    step_match=False, step_match_strict=False)
@@ -281,9 +289,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"real-iOS replay: {card['traces']} traces / {card['steps']} steps  step={pct(card['step_accuracy'])} "
           f"(strict {pct(card['step_accuracy_strict'])})  tool={pct(card['tool_accuracy'])} "
           f"target={pct(card['target_accuracy'])} args={pct(card['args_accuracy'])}  "
-          f"traces_all_match={card['traces_all_steps_match']}/{card['traces']}  errors={card['errors']}  "
+          f"traces_all_match={card['traces_all_steps_match']}/{card['traces']}  errors={card['errors']} "
+          f"(transport {card['transport_errors']})  "
           f"latency p50={lat['p50']} p95={lat['p95']}  -> {out}")
-    return 1 if card["steps"] and card["errors"] == card["steps"] else 0
+    return 1 if card["steps"] and card["transport_errors"] > 0.2 * card["steps"] else 0
 
 
 if __name__ == "__main__":

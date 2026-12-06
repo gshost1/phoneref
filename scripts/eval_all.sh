@@ -125,7 +125,7 @@ step() {
 if [ "$DRY_RUN" != 1 ]; then
   mkdir -p "$OUT_DIR"
   # A reused OUT_DIR must not feed an old bench result into this run's scorecard.
-  rm -f "$OUT_DIR/bfcl.json" "$OUT_DIR/ifeval.json"
+  rm -f "$OUT_DIR/bfcl.json" "$OUT_DIR/ifeval.json" "$OUT_DIR/real_ios.json"
 fi
 echo "# out dir: $OUT_DIR  endpoint: $BASE_URL  model: $MODEL  seeds: $SEEDS"
 

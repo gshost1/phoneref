@@ -60,7 +60,7 @@ def test_request_body_uses_recorded_history_and_screens():
     trace = make_trace()
     body = mod.build_request_body(trace, 2, "phoneref-4b")
     msgs = body["messages"]
-    assert body["model"] == "phoneref-4b" and body["temperature"] == 0.0 and body["max_tokens"] == mod.DEFAULT_MAX_TOKENS
+    assert body["model"] == "phoneref-4b" and body["temperature"] == 0.0 and "max_tokens" not in body
     assert body["tool_choice"] == "auto" and len(body["tools"]) == 9
     assert [m["role"] for m in msgs] == ["system", "user", "assistant", "tool", "assistant", "tool"]
     assert "Task: Switch to Dark Mode." in msgs[1]["content"] and SCREEN1[1] in msgs[1]["content"]
@@ -71,10 +71,10 @@ def test_request_body_uses_recorded_history_and_screens():
 
 
 def test_first_step_has_no_history_and_options_pass_through():
-    body = mod.build_request_body(make_trace(), 0, "m", max_tokens=0, reasoning_effort="none",
+    body = mod.build_request_body(make_trace(), 0, "m", max_tokens=256, reasoning_effort="none",
                                   extra_body={"top_p": 0.5})
     assert [m["role"] for m in body["messages"]] == ["system", "user"]
-    assert "max_tokens" not in body and body["top_p"] == 0.5
+    assert body["max_tokens"] == 256 and body["top_p"] == 0.5
     assert body["chat_template_kwargs"] == {"reasoning_effort": "none"}
 
 
@@ -162,12 +162,31 @@ def test_wrong_answers_and_errors_are_counted_not_raised():
     card = mod.run_replay(client, "m", {"t": trace}, concurrency=1)
     rows = {r["step"]: r for r in card["rows"]}
     assert rows[1]["tool_match"] and rows[1]["target_match"] is False and not rows[1]["step_match"]
-    assert "endpoint exploded" in rows[2]["error"] and rows[2]["step_match"] is False
+    assert "endpoint exploded" in rows[2]["error"] and rows[2]["step_match"] is False and "transport_error" not in rows[2]
     assert rows[2]["args_match"] is False and rows[2]["target_match"] is False
     assert rows[3]["step_match"]
     assert card["errors"] == 1 and card["step_accuracy"] == pytest.approx(1 / 3)
     assert card["tool_accuracy"] == pytest.approx(2 / 3)
     assert card["traces_all_steps_match"] == 0
+
+
+def test_transport_errors_are_unscored_and_flagged():
+    from phoneref.runner import PolicyTransportError
+
+    trace = make_trace()
+
+    def client(body: dict) -> dict:
+        n = sum(1 for m in body["messages"] if m["role"] == "assistant")
+        if n == 1:
+            raise PolicyTransportError("HTTP 503")
+        return oracle_client(trace)(body)
+
+    card = mod.run_replay(client, "m", {"t": trace}, concurrency=1)
+    assert card["transport_errors"] == 1 and card["errors"] == 1
+    assert card["rows"][1]["transport_error"] and card["rows"][1]["step_match"] is None
+    assert card["step_accuracy"] == 1.0 and card["tool_accuracy"] == 1.0  # 2 answered steps, both right
+    assert card["traces_all_steps_match"] == 0  # a trace with an unscored step is not a full match
+    assert card["per_trace"]["t"] == {"steps": 3, "step_matches": 2, "all_match": False}
 
 
 def test_unparseable_reply_is_an_error_row():
@@ -239,18 +258,21 @@ def test_cli_writes_scorecard(tmp_path, monkeypatch):
     assert card["step_accuracy"] == 1.0 and card["concurrency"] == 2 and card["base_url"] == "http://x/v1"
 
 
-def test_cli_alias_traces_dir_and_all_errors_exit_1(tmp_path, monkeypatch):
+def test_cli_alias_traces_dir_and_transport_failures_exit_1(tmp_path, monkeypatch):
+    from phoneref.runner import PolicyTransportError
+
     d = tmp_path / "traces"
     d.mkdir()
     (d / "t.jsonl").write_text("\n".join(json.dumps(r) for r in make_trace()) + "\n")
 
     def boom(body: dict) -> dict:
-        raise ConnectionError("down")
+        raise PolicyTransportError("down")
 
     monkeypatch.setattr(mod, "make_http_client", lambda *a, **k: boom)
     rc = mod.main(["--traces-dir", str(d), "--base-url", "http://x/v1", "--model", "m", "--out", str(tmp_path / "o.json")])
     assert rc == 1
-    assert json.loads((tmp_path / "o.json").read_text())["errors"] == 3
+    card = json.loads((tmp_path / "o.json").read_text())
+    assert card["errors"] == 3 and card["transport_errors"] == 3 and card["step_accuracy"] is None
 
 
 def test_cli_bad_input(tmp_path, monkeypatch, capsys):
