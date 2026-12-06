@@ -33,7 +33,7 @@
 set -u
 set -o pipefail
 
-RUNTIME="${PHONEREF_RUNTIME:-mlx}"
+RUNTIME="${PHONEREF_RUNTIME:-}"
 MODELS_DIR="${PHONEREF_MODELS_DIR:-$HOME/phoneref-models/gguf}"
 REPO="${PHONEREF_GGUF_REPO:-cioran123/phoneref-qwen35-4b-sft-gguf}"
 MLX_DIR="${PHONEREF_MLX_DIR:-$HOME/phoneref-models/mlx-4bit}"
@@ -55,7 +55,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     start|stop|status|env) CMD="$1" ;;
     --dry-run) DRY_RUN=1 ;;
-    --runtime) shift; RUNTIME="${1:-}" ;;
+    --runtime) shift; RUNTIME="${1:-}"; [ -n "$RUNTIME" ] || RUNTIME=bad ;;
     --quant) shift; QUANT="${1:-}" ;;
     --port) shift; PORT="${1:-}" ;;
     -h|--help) usage; exit 0 ;;
@@ -64,14 +64,21 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$CMD" ] || { usage >&2; exit 2; }
+# env/status/stop follow whatever `start` launched on this port unless --runtime/PHONEREF_RUNTIME says otherwise.
+if [ -z "$RUNTIME" ]; then
+  RUNTIME="$(cat "$STATE_DIR/server-$PORT.runtime" 2>/dev/null || true)"
+  [ -n "$RUNTIME" ] || RUNTIME=mlx
+fi
 case "$RUNTIME" in mlx|llama) ;; *) echo "unsupported --runtime '$RUNTIME' (mlx or llama)" >&2; exit 2 ;; esac
 case "$QUANT" in IQ4_XS|Q4_K_M) ;; *) echo "unsupported --quant '$QUANT' (IQ4_XS or Q4_K_M)" >&2; exit 2 ;; esac
 case "$PORT" in ''|*[!0-9]*) echo "invalid --port '$PORT'" >&2; exit 2 ;; esac
+{ [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ]; } || { echo "invalid --port '$PORT' (1-65535)" >&2; exit 2; }
 
 FILE="phoneref-qwen35-4b-sft-${QUANT}.gguf"
 MODEL="$MODELS_DIR/$FILE"
 [ "$RUNTIME" = mlx ] && SERVED="default_model" || SERVED="$NAME"
 PIDFILE="$STATE_DIR/server-$PORT.pid"
+RUNFILE="$STATE_DIR/server-$PORT.runtime"
 LOGFILE="$STATE_DIR/server-$PORT.log"
 
 # Print every command in dry-run mode, run it otherwise.
@@ -96,7 +103,7 @@ pid_alive() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
 # True only if the pid really is a llama-server listening for our port (never kill a recycled pid).
 pid_is_ours() {
   local pid; pid="$(cat "$PIDFILE" 2>/dev/null)" || return 1
-  ps -p "$pid" -o command= 2>/dev/null | grep -Eq -- "(llama-server|mlx_lm).*--port $PORT"
+  ps -p "$pid" -o command= 2>/dev/null | grep -Eq -- "(llama-server|mlx_lm).*--port $PORT( |$)"
 }
 
 download_model() {
@@ -119,7 +126,8 @@ hf_cmd() {
 
 ensure_mlx_venv() {
   [ -x "$MLX_VENV/bin/mlx_lm.server" ] && return 0
-  run uv venv "$MLX_VENV" --python 3.12
+  # --clear: a half-finished venv from an interrupted install must not block the retry.
+  run uv venv --clear "$MLX_VENV" --python 3.12
   run uv pip install --python "$MLX_VENV/bin/python" mlx-lm
 }
 
@@ -139,15 +147,15 @@ case "$CMD" in
       echo "+ rm -f $PIDFILE"
       exit 0
     fi
-    if ! pid_alive; then rm -f "$PIDFILE"; echo "not running (port $PORT)"; exit 0; fi
+    if ! pid_alive; then rm -f "$PIDFILE" "$RUNFILE"; echo "not running (port $PORT)"; exit 0; fi
     if ! pid_is_ours; then
-      rm -f "$PIDFILE"; echo "pidfile pointed at a different process; left it alone"; exit 0
+      rm -f "$PIDFILE" "$RUNFILE"; echo "pidfile pointed at a different process; left it alone"; exit 0
     fi
     pid="$(cat "$PIDFILE")"
     kill "$pid" 2>/dev/null
     for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
     kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
-    rm -f "$PIDFILE"; echo "stopped server pid $pid" ;;
+    rm -f "$PIDFILE" "$RUNFILE"; echo "stopped server pid $pid" ;;
 
   start)
     if [ "$RUNTIME" = llama ] && [ "$DRY_RUN" != 1 ] && ! command -v "$LLAMA_SERVER" >/dev/null 2>&1; then
@@ -176,17 +184,21 @@ case "$CMD" in
       print_env
       exit 0
     fi
-    "${SERVER[@]}" > "$LOGFILE" 2>&1 &
+    if curl -s -o /dev/null "http://$HOST:$PORT/" 2>/dev/null; then
+      echo "port $PORT is already in use by something else; pick another --port" >&2; exit 7
+    fi
+    nohup "${SERVER[@]}" > "$LOGFILE" 2>&1 &
     pid=$!
     echo "$pid" > "$PIDFILE"
+    echo "$RUNTIME" > "$RUNFILE"
     for _ in $(seq 1 240); do
+      kill -0 "$pid" 2>/dev/null || { echo "server exited early; see $LOGFILE" >&2; rm -f "$PIDFILE" "$RUNFILE"; exit 5; }
       if curl -sf "http://$HOST:$PORT$HEALTH" >/dev/null 2>&1; then
         echo "$RUNTIME server up: pid $pid, http://$HOST:$PORT (log $LOGFILE)"
         print_env; exit 0
       fi
-      kill -0 "$pid" 2>/dev/null || { echo "server exited early; see $LOGFILE" >&2; rm -f "$PIDFILE"; exit 5; }
       sleep 0.5
     done
     echo "timed out waiting for the server; see $LOGFILE" >&2
-    kill "$pid" 2>/dev/null; rm -f "$PIDFILE"; exit 6 ;;
+    kill "$pid" 2>/dev/null; rm -f "$PIDFILE" "$RUNFILE"; exit 6 ;;
 esac

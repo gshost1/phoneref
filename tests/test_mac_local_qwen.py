@@ -42,7 +42,7 @@ class MacLocalQwen(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         out = r.stdout
         self.assertIn("cioran123/phoneref-qwen35-4b-sft-mlx --local-dir " + self.mlx, out)
-        self.assertIn("uv venv " + self.venv, out)
+        self.assertIn("uv venv --clear " + self.venv, out)
         self.assertIn("uv pip install --python " + self.venv + "/bin/python mlx-lm", out)
         self.assertIn(self.venv + "/bin/mlx_lm.server --model " + self.mlx, out)
         for flag in ("--host 127.0.0.1", "--port 8089", "--prompt-cache-bytes 600000000",
@@ -108,11 +108,34 @@ class MacLocalQwen(unittest.TestCase):
         self.assertIn("OPENAI_BASE_URL=http://127.0.0.1:9000/v1", r.stdout)
         self.assertIn("phoneref mcp", r.stdout)
 
+    def test_env_follows_runtime_of_running_server(self) -> None:
+        Path(self.state).mkdir(parents=True)
+        (Path(self.state) / "server-9000.runtime").write_text("llama\n")
+        r = _run("env", "--port", "9000", PHONEREF_STATE_DIR=self.state)
+        self.assertIn("OPENAI_MODEL=phoneref-4b", r.stdout)
+        r = _run("env", "--port", "9000", "--runtime", "mlx", PHONEREF_STATE_DIR=self.state)
+        self.assertIn("OPENAI_MODEL=default_model", r.stdout)
+
+    def test_stop_leaves_foreign_pid_alone(self) -> None:
+        sleeper = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(sleeper.kill)
+        Path(self.state).mkdir(parents=True)
+        (Path(self.state) / "server-8089.pid").write_text(str(sleeper.pid))
+        r = _run("stop", PHONEREF_STATE_DIR=self.state)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("left it alone", r.stdout)
+        self.assertIsNone(sleeper.poll(), "stop must not kill a process that is not our server")
+        self.assertFalse((Path(self.state) / "server-8089.pid").exists())
+
     def test_bad_arguments(self) -> None:
         self.assertEqual(_run().returncode, 2)
         self.assertEqual(_run("start", "--quant", "bogus", "--dry-run").returncode, 2)
         self.assertEqual(_run("start", "--port", "x", "--dry-run").returncode, 2)
         self.assertEqual(_run("start", "--runtime", "bogus", "--dry-run").returncode, 2)
+        self.assertEqual(_run("start", "--port", "0", "--dry-run").returncode, 2)
+        self.assertEqual(_run("start", "--port", "70000", "--dry-run").returncode, 2)
+        self.assertEqual(_run("start", "--port").returncode, 2)
+        self.assertEqual(_run("start", "--runtime").returncode, 2)
         self.assertEqual(_run("frobnicate").returncode, 2)
 
 
