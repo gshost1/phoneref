@@ -157,9 +157,9 @@ def assert_private(api: Any, repo_id: str) -> None:
 
 
 def ensure_private_repo(repo_id: str) -> Any:
+    assert repo_id in PRIVATE_REPOS, f"unexpected repo id {repo_id}"
     from huggingface_hub import HfApi
 
-    assert repo_id in PRIVATE_REPOS, f"unexpected repo id {repo_id}"
     api = HfApi()
     api.create_repo(repo_id, repo_type="model", private=True, exist_ok=True)
     assert_private(api, repo_id)

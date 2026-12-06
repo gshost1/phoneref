@@ -3,7 +3,7 @@
 #   env: BUCKET_MOUNT (default /bucket), OUT_PREFIX (bucket path for the job log); HF_TOKEN comes from `-s HF_TOKEN`.
 # Stages: 1 LoRA -> private repo | 2 merge BF16 + sanity generation | 3 BF16 -> private repo (for MLX on the Mac)
 #         4 llama.cpp GGUF Q4_K_M + IQ4_XS -> private repo. Stage 4 failing never costs stages 1-3.
-# Never prints the token; no `set -x`.
+# Never prints the token (no shell tracing).
 set -euo pipefail
 
 MOUNT="${BUCKET_MOUNT:-/bucket}"
