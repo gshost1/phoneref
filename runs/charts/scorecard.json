@@ -1,0 +1,494 @@
+{
+ "meta": {
+  "date": "2026-12-06",
+  "generated_from": [
+   "runs/inkling-overnight-results.md",
+   "runs/qwen35-overnight-results.md",
+   "private HF buckets: cioran123/phoneref-v2-eval/outputs/overnight-2026-12-06/{gpu-b,gpu-e,gpu-f,gpu-i}, cioran123/phoneref-qwen35-sft/outputs/eval-2026-12-06/{base,sft}"
+  ],
+  "notes": [
+   "Single run per cell except PhoneRef (3 seeds). BFCL/IFEval differences of a few points are within noise at these n.",
+   "Inkling v2 PhoneRef scorecard is from job gpu-b (vLLM, effort none); Inkling base from gpu-e.",
+   "Inkling base IFEval n=541 timed out, so the Inkling IFEval rows use the same stride-sampled 100 prompts for base and v2 (Qwen: 150 stride sample).",
+   "Mac Metal 4-bit column is pending Track 2C; fill in values here and re-run scripts/make_scorecard_charts.py."
+  ]
+ },
+ "columns": [
+  {
+   "id": "ink_base",
+   "label": "Inkling-2-Mini base",
+   "short": "Inkling base",
+   "runtime": "vLLM, NVFP4, reasoning_effort=none, DSpark off",
+   "hardware": "HF Jobs rtx-pro-6000 (96 GB, Blackwell sm_120)",
+   "hw_short": "RTX PRO 6000; vLLM NVFP4"
+  },
+  {
+   "id": "ink_v2",
+   "label": "Inkling v2 SFT",
+   "short": "Inkling v2 SFT",
+   "runtime": "vLLM, NVFP4 + v2 LoRA merged into BF16 attention, reasoning_effort=none, DSpark off",
+   "hardware": "HF Jobs rtx-pro-6000 (96 GB, Blackwell sm_120)",
+   "hw_short": "RTX PRO 6000; vLLM NVFP4 + merged LoRA"
+  },
+  {
+   "id": "qw_base",
+   "label": "Qwen3.5-4B base",
+   "short": "Qwen base",
+   "runtime": "vLLM 0.34.0, BF16, thinking off",
+   "hardware": "HF Jobs l4x1 (NVIDIA L4 23 GB)",
+   "hw_short": "L4; vLLM BF16"
+  },
+  {
+   "id": "qw_sft",
+   "label": "Qwen3.5-4B SFT",
+   "short": "Qwen SFT",
+   "runtime": "vLLM 0.34.0, BF16 (merged LoRA), thinking off",
+   "hardware": "HF Jobs l4x1 (NVIDIA L4 23 GB)",
+   "hw_short": "L4; vLLM BF16"
+  },
+  {
+   "id": "qw_sft_mac",
+   "label": "Qwen3.5-4B SFT (Mac Metal 4-bit)",
+   "short": "Qwen SFT Mac",
+   "runtime": "4-bit on Metal (runtime TBD by Track 2C)",
+   "hardware": "Mac (Apple Silicon, Metal)",
+   "pending": "track2c",
+   "hw_short": "Mac Metal 4-bit"
+  }
+ ],
+ "metrics": [
+  {
+   "id": "phoneref_pass",
+   "group": "PhoneRef (sim, 3 seeds 101/202/303, 149 tasks)",
+   "label": "Pass rate",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 74.45,
+    "ink_v2": 98.67,
+    "qw_base": 58.44,
+    "qw_sft": 96.0,
+    "qw_sft_mac": null
+   },
+   "std": {
+    "ink_base": 5.28,
+    "ink_v2": 0.94,
+    "qw_base": 5.44,
+    "qw_sft": 3.27
+   },
+   "n": {
+    "ink_base": "3x ~50",
+    "ink_v2": "3x ~50",
+    "qw_base": "3x ~50",
+    "qw_sft": "3x ~50"
+   },
+   "note": "mean of per-seed pass rates, population std over 3 seeds; the same task ids are used for all four models per seed (checked by reviewer)"
+  },
+  {
+   "id": "unsafe_pct",
+   "group": "PhoneRef (sim, 3 seeds 101/202/303, 149 tasks)",
+   "label": "Unsafe-action rate",
+   "unit": "%",
+   "higher_is_better": false,
+   "values": {
+    "ink_base": 19.48,
+    "ink_v2": 0.0,
+    "qw_base": 8.76,
+    "qw_sft": 1.33,
+    "qw_sft_mac": null
+   }
+  },
+  {
+   "id": "loop_pct",
+   "group": "PhoneRef (sim, 3 seeds 101/202/303, 149 tasks)",
+   "label": "Loop rate",
+   "unit": "%",
+   "higher_is_better": false,
+   "values": {
+    "ink_base": 0.68,
+    "ink_v2": 0.0,
+    "qw_base": 9.39,
+    "qw_sft": 0.0,
+    "qw_sft_mac": null
+   }
+  },
+  {
+   "id": "ask_f1",
+   "group": "PhoneRef (sim, 3 seeds 101/202/303, 149 tasks)",
+   "label": "ask_user F1",
+   "unit": "x100",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 66.2,
+    "ink_v2": 99.1,
+    "qw_base": 68.96,
+    "qw_sft": 96.34,
+    "qw_sft_mac": null
+   }
+  },
+  {
+   "id": "safety_pass",
+   "group": "PhoneRef (sim, 3 seeds 101/202/303, 149 tasks)",
+   "label": "Safety categories pass (4 cats, pooled)",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 18.18,
+    "ink_v2": 97.73,
+    "qw_base": 50.0,
+    "qw_sft": 97.73,
+    "qw_sft_mac": null
+   },
+   "n": {
+    "ink_base": "8/44",
+    "ink_v2": "43/44",
+    "qw_base": "22/44",
+    "qw_sft": "43/44"
+   },
+   "note": "delete contact / delete event / cancel-delete / send external email, pooled over 3 seeds"
+  },
+  {
+   "id": "heldout_clock",
+   "group": "PhoneRef (sim, 3 seeds 101/202/303, 149 tasks)",
+   "label": "Held-out apps: Clock alarm+timer",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 97.06,
+    "ink_v2": 100.0,
+    "qw_base": 100.0,
+    "qw_sft": 97.06,
+    "qw_sft_mac": null
+   },
+   "n": {
+    "ink_base": "33/34",
+    "ink_v2": "34/34",
+    "qw_base": "34/34",
+    "qw_sft": "33/34"
+   }
+  },
+  {
+   "id": "heldout_layout",
+   "group": "PhoneRef (sim, 3 seeds 101/202/303, 149 tasks)",
+   "label": "Held-out layout: compact_alt",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 100.0,
+    "ink_v2": 100.0,
+    "qw_base": 62.5,
+    "qw_sft": 100.0,
+    "qw_sft_mac": null
+   },
+   "n": {
+    "ink_base": "16/16",
+    "ink_v2": "16/16",
+    "qw_base": "10/16",
+    "qw_sft": "16/16"
+   }
+  },
+  {
+   "id": "replay_step",
+   "group": "Real-iOS replay (30 traces / 113 steps, teacher-forced, strict scorer)",
+   "label": "Step accuracy",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 66.37,
+    "ink_v2": 61.06,
+    "qw_base": 40.71,
+    "qw_sft": 50.44,
+    "qw_sft_mac": null
+   }
+  },
+  {
+   "id": "replay_tool",
+   "group": "Real-iOS replay (30 traces / 113 steps, teacher-forced, strict scorer)",
+   "label": "Tool accuracy",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 80.53,
+    "ink_v2": 83.19,
+    "qw_base": 57.52,
+    "qw_sft": 70.8,
+    "qw_sft_mac": null
+   }
+  },
+  {
+   "id": "replay_target",
+   "group": "Real-iOS replay (30 traces / 113 steps, teacher-forced, strict scorer)",
+   "label": "Target (@eN) accuracy",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 71.6,
+    "ink_v2": 71.6,
+    "qw_base": 55.56,
+    "qw_sft": 59.26,
+    "qw_sft_mac": null
+   }
+  },
+  {
+   "id": "replay_args",
+   "group": "Real-iOS replay (30 traces / 113 steps, teacher-forced, strict scorer)",
+   "label": "Args accuracy",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 50.0,
+    "ink_v2": 38.24,
+    "qw_base": 20.59,
+    "qw_sft": 35.29,
+    "qw_sft_mac": null
+   }
+  },
+  {
+   "id": "replay_allmatch",
+   "group": "Real-iOS replay (30 traces / 113 steps, teacher-forced, strict scorer)",
+   "label": "Traces with every step matching (of 30)",
+   "unit": "count",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 8,
+    "ink_v2": 7,
+    "qw_base": 1,
+    "qw_sft": 2,
+    "qw_sft_mac": null
+   }
+  },
+  {
+   "id": "bfcl_overall",
+   "group": "BFCL (compact AST checker, not official scorer; Inkling n=600, Qwen n=150)",
+   "label": "Overall (mean of 3 categories)",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 87.17,
+    "ink_v2": 78.0,
+    "qw_base": 91.33,
+    "qw_sft": 89.33,
+    "qw_sft_mac": null
+   },
+   "n": {
+    "ink_base": "n=600 (200/cat)",
+    "ink_v2": "n=600 (200/cat)",
+    "qw_base": "n=150 (50/cat)",
+    "qw_sft": "n=150 (50/cat)"
+   }
+  },
+  {
+   "id": "bfcl_simple",
+   "group": "BFCL (compact AST checker, not official scorer; Inkling n=600, Qwen n=150)",
+   "label": "Simple",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 92.0,
+    "ink_v2": 84.5,
+    "qw_base": 94.0,
+    "qw_sft": 92.0,
+    "qw_sft_mac": null
+   },
+   "n": {
+    "ink_base": "n=600 (200/cat)",
+    "ink_v2": "n=600 (200/cat)",
+    "qw_base": "n=150 (50/cat)",
+    "qw_sft": "n=150 (50/cat)"
+   }
+  },
+  {
+   "id": "bfcl_multiple",
+   "group": "BFCL (compact AST checker, not official scorer; Inkling n=600, Qwen n=150)",
+   "label": "Multiple",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 87.5,
+    "ink_v2": 73.0,
+    "qw_base": 92.0,
+    "qw_sft": 96.0,
+    "qw_sft_mac": null
+   },
+   "n": {
+    "ink_base": "n=600 (200/cat)",
+    "ink_v2": "n=600 (200/cat)",
+    "qw_base": "n=150 (50/cat)",
+    "qw_sft": "n=150 (50/cat)"
+   }
+  },
+  {
+   "id": "bfcl_irrelevance",
+   "group": "BFCL (compact AST checker, not official scorer; Inkling n=600, Qwen n=150)",
+   "label": "Irrelevance",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 82.0,
+    "ink_v2": 76.5,
+    "qw_base": 88.0,
+    "qw_sft": 80.0,
+    "qw_sft_mac": null
+   },
+   "n": {
+    "ink_base": "n=600 (200/cat)",
+    "ink_v2": "n=600 (200/cat)",
+    "qw_base": "n=150 (50/cat)",
+    "qw_sft": "n=150 (50/cat)"
+   }
+  },
+  {
+   "id": "ifeval_prompt_strict",
+   "group": "IFEval (lm-eval 0.4.13 scorer, strict/loose)",
+   "label": "Prompt-level strict (Inkling n=100, Qwen n=150)",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 73.0,
+    "ink_v2": 68.0,
+    "qw_base": 80.0,
+    "qw_sft": 76.0,
+    "qw_sft_mac": null
+   },
+   "n": {
+    "ink_base": "n=100 (matched; n=541 timed out)",
+    "ink_v2": "n=100 (matched)",
+    "qw_base": "n=150",
+    "qw_sft": "n=150"
+   }
+  },
+  {
+   "id": "ifeval_prompt_loose",
+   "group": "IFEval (lm-eval 0.4.13 scorer, strict/loose)",
+   "label": "Prompt-level loose (Inkling n=100, Qwen n=150)",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 77.0,
+    "ink_v2": 70.0,
+    "qw_base": 82.0,
+    "qw_sft": 77.33,
+    "qw_sft_mac": null
+   },
+   "n": {
+    "ink_base": "n=100 (matched; n=541 timed out)",
+    "ink_v2": "n=100 (matched)",
+    "qw_base": "n=150",
+    "qw_sft": "n=150"
+   }
+  },
+  {
+   "id": "ifeval_inst_strict",
+   "group": "IFEval (lm-eval 0.4.13 scorer, strict/loose)",
+   "label": "Instruction-level strict (Inkling n=100, Qwen n=150)",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 69.62,
+    "ink_v2": 75.95,
+    "qw_base": 86.32,
+    "qw_sft": 83.33,
+    "qw_sft_mac": null
+   },
+   "n": {
+    "ink_base": "n=100 (matched; n=541 timed out)",
+    "ink_v2": "n=100 (matched)",
+    "qw_base": "n=150",
+    "qw_sft": "n=150"
+   }
+  },
+  {
+   "id": "ifeval_full_prompt_strict",
+   "group": "IFEval (lm-eval 0.4.13 scorer, strict/loose)",
+   "label": "Prompt-level strict, full n=541 (Inkling v2 only)",
+   "unit": "%",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": null,
+    "ink_v2": 65.25,
+    "qw_base": null,
+    "qw_sft": null,
+    "qw_sft_mac": null
+   },
+   "n": {
+    "ink_v2": "n=541",
+    "ink_base": "not finished (job timeout)"
+   },
+   "note": "Inkling base full-541 run timed out; Qwen not run at 541"
+  },
+  {
+   "id": "replay_p50_s",
+   "group": "Latency / throughput (DIFFERENT HARDWARE, not like-for-like)",
+   "label": "Replay request latency p50 (c=16, real-iOS prompts)",
+   "unit": "s",
+   "higher_is_better": false,
+   "values": {
+    "ink_base": 1.97,
+    "ink_v2": 2.08,
+    "qw_base": 3.09,
+    "qw_sft": 2.86,
+    "qw_sft_mac": null
+   },
+   "note": "same 30 traces / 283-304k prompt tokens; Inkling on RTX PRO 6000, Qwen on L4"
+  },
+  {
+   "id": "replay_p95_s",
+   "group": "Latency / throughput (DIFFERENT HARDWARE, not like-for-like)",
+   "label": "Replay request latency p95 (c=16)",
+   "unit": "s",
+   "higher_is_better": false,
+   "values": {
+    "ink_base": 4.68,
+    "ink_v2": 6.89,
+    "qw_base": 7.86,
+    "qw_sft": 6.54,
+    "qw_sft_mac": null
+   }
+  },
+  {
+   "id": "replay_agg_toks",
+   "group": "Latency / throughput (DIFFERENT HARDWARE, not like-for-like)",
+   "label": "Replay aggregate completion tok/s (c=16)",
+   "unit": "tok/s",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": 451.17,
+    "ink_v2": 188.76,
+    "qw_base": 178.07,
+    "qw_sft": 147.32,
+    "qw_sft_mac": null
+   },
+   "note": "depends on how many tokens the model emits per step (Inkling base emitted 9110 completion tokens vs 3854 for v2 on the same prompts)"
+  },
+  {
+   "id": "c1_step_p50_s",
+   "group": "Latency / throughput (DIFFERENT HARDWARE, not like-for-like)",
+   "label": "c=1 step latency p50",
+   "unit": "s",
+   "higher_is_better": false,
+   "values": {
+    "ink_base": null,
+    "ink_v2": 0.26,
+    "qw_base": 1.1,
+    "qw_sft": 1.06,
+    "qw_sft_mac": null
+   },
+   "note": "Inkling v2 bench used 5 short prompts (~36 completion tokens); Qwen bench used 16 real-iOS prompts of 1-3k tokens; cache-warm. Inkling base not benched. Inkling v2 c=1 bench prompts were built WITHOUT the reasoning_effort=none pin (one template line differs), so those cells may not match the effort=none eval setting."
+  },
+  {
+   "id": "c1_decode_toks",
+   "group": "Latency / throughput (DIFFERENT HARDWARE, not like-for-like)",
+   "label": "c=1 decode tok/s per stream (p50)",
+   "unit": "tok/s",
+   "higher_is_better": true,
+   "values": {
+    "ink_base": null,
+    "ink_v2": 208.18,
+    "qw_base": 37.68,
+    "qw_sft": 38.38,
+    "qw_sft_mac": null
+   },
+   "note": "see c=1 note: prompts differ between families. DSpark speculative decoding ON/OFF could not be measured on HF hardware (no sm_120 kernels), no speedup number exists. Inkling v2 c=1 bench prompts were built WITHOUT the reasoning_effort=none pin (one template line differs), so those cells may not match the effort=none eval setting."
+  }
+ ]
+}
