@@ -17,6 +17,7 @@ MERGED="$WORK/merged"
 GGUF="$WORK/gguf"
 LLAMA="$WORK/llama.cpp"
 LOG=/tmp/export.log
+LLAMA_SHA=2ed8d0971bdc7b488dd58d21fd6ce1a0dc2b5737  # llama.cpp master the Qwen3.5 conversion was verified against, 2026-12-06
 OUT="$MOUNT/$OUT_PREFIX"
 NPROC="$(nproc)"
 declare -A STATUS
@@ -30,6 +31,7 @@ on_exit() {
   [ -n "${SYNC_PID:-}" ] && kill "$SYNC_PID" 2>/dev/null || true
   echo "[exit] rc=$rc $(date -u +%FT%TZ)"
   for k in "${!STATUS[@]}"; do echo "[status] $k=${STATUS[$k]}"; done
+  sleep 1  # let the async `tee` flush the last lines before the log is copied
   upload_log
 }
 trap on_exit EXIT
@@ -70,13 +72,14 @@ PY
 BUILD_RC=/tmp/llama_build.rc
 rm -f "$BUILD_RC"
 BUILD_PID=""
-if git clone -q --depth 1 https://github.com/ggml-org/llama.cpp "$LLAMA"; then
+if mkdir -p "$LLAMA" && git -C "$LLAMA" init -q && git -C "$LLAMA" fetch -q --depth 1 https://github.com/ggml-org/llama.cpp "$LLAMA_SHA" \
+   && git -C "$LLAMA" checkout -q FETCH_HEAD; then
   echo "llama.cpp commit: $(git -C "$LLAMA" rev-parse HEAD)"
   (
     cd "$LLAMA"
     rc=0
-    { cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF \
-      && cmake --build build --target llama-quantize llama-imatrix -j"$NPROC"; } > /tmp/llama_build.log 2>&1 || rc=$?
+    { env -u HF_TOKEN cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF \
+      && env -u HF_TOKEN cmake --build build --target llama-quantize llama-imatrix -j"$NPROC"; } > /tmp/llama_build.log 2>&1 || rc=$?
     echo "$rc" > "$BUILD_RC"
   ) & BUILD_PID=$!
 else
@@ -102,7 +105,10 @@ gguf_stage() {
     || { echo "BLOCKER: llama.cpp (commit $(git -C "$LLAMA" rev-parse HEAD)) does not register this architecture"; return 1; }
   [ -n "$BUILD_PID" ] || { echo "BLOCKER: no llama.cpp build started"; return 1; }
   # the build is a child of the parent shell, so poll its status file (a subshell cannot `wait` on it)
-  while [ ! -f "$BUILD_RC" ]; do sleep 5; done
+  while [ ! -f "$BUILD_RC" ]; do
+    kill -0 "$BUILD_PID" 2>/dev/null || { [ -f "$BUILD_RC" ] || { echo "BLOCKER: llama.cpp build process died without a status"; tail -20 /tmp/llama_build.log; return 1; }; }
+    sleep 5
+  done
   [ "$(cat "$BUILD_RC")" = 0 ] || { echo "BLOCKER: llama.cpp build failed (rc=$(cat "$BUILD_RC")):"; tail -40 /tmp/llama_build.log; return 1; }
   pip install -q "$LLAMA/gguf-py"
   local Q="$LLAMA/build/bin/llama-quantize" IM="$LLAMA/build/bin/llama-imatrix"
@@ -110,11 +116,13 @@ gguf_stage() {
   # config.json declares mtp_num_hidden_layers=1 but HF drops the mtp.* tensors on load, so skip the MTP block
   local MTP_FLAG=""
   grep -q -e '--no-mtp' "$LLAMA/convert_hf_to_gguf.py" && MTP_FLAG="--no-mtp"
-  python "$LLAMA/convert_hf_to_gguf.py" "$MERGED" --outfile "$BF16" --outtype bf16 $MTP_FLAG \
+  env -u HF_TOKEN python "$LLAMA/convert_hf_to_gguf.py" "$MERGED" --outfile "$BF16" --outtype bf16 $MTP_FLAG \
     || { echo "BLOCKER: convert_hf_to_gguf.py failed (llama.cpp commit $(git -C "$LLAMA" rev-parse HEAD))"; return 1; }
   ls -la "$BF16"
   "$Q" "$BF16" "$GGUF/$NAME-Q4_K_M.gguf" Q4_K_M "$NPROC"
   ls -la "$GGUF"
+  # push Q4_K_M right away so a later imatrix / IQ4_XS failure or timeout cannot lose it
+  python "$PY_SCRIPT" upload-gguf --gguf-dir "$GGUF" --note "$(printf '%b' '- IQ4_XS is still being produced; this card is rewritten when it lands.\n')"
   # IQ4_XS: imatrix from PhoneRef-rendered rows, computed on a Q8_0 copy (fast on CPU); fall back to plain IQ4_XS.
   local NOTE=""
   if python "$PY_SCRIPT" calib --data "$TRAIN_DATA" --tokenizer "$MERGED" --out "$WORK/calib.txt" --rows 40 \
@@ -128,7 +136,7 @@ gguf_stage() {
     NOTE="- IQ4_XS is plain (no imatrix): the imatrix step failed or timed out in the job.\n"
   fi
   ls -la "$GGUF"
-  python "$PY_SCRIPT" upload-gguf --gguf-dir "$GGUF" --note "$(printf "$NOTE")"
+  python "$PY_SCRIPT" upload-gguf --gguf-dir "$GGUF" --note "$(printf '%b' "$NOTE")"
 }
 if [ "${STATUS[2_merge_sanity]}" = 0 ]; then
   run_stage 4_gguf gguf_stage

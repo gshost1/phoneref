@@ -113,6 +113,20 @@ def test_parse_tool_arguments_turns_json_strings_into_dicts():
     assert out[1] == msgs[1]
 
 
+def test_first_tool_call_index_skips_plain_assistant_turns():
+    msgs = [{"role": "user"}, {"role": "assistant", "content": "hi"}, {"role": "assistant", "tool_calls": [{}]}]
+    assert exp.first_tool_call_index(msgs) == 2
+
+
+def test_shell_script_parses_and_handles_review_findings():
+    import subprocess
+
+    assert subprocess.run(["bash", "-n", str(SH)]).returncode == 0
+    sh = SH.read_text()
+    assert "printf '%b' \"$NOTE\"" in sh  # a note starting with "- " must not be parsed as a printf option
+    assert 'LLAMA_SHA=' in sh and "kill -0" in sh and "env -u HF_TOKEN" in sh
+
+
 def test_shell_script_is_strict_and_always_uploads_log():
     sh = SH.read_text()
     assert "set -euo pipefail" in sh

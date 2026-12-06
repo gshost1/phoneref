@@ -207,6 +207,30 @@ def shortest_row(data: Path, n: int) -> dict[str, Any]:
     return min(rows, key=lambda r: len(json.dumps(r["messages"])))
 
 
+def first_tool_call_index(msgs: list[dict[str, Any]]) -> int:
+    """Index of the first assistant turn that carries a tool call."""
+    return next(i for i, m in enumerate(msgs) if m["role"] == "assistant" and m.get("tool_calls"))
+
+
+def run_sanity(model: Any, tok: Any, data: Path, rows: int, max_new_tokens: int) -> None:
+    import torch
+
+    row = shortest_row(data, rows)
+    msgs = row["messages"]
+    k = first_tool_call_index(msgs)
+    gold = msgs[k]["tool_calls"][0]["function"]["name"]
+    prompt = tok.apply_chat_template(msgs[:k], tools=row.get("tools"), tokenize=False, add_generation_prompt=True, enable_thinking=False)
+    ids = tok(prompt, return_tensors="pt", add_special_tokens=False)
+    print(f"[sanity] prompt tokens: {ids['input_ids'].shape[1]} gold tool: {gold}", flush=True)
+    stops = [tok.convert_tokens_to_ids(t) for t in ("<|im_end|>", "<|endoftext|>")]
+    with torch.no_grad():
+        gen = model.generate(**ids, max_new_tokens=max_new_tokens, do_sample=False, eos_token_id=stops)
+    text = tok.decode(gen[0, ids["input_ids"].shape[1]:], skip_special_tokens=False)
+    print("[sanity] reply:\n" + text, flush=True)
+    m = SANITY_CALL.search(text)
+    print(f"[sanity] valid_tool_call={bool(m)} name_match={bool(m) and m.group(1) == gold}", flush=True)
+
+
 def cmd_merge(args: argparse.Namespace) -> int:
     import torch
     from peft import PeftModel
@@ -231,20 +255,10 @@ def cmd_merge(args: argparse.Namespace) -> int:
     print(f"[merge] merged BF16 size: {fmt_size(tree_size(out))}", flush=True)
 
     if args.data and Path(args.data).exists():
-        row = shortest_row(Path(args.data), args.rows)
-        msgs = row["messages"]
-        k = next(i for i, m in enumerate(msgs) if m["role"] == "assistant")
-        gold = msgs[k]["tool_calls"][0]["function"]["name"]
-        prompt = tok.apply_chat_template(msgs[:k], tools=row.get("tools"), tokenize=False, add_generation_prompt=True, enable_thinking=False)
-        ids = tok(prompt, return_tensors="pt", add_special_tokens=False)
-        print(f"[sanity] prompt tokens: {ids['input_ids'].shape[1]} gold tool: {gold}", flush=True)
-        stops = [tok.convert_tokens_to_ids(t) for t in ("<|im_end|>", "<|endoftext|>")]
-        with torch.no_grad():
-            gen = model.generate(**ids, max_new_tokens=args.max_new_tokens, do_sample=False, eos_token_id=stops)
-        text = tok.decode(gen[0, ids["input_ids"].shape[1]:], skip_special_tokens=False)
-        print("[sanity] reply:\n" + text, flush=True)
-        m = SANITY_CALL.search(text)
-        print(f"[sanity] valid_tool_call={bool(m)} name_match={bool(m) and m.group(1) == gold}", flush=True)
+        try:  # the merged model is already saved: a sanity failure must not cost the BF16 / GGUF stages
+            run_sanity(model, tok, Path(args.data), args.rows, args.max_new_tokens)
+        except Exception as e:  # noqa: BLE001
+            print(f"[sanity] FAILED (non-fatal): {type(e).__name__}: {e}", flush=True)
     return 0
 
 
