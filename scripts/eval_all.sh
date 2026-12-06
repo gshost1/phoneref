@@ -11,8 +11,8 @@
 #   3. phoneref_seeds  phoneref eval, 3 seeds (101/202/303) on generated fresh-seed tasks
 #   4. phoneref_unseen phoneref eval on a second, different fresh seed (items never used by step 3)
 #   5. regrade         scripts/replay_eval_traces.py re-grades the traces of step 3 offline (determinism check)
-#   6. real_ios        the 30 real-iPhone traces in data/real_ios/traces/. Needs scripts/replay_real_ios_traces.py;
-#                      until that exists this step is a marked STUB that only prints how to run it.
+#   6. real_ios        scripts/replay_real_ios_traces.py replays the 30 real-iPhone traces in data/real_ios/traces/
+#                      (teacher-forced next-tool-call accuracy) -> real_ios.json
 #   (AndroidControl is optional: set ANDROID_CONTROL=/path/test.jsonl to add it to step 3.)
 #
 # Env (all optional except BASE_URL/MODEL for a real run):
@@ -23,7 +23,7 @@
 #   UNSEEN_FRESH_SEED  default 20261213
 #   EVAL_COUNT         default 50 (fresh tasks per seed)
 #   MAX_STEPS          default 25
-#   CONCURRENCY        passed as --concurrency only if phoneref.eval_runner supports it (checked via --help)
+#   CONCURRENCY        passed as --concurrency to the eval runner (if it supports it, checked via --help) and the real-iOS replay
 #   BENCH_WORKERS      default 1 (bfcl/ifeval parallel requests; single-GPU servers want 1)
 #   BENCH_LIMIT        optional --limit for bfcl/ifeval (smoke runs)
 #   REASONING_EFFORT   if set (even empty), passed as --reasoning-effort (hosted APIs: set to the empty string)
@@ -125,7 +125,7 @@ step() {
 if [ "$DRY_RUN" != 1 ]; then
   mkdir -p "$OUT_DIR"
   # A reused OUT_DIR must not feed an old bench result into this run's scorecard.
-  rm -f "$OUT_DIR/bfcl.json" "$OUT_DIR/ifeval.json"
+  rm -f "$OUT_DIR/bfcl.json" "$OUT_DIR/ifeval.json" "$OUT_DIR/real_ios.json"
 fi
 echo "# out dir: $OUT_DIR  endpoint: $BASE_URL  model: $MODEL  seeds: $SEEDS"
 
@@ -171,20 +171,12 @@ PYEOF
 }
 if ! skipped regrade && ! skipped phoneref_seeds; then step regrade_check regrade_check; fi
 
-# Real-iPhone traces (held-out test set, never trained on). STUB until a replay script for them exists:
-# scripts/replay_eval_traces.py only re-grades simulator eval traces, it cannot read data/real_ios/traces/.
-REAL_N="$(ls data/real_ios/traces/*.jsonl 2>/dev/null | wc -l | tr -d ' ')"
-if [ -f scripts/replay_real_ios_traces.py ]; then
-  step real_ios "$PY" scripts/replay_real_ios_traces.py --traces-dir data/real_ios/traces --out "$OUT_DIR/real_ios.json"
-else
-  case ",$SKIP," in *",real_ios,"*) echo "== real_ios: skipped (SKIP)" ;; *)
-    echo "== real_ios"
-    echo "STUB: scripts/replay_real_ios_traces.py does not exist yet, so the ${REAL_N} real-iPhone traces in"
-    echo "      data/real_ios/traces/ were NOT replayed. When it lands, this step runs:"
-    show "$PY" scripts/replay_real_ios_traces.py --traces-dir data/real_ios/traces --out "$OUT_DIR/real_ios.json"
-    STEPS_RUN+=("real_ios(stub)") ;;
-  esac
-fi
+# Real-iPhone traces (held-out test set, never trained on): teacher-forced replay, one request per recorded step.
+REPLAY_ARGS=(--traces data/real_ios/traces --base-url "$BASE_URL" --model "$MODEL" --api-key-env "$API_KEY_ENV")
+[ -n "${CONCURRENCY:-}" ] && REPLAY_ARGS+=(--concurrency "$CONCURRENCY")
+if [ "${REASONING_EFFORT+set}" = set ] && [ -n "$REASONING_EFFORT" ]; then REPLAY_ARGS+=(--reasoning-effort "$REASONING_EFFORT"); fi
+[ -n "${EXTRA_BODY:-}" ] && REPLAY_ARGS+=(--extra-body "$EXTRA_BODY")
+step real_ios "$PY" scripts/replay_real_ios_traces.py "${REPLAY_ARGS[@]}" --out "$OUT_DIR/real_ios.json"
 
 echo
 echo "# steps: ${STEPS_RUN[*]}"
