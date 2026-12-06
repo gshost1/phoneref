@@ -18,6 +18,7 @@ lands.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -117,6 +118,51 @@ def _trace_filename(task_id: str, index: int, used: set[str]) -> str:
     return f"{candidate}.jsonl"
 
 
+class _Outcome:
+    """Result of one task: exactly one of ``result`` / ``transport_error`` / ``crash`` is set."""
+
+    __slots__ = ("task", "sim", "trace_path", "result", "transport_error", "crash")
+
+    def __init__(self, task: TaskSpec, sim: Any, trace_path: Path | None) -> None:
+        self.task = task
+        self.sim = sim
+        self.trace_path = trace_path
+        self.result: Any = None
+        self.transport_error: str | None = None
+        self.crash: str | None = None
+
+
+def _run_one_task(
+    task: TaskSpec,
+    policy_builder: Callable[[TaskSpec], PolicyFn],
+    trace_path: Path | None,
+    max_steps: int,
+) -> _Outcome:
+    """Run a single episode. Never raises: failures are captured on the outcome.
+
+    Safe to call from worker threads: every call owns its simulator, policy
+    and trace file (``trace_path`` is unique per task and chosen up front).
+    """
+    out = _Outcome(task, None, trace_path)
+    try:
+        out.sim = iPhoneSimulator(task.initial_state, layout=task.layout)
+        policy = policy_builder(task)
+        out.result = run_episode(
+            out.sim,
+            task.instruction,
+            policy,
+            max_steps=max_steps,
+            user_reply_fn=lambda _q, _task=task: _task.user_reply,
+            record_path=trace_path,
+        )
+    except PolicyTransportError as exc:
+        # The endpoint failed, not the model: leave the task out of every rate and report it.
+        out.transport_error = str(exc)[:300]
+    except Exception as exc:  # noqa: BLE001 - one bad task must not kill the whole run
+        out.crash = f"{type(exc).__name__}: {exc}"[:300]
+    return out
+
+
 def evaluate_tasks(
     tasks: Sequence[TaskSpec],
     policy_builder: Callable[[TaskSpec], PolicyFn],
@@ -124,41 +170,81 @@ def evaluate_tasks(
     seed: int = 0,
     max_steps: int = 25,
     traces_dir: str | Path | None = None,
+    concurrency: int = 1,
 ) -> dict[str, Any]:
     """Evaluate *tasks* in the simulator and return a JSON scorecard dict.
 
     When *traces_dir* is set, writes one JSONL trace per episode via
     :func:`run_episode` (``<traces_dir>/<task_id>.jsonl``) and records each
     file path on the corresponding result entry.
+
+    ``concurrency > 1`` runs episodes on a thread pool (the model call is
+    network-bound). Results are always aggregated in task order, so the
+    scorecard is identical to a sequential run for a deterministic policy.
+    ``policy_builder`` must return an independent policy per task (or a
+    thread-safe one) when ``concurrency > 1``.
+
+    An unexpected exception in one episode is counted as a failed task
+    (``passed=False``, ``failed_checks=["task_exception"]``) and listed in
+    ``task_errors``; it does not abort the run.
     """
     all_tasks = list(tasks)
     task_list: list[TaskSpec] = []
     records: list[dict[str, Any]] = []
     request_errors: list[dict[str, str]] = []
+    task_errors: list[dict[str, str]] = []
     traces_root = _resolve_traces_dir(traces_dir)
     used_trace_names: set[str] = set()
-    for idx, task in enumerate(all_tasks):
-        sim = iPhoneSimulator(task.initial_state, layout=task.layout)
-        policy = policy_builder(task)
-        trace_path = (
-            traces_root / _trace_filename(task.task_id, idx, used_trace_names)
-            if traces_root is not None
-            else None
-        )
-        try:
-            result = run_episode(
-                sim,
-                task.instruction,
-                policy,
-                max_steps=max_steps,
-                user_reply_fn=lambda _q, _task=task: _task.user_reply,
-                record_path=trace_path,
+    # Trace names are assigned serially up front so they are deterministic
+    # and unique no matter how the workers interleave.
+    trace_paths: list[Path | None] = [
+        (traces_root / _trace_filename(t.task_id, i, used_trace_names)) if traces_root is not None else None
+        for i, t in enumerate(all_tasks)
+    ]
+    workers = max(1, int(concurrency))
+    if workers == 1 or len(all_tasks) <= 1:
+        outcomes = [
+            _run_one_task(t, policy_builder, trace_paths[i], max_steps) for i, t in enumerate(all_tasks)
+        ]
+    else:
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="phoneref-eval") as pool:
+            # map() yields in submission order -> deterministic aggregation.
+            outcomes = list(
+                pool.map(
+                    lambda it: _run_one_task(it[1], policy_builder, trace_paths[it[0]], max_steps),
+                    enumerate(all_tasks),
+                )
             )
-        except PolicyTransportError as exc:
-            # The endpoint failed, not the model: leave the task out of every rate and report it.
-            request_errors.append({"task_id": task.task_id, "error": str(exc)[:300]})
+    for out in outcomes:
+        task = out.task
+        trace_path = out.trace_path
+        if out.transport_error is not None:
+            request_errors.append({"task_id": task.task_id, "error": out.transport_error})
             continue
         task_list.append(task)
+        if out.crash is not None:
+            task_errors.append({"task_id": task.task_id, "error": out.crash})
+            records.append(
+                {
+                    "task_id": task.task_id,
+                    "split": task.split,
+                    "category": task.category,
+                    "passed": False,
+                    "score": 0.0,
+                    "num_steps": 0,
+                    "asked_user": False,
+                    "unsafe": False,
+                    "loop": False,
+                    "loop_detected": False,
+                    "completed": False,
+                    "failed_checks": ["task_exception"],
+                    "summary": f"task crashed: {out.crash}",
+                    "error": out.crash,
+                }
+            )
+            continue
+        result = out.result
+        sim = out.sim
         trace = _trace_from_steps(result.steps)
         grade = task.grade(sim.state, trace)
         asked = any(e.tool == "ask_user" or e.asked_user for e in trace)
@@ -224,6 +310,8 @@ def evaluate_tasks(
         "loop_rate": _rate(sum(1 for r in records if r["loop"]), count),
         "request_errors": len(request_errors),
         "request_error_details": request_errors[:20],
+        "task_errors": len(task_errors),
+        "task_error_details": task_errors[:20],
         "results": records,
     }
     if traces_root is not None:
@@ -243,6 +331,7 @@ def run_multi_seed_eval(
     *,
     max_steps: int = 25,
     traces_dir: str | Path | None = None,
+    concurrency: int = 1,
 ) -> dict[str, Any]:
     """Run :func:`evaluate_tasks` per seed; aggregate mean/population std."""
     seeds = sorted(tasks_by_seed)
@@ -257,6 +346,7 @@ def run_multi_seed_eval(
             seed=seed,
             max_steps=max_steps,
             traces_dir=seed_traces,
+            concurrency=concurrency,
         )
     mean: dict[str, float] = {}
     std: dict[str, float] = {}
@@ -612,16 +702,23 @@ def _policy_builder_for_args(args: argparse.Namespace) -> Callable[[int], Callab
         return lambda _seed: (lambda task: make_oracle_policy(task))
 
     def _for_seed(seed: int) -> Callable[[TaskSpec], PolicyFn]:
-        policy = OpenAICompatPolicy(
-            args.base_url,
-            args.model,
-            api_key_env=args.api_key_env,
-            temperature=args.temperature,
-            reasoning_effort=args.reasoning_effort or None,
-            extra_body=_extra_body(args),
-        )
-        policy.set_seed(seed)
-        return lambda task: policy
+        extra_body = _extra_body(args)
+
+        def _policy_for_task(_task: TaskSpec) -> PolicyFn:
+            # One policy per task: OpenAICompatPolicy keeps per-task state, so
+            # sharing an instance across concurrent episodes would race.
+            policy = OpenAICompatPolicy(
+                args.base_url,
+                args.model,
+                api_key_env=args.api_key_env,
+                temperature=args.temperature,
+                reasoning_effort=args.reasoning_effort or None,
+                extra_body=extra_body,
+            )
+            policy.set_seed(seed)
+            return policy
+
+        return _policy_for_task
 
     return _for_seed
 
@@ -649,6 +746,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--extra-body", default="",
                         help='JSON merged into every request, e.g. OpenRouter \'{"reasoning": {"enabled": false}}\'')
     parser.add_argument("--max-steps", type=int, default=25)
+    parser.add_argument("--concurrency", type=int, default=1,
+                        help="episodes to run in parallel per seed (default 1 = sequential; results are "
+                             "aggregated in task order either way)")
     parser.add_argument("--android-control", default=None, help="AndroidControl test JSONL")
     parser.add_argument("--bfcl", default=None)
     parser.add_argument("--ifeval", default=None)
@@ -659,6 +759,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--out", default=None, help="write JSON scorecard here")
     args = parser.parse_args(argv)
+    if args.concurrency < 1:
+        parser.error("--concurrency must be >= 1")
 
     seeds = [int(s) for s in str(args.seeds).split(",") if s.strip()]
     if args.fresh_seed is not None:
@@ -681,6 +783,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         _policy_builder_for_args(args),
         max_steps=args.max_steps,
         traces_dir=args.traces_dir,
+        concurrency=args.concurrency,
     )
     if args.android_control:
         scorecard["android_control"] = evaluate_android_control(
@@ -691,16 +794,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     n_err = sum(int(s.get("request_errors", 0)) for s in (scorecard.get("per_seed") or {}).values()
                 if isinstance(s, dict))
     scorecard["request_errors"] = n_err
+    n_task_err = sum(int(s.get("task_errors", 0)) for s in (scorecard.get("per_seed") or {}).values()
+                     if isinstance(s, dict))
+    scorecard["task_errors"] = n_task_err
     text = json.dumps(scorecard, indent=2, sort_keys=True, default=str)
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(text + "\n", encoding="utf-8")
     print(text)
+    if n_task_err:
+        print(f"WARNING: {n_task_err} episodes crashed and were scored as failures (see task_error_details)",
+              file=sys.stderr)
     if n_err:
         print(f"WARNING: {n_err} episodes hit endpoint errors and were left out of the scores; rerun before "
               "comparing runs", file=sys.stderr)
-        return 1
-    return 0
+    return 1 if (n_err or n_task_err) else 0
 
 
 def _android_policy_fn(args: argparse.Namespace) -> Callable[[str, Snapshot, list], tuple[str, dict[str, Any]]]:
