@@ -1077,6 +1077,7 @@ class PhonerefMCPServer:
 
     def _advance(self, session: _Session, deadline: float | None = None) -> dict[str, Any]:
         """Run the session until `deadline` (lock wait included). Caller holds session.lock."""
+        t0 = time.monotonic()
         start = len(session.state.steps)
         deadline = deadline if deadline is not None else self._deadline()
         session.state.deadline = deadline if self.step_budget_s > 0 else None
@@ -1093,16 +1094,36 @@ class PhonerefMCPServer:
             return {**self._base_payload(session, start), "status": "cancelled", "summary": "cancelled"}
         except PolicyTransportError as exc:
             session.status = "running"  # transient: the same session can be resumed with iphone_status
+            if self.access_log:
+                print(
+                    f"{time.strftime('%H:%M:%S')} mcp-turn sid={session.session_id[:8]} "
+                    f"status=transport_error dt={time.monotonic() - t0:.2f}s",
+                    flush=True,
+                )
             raise _ToolError(f"model endpoint error (retry with iphone_status): {exc}",
                              session_id=session.session_id, status="running")
         except Exception as exc:  # noqa: BLE001
             session.status = "failed"
+            if self.access_log:
+                print(
+                    f"{time.strftime('%H:%M:%S')} mcp-turn sid={session.session_id[:8]} "
+                    f"status=internal_error dt={time.monotonic() - t0:.2f}s err={type(exc).__name__}",
+                    flush=True,
+                )
             raise _ToolError(f"internal error: {exc}", session_id=session.session_id, status="failed")
         finally:
             self._device_lock.release()
             session.last_seen = time.monotonic()
         session.result = result
         payload = self._result_payload(session, result, start)
+        if self.access_log:
+            step_tools = [s.tool + (":err" if s.error else "") for s in session.state.steps[start:]]
+            print(
+                f"{time.strftime('%H:%M:%S')} mcp-turn sid={session.session_id[:8]} "
+                f"status={session.status} steps={len(step_tools)} total={len(session.state.steps)} "
+                f"dt={time.monotonic() - t0:.2f}s tools={step_tools}",
+                flush=True,
+            )
         if self.record_path is not None and session.status != "running":
             try:
                 write_trace_jsonl(self.record_path, result)
