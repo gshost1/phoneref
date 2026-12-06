@@ -1,0 +1,64 @@
+"""scripts/eval_all.sh --dry-run prints the full command list and executes nothing."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "eval_all.sh"
+
+
+def _dry_run(tmp: str, **env: str) -> subprocess.CompletedProcess:
+    base = {k: v for k, v in os.environ.items()
+            if k not in {"BASE_URL", "MODEL", "CONCURRENCY", "REASONING_EFFORT", "EXTRA_BODY", "SKIP",
+                         "ANDROID_CONTROL", "BENCH_LIMIT", "OUT_DIR"}}
+    base.update({"OUT_DIR": tmp, **env})
+    return subprocess.run(["bash", str(SCRIPT), "--dry-run"], cwd=ROOT, env=base,
+                          capture_output=True, text=True, timeout=60)
+
+
+@unittest.skipUnless(shutil.which("bash"), "bash required")
+class EvalAllDryRun(unittest.TestCase):
+    def test_command_list(self) -> None:
+        out_dir = str(ROOT / "eval" / "dry-run-test-out")
+        r = _dry_run(out_dir, BASE_URL="http://h:1/v1", MODEL="m")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cmds = [ln[2:] for ln in r.stdout.splitlines() if ln.startswith("+ ")]
+        self.assertEqual(len(cmds), 6, r.stdout)
+        joined = "\n".join(cmds)
+        self.assertIn("-m phoneref.bench bfcl", cmds[0])
+        self.assertIn("-m phoneref.bench ifeval", cmds[1])
+        self.assertIn("-m phoneref.eval_runner", cmds[2])
+        self.assertIn("--seeds 101,202,303 --fresh-seed 7", cmds[2])
+        self.assertIn("--policy openai --base-url http://h:1/v1 --model m", cmds[2])
+        self.assertIn("--bfcl", cmds[2])
+        self.assertIn("--ifeval", cmds[2])
+        self.assertIn("--seeds 101 --fresh-seed 20261213", cmds[3])
+        self.assertIn("scripts/replay_eval_traces.py", cmds[4])
+        self.assertIn("scripts/replay_real_ios_traces.py --traces-dir data/real_ios/traces", cmds[5])
+        self.assertIn("STUB", r.stdout)  # real-iOS replay script does not exist yet
+        self.assertNotIn("--concurrency", joined)
+        self.assertFalse(Path(out_dir).exists(), "dry run must not create the output dir")
+
+    def test_concurrency_and_skip(self) -> None:
+        r = _dry_run("/nonexistent-out", BASE_URL="http://h/v1", MODEL="m", CONCURRENCY="4",
+                     SKIP="bfcl,ifeval,regrade,real_ios")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cmds = [ln for ln in r.stdout.splitlines() if ln.startswith("+ ")]
+        self.assertEqual(len(cmds), 2, r.stdout)
+        self.assertTrue(all("--concurrency 4" in c for c in cmds), cmds)
+        self.assertNotIn("--bfcl", cmds[0])  # no bench step ran, so no stale regression file
+
+    def test_requires_endpoint_without_dry_run(self) -> None:
+        env = {k: v for k, v in os.environ.items() if k not in {"BASE_URL", "MODEL"}}
+        r = subprocess.run(["bash", str(SCRIPT)], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("BASE_URL and MODEL are required", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
