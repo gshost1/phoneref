@@ -20,6 +20,8 @@ Stages (canonical order; pick any subset with --stages, or `all`):
     ablate         zero-data inference ablations on the v2 model, one seed: PHONEREF_COMPACT_AX=1, PHONEREF_LOOP_RECOVERY=1
     bench          speed benchmark on the merged model: tok/s, TTFT, p50/p95 step latency, DSpark off then on
     eval-base      same evals as eval-v2 on the unmodified base model
+    gguf           (CPU job is enough) llama.cpp convert_hf_to_gguf.py on the merged model (NVFP4 pass-through), CPU smoke
+                   generation, and a PRIVATE upload to cioran123/phoneref-inkling-2-mini-v2-gguf only if the smoke passes
 
 Everything the job writes is copied to hf://buckets/<bucket>/outputs/overnight-2026-12-06/<run-tag>/ from an EXIT
 trap in scripts/serve_inkling_vllm.sh. Every HF repo this script creates is private (enforced in `ensure_private`).
@@ -57,12 +59,13 @@ SRC_PREFIX = "inputs/src-overnight"
 ADAPTER_BUCKET_PATH = "inputs/adapter/v2/checkpoint-173"
 BASE_MODEL = "thinkingmachines/Inkling-2-Mini"
 LORA_REPO = "cioran123/phoneref-inkling-2-mini-v2-lora"
+GGUF_REPO = "cioran123/phoneref-inkling-2-mini-v2-gguf"
 MERGED_REPO = "cioran123/phoneref-inkling-2-mini-v2-nvfp4"
 SERVED_NAME = "phoneref"
 REASONING_EFFORT = "none"  # SFT rows and eval_runner pin it; vLLM's template otherwise defaults to 0.9 (thinking)
 HF = ["uvx", "--from", "huggingface_hub", "hf"]
 
-STAGES = ("lora-upload", "merge", "merged-upload", "parity-ref", "parity", "eval-v2", "ablate", "bench", "eval-base")
+STAGES = ("lora-upload", "merge", "merged-upload", "parity-ref", "parity", "eval-v2", "ablate", "bench", "eval-base", "gguf")
 EVAL_PARTS = ("seeds", "replay", "bfcl", "ifeval")
 
 

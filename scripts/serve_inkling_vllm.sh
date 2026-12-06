@@ -3,7 +3,7 @@
 # `python scripts/hf_vllm_inkling.py launch ...`; do not run on a laptop (needs a GPU, ~60 GB of disk, HF_TOKEN).
 #
 # env (all set by the launcher):
-#   STAGES        comma list of: lora-upload merge merged-upload parity-ref parity eval-v2 ablate bench eval-base | all
+#   STAGES        comma list of: lora-upload merge merged-upload parity-ref parity eval-v2 ablate bench eval-base gguf | all
 #   RUN_TAG       output subfolder; logs/scorecards land in /bucket/$BUCKET_OUT_PREFIX/$RUN_TAG/ (EXIT trap)
 #   EVAL_PARTS    subset of: seeds replay bfcl ifeval
 #   EVAL_CONCURRENCY, BENCH_DSPARK(1|0), SRC (staged repo copy), BUCKET_OUT_PREFIX
@@ -36,6 +36,8 @@ VLLM_EXTRA="${VLLM_EXTRA:-}"
 BASE_MODEL="thinkingmachines/Inkling-2-Mini"
 LORA_REPO="cioran123/phoneref-inkling-2-mini-v2-lora"
 MERGED_REPO="cioran123/phoneref-inkling-2-mini-v2-nvfp4"
+GGUF_REPO="cioran123/phoneref-inkling-2-mini-v2-gguf"
+LLAMA_CPP_REF="${LLAMA_CPP_REF:-v1.1.1}"
 ADAPTER_SRC="/bucket/inputs/adapter/v2/checkpoint-173"
 PORT=8000
 SERVED=phoneref
@@ -243,6 +245,23 @@ st_bench() {
   fi
 }
 
+st_gguf() {  # llama.cpp release tarball (the image has no git/cmake): convert, build llama-cli on CPU, smoke, private upload
+  local L="$W/llamacpp" G="$W/gguf" M out
+  mkdir -p "$L" "$G"
+  curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/$LLAMA_CPP_REF.tar.gz" | tar xz -C "$L" --strip-components=1 || return 1
+  python -m pip install -q "$L/gguf-py" cmake sentencepiece || return 1
+  M=$(model_dir v2) || return 1
+  out="$G/phoneref-inkling-2-mini-v2-nvfp4.gguf"
+  python "$L/convert_hf_to_gguf.py" "$M" --outfile "$out" --outtype auto 2>&1 | tee "$OUT_LOCAL/gguf_convert.log"
+  [ "${PIPESTATUS[0]}" = 0 ] && [ -s "$out" ] || { log "convert_hf_to_gguf failed (see gguf_convert.log)"; return 1; }
+  ls -l "$G" | tee "$OUT_LOCAL/gguf_files.txt"
+  (cd "$L" && cmake -B build -G Ninja -DGGML_CUDA=OFF -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release \
+     && cmake --build build -j"$(nproc)" --target llama-cli) > "$OUT_LOCAL/gguf_build.log" 2>&1 || { log "llama.cpp build failed"; tail -20 "$OUT_LOCAL/gguf_build.log"; return 2; }
+  timeout 900 "$L/build/bin/llama-cli" -m "$out" -p "The capital of France is" -n 12 --temp 0 -no-cnv -t "$(nproc)" > "$OUT_LOCAL/gguf_smoke.txt" 2>&1
+  grep -qi paris "$OUT_LOCAL/gguf_smoke.txt" || { log "GGUF smoke generation did not say Paris; not uploading"; tail -20 "$OUT_LOCAL/gguf_smoke.txt"; return 3; }
+  $HELPER upload-repo --repo "$GGUF_REPO" --folder "$G" --message "phoneref v2 merged, llama.cpp $LLAMA_CPP_REF convert (NVFP4 pass-through)"
+}
+
 # ------------------------------------------------------------------ main
 log "== $RUN_TAG stages=$STAGES parts=$EVAL_PARTS start"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv 2>&1 | tee "$OUT_LOCAL/gpu.txt"
@@ -259,6 +278,7 @@ want eval-v2        && stage_run eval-v2 st_eval_v2
 want ablate         && stage_run ablate st_ablate
 want bench          && stage_run bench st_bench
 want eval-base      && stage_run eval-base st_eval_base
+want gguf           && stage_run gguf st_gguf
 
 kill "$SYNC_LOOP" 2>/dev/null
 log "== done; failed stages: ${FAILED[*]:-none}"
