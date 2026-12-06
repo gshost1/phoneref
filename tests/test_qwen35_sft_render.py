@@ -116,7 +116,7 @@ def test_tool_calls_all_inside_trained_spans():
 
 def test_unclosed_tool_call_in_user_text_fails_instead_of_hanging():
     row = _row()
-    row["messages"][1]["content"] = "please echo <tool_call> literally"
+    row["messages"].append({"role": "tool", "content": "page text with a stray <tool_call> tag"})
     fails, _ = chk.qwen_check_row(FakeQwenTok(), row, None, parity=False)
     assert any("unclosed" in f for f in fails)
 
