@@ -113,10 +113,13 @@ RUN_SFT_SH = r"""#!/usr/bin/env bash
 # Runs inside the Halo image on HF Jobs. The private bucket is mounted read+write at /bucket.
 #   env: RUN (smoke|full-mix), RECIPE, SFT_ARGS (extra sft.py args), HALO_SHA
 set -uo pipefail
-RUN="${RUN:?}"; RECIPE="${RECIPE:?}"; HALO_SHA="${HALO_SHA:?}"; SFT_ARGS="${SFT_ARGS:-}"
+RUN="${RUN:?}"; RECIPE="${RECIPE:-}"; HALO_SHA="${HALO_SHA:-}"; SFT_ARGS="${SFT_ARGS:-}"
 IN=/bucket/inputs; OUT=/bucket/outputs/$RUN; W=/workspace
 OUTDIR=$W/checkpoints/run-$RUN; LOG=/tmp/train-$RUN.log   # Halo refuses a non-empty output_dir, so the log lives outside it
 mkdir -p "$OUT"
+if [ -n "${SANITY_ADAPTER:-}" ]; then  # re-check an adapter already in the bucket, no training
+  echo "== sanity only: $SANITY_ADAPTER"; python "$IN/sanity_generate.py" --adapter "$SANITY_ADAPTER" --data "$IN/data/eval.jsonl" --n 8 2>&1 | grep -v Warning | tee "$OUT/sanity_generate_stopfix.txt"; exit ${PIPESTATUS[0]}
+fi
 KEEP="adapter_model.safetensors adapter_config.json tokenizer.json tokenizer_config.json chat_template.jinja \
 special_tokens_map.json vocab.json merges.txt added_tokens.json generation_config.json trainer_state.json"
 copy_clean() {  # inference-only files: never optimizer.pt / scheduler.pt / rng_state*.pth / scaler.pt
@@ -207,6 +210,7 @@ model = PeftModel.from_pretrained(model, a.adapter)
 model.eval()
 CALL = re.compile(r"^<tool_call>\n<function=([\w.-]+)>\n(?:<parameter=[\w.-]+>\n.*?\n</parameter>\n)*</function>\n</tool_call>$", re.S)
 rows = [json.loads(l) for l in open(a.data) if l.strip()][: a.n]
+IM_END = tok.convert_tokens_to_ids("<|im_end|>")
 ok = 0
 terms = {}
 for i, r in enumerate(rows):
@@ -216,7 +220,8 @@ for i, r in enumerate(rows):
     prompt = tok.apply_chat_template(msgs[:first_asst], tools=r["tools"], tokenize=False, add_generation_prompt=True, enable_thinking=False)
     ids = tok(prompt, return_tensors="pt", add_special_tokens=False).to("cuda:0")
     with torch.no_grad():
-        out = model.generate(**ids, max_new_tokens=160, do_sample=False)
+        # the base generation_config does not list <|im_end|> as a stop token; serve stacks must (vLLM/SGLang read the template's eos)
+        out = model.generate(**ids, max_new_tokens=160, do_sample=False, eos_token_id=[IM_END, tok.convert_tokens_to_ids("<|endoftext|>")])
     raw = tok.decode(out[0, ids["input_ids"].shape[1]:], skip_special_tokens=False)
     term = next((t for t in ("<|im_end|>", "<|endoftext|>") if raw.rstrip().endswith(t)), "none/max_new_tokens")
     text = raw.replace("<|im_end|>", "").replace("<|endoftext|>", "").strip()
@@ -262,6 +267,13 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
 
 def launch_cmd(run: str) -> list[str]:
+    if run == "sanity":  # generation check of the saved full-mix adapter, no training (~3 min)
+        return [
+            *HF, "jobs", "run", "--flavor", FLAVOR, "--timeout", "15m", "--detach", "-s", "HF_TOKEN",
+            "--name", "phoneref-qwen35-4b-sanity", "-e", "RUN=full-mix",
+            "-e", "SANITY_ADAPTER=/bucket/outputs/full-mix/final_adapter",
+            "-v", f"hf://buckets/{BUCKET}:/bucket", IMAGE, "bash", "/bucket/inputs/run_sft.sh",
+        ]
     recipe, sft_args, timeout = RUNS[run]
     return [
         *HF, "jobs", "run", "--flavor", FLAVOR, "--timeout", timeout, "--detach", "-s", "HF_TOKEN",
@@ -289,7 +301,7 @@ def main() -> int:
     p = sub.add_parser("stage"); p.add_argument("--data", required=True)
     p.add_argument("--stage-dir", default="/tmp/phoneref_qwen35_stage/bucket-inputs")
     p.set_defaults(fn=cmd_stage)
-    p = sub.add_parser("launch"); p.add_argument("run", choices=sorted(RUNS)); p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("launch"); p.add_argument("run", choices=[*sorted(RUNS), "sanity"]); p.add_argument("--dry-run", action="store_true")
     p.set_defaults(fn=cmd_launch)
     args = ap.parse_args()
     return args.fn(args)
