@@ -65,6 +65,7 @@ class PhoneBackend(ABC):
 
     @abstractmethod
     def swipe(self, direction: str) -> Snapshot:
+        self._last_typed_sig = None
         """Swipe in one of ('up', 'down', 'left', 'right') and return updated Snapshot."""
 
     @abstractmethod
@@ -263,6 +264,7 @@ class IphoneControlBackend(PhoneBackend):
 
     def tap(self, ref: str) -> Snapshot:
         el = self._resolve_ref(ref)
+        self._last_typed_sig = None
         self._call_tool("iphone_tap", {"x": el.x, "y": el.y})
         time.sleep(0.5)
         return self.snapshot()
@@ -282,13 +284,18 @@ class IphoneControlBackend(PhoneBackend):
         already_focused = (
             not clear
             and self._keyboard_visible
+            and el.kind in INPUT_KINDS
             and (len(inputs_on_screen) == 1 or self._last_typed_sig == sig)
         )
         tap_x, tap_y = el.x, el.y
         if not clear and el.value and el.w >= 40:
             # Avoid tapping dead center on non-empty fields: in rich-text composers (Slack @mentions,
             # Mail replies) a center tap selects an existing pill/word so the subsequent paste overwrites it.
-            tap_x = el.x + min(el.w // 2 - 12, int(el.w * 0.42))
+            if el.kind in ("SearchField", "TextField"):
+                # Single-line fields show a clear (x) button at the right edge; tap left of center instead.
+                tap_x = el.x - int(el.w * 0.25)
+            else:
+                tap_x = el.x + min(el.w // 2 - 12, int(el.w * 0.42))
 
         # iphone-control has no key-press tool; replace=True empties the field first, submit=True presses Return.
         if already_focused:
@@ -308,6 +315,7 @@ class IphoneControlBackend(PhoneBackend):
         return self.snapshot()
 
     def swipe(self, direction: str) -> Snapshot:
+        self._last_typed_sig = None
         cx, cy = self.screen_w // 2, self.screen_h // 2
         if direction == "up":
             coords = (cx, int(self.screen_h * 0.72), cx, int(self.screen_h * 0.28))

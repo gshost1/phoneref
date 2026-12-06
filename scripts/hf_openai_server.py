@@ -300,7 +300,7 @@ def main() -> None:
     adapter_path = _resolve_adapter_path(args.adapter, args.adapter_root, os.environ.get("PHONEREF_ADAPTER", ""))
     tok_src = (
         str(adapter_path)
-        if adapter_path and (adapter_path / "tokenizer_config.json").exists()
+        if State.family == "qwen3.5" and adapter_path and (adapter_path / "tokenizer_config.json").exists()
         else args.model
     )
     print(f"loading tokenizer from {tok_src} (family={State.family})", flush=True)
