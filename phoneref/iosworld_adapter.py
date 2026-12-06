@@ -117,6 +117,18 @@ def bundle_for_app_name(name: str) -> str:
         return name
 
 
+_BACK_LABELS = frozenset({"back", "cancel", "close"})
+
+
+def _looks_like_back(el: Element) -> bool:
+    """Same convention as backend.py: UIKit `BackButton`, or a Back/Cancel/Close label.
+
+    A leading nav-bar button like Settings/Edit/Menu is an action, not a way back, so it is not matched;
+    `back` then falls through to the left-edge swipe.
+    """
+    return el.element_id == "BackButton" or el.label.strip().lower() in _BACK_LABELS or "back" in el.label.lower()
+
+
 def _find_application(root: ET.Element) -> ET.Element | None:
     for node in root.iter():
         if _kind_of(node) == "Application":
@@ -168,7 +180,14 @@ def parse_page_source(
         app_name = app.get("name") or app.get("label") or ""
 
     elements: list[Element] = []
-    meta: dict[str, Any] = {"back_candidate": None}
+    meta: dict[str, Any] = {"back_candidate": None, "id_counts": {}}
+    # Count ids over EVERY control in the tree, hidden nodes and keyboard keys included: Appium resolves an
+    # accessibility id to the first match anywhere, so an invisible twin makes an id unsafe to tap by.
+    for node in (start_root := (app if app is not None else root)).iter():
+        k = _kind_of(node)
+        nm = node.get("name") or ""
+        if nm and k not in ("StaticText", "Image", "Other", "Application", "Window"):
+            meta["id_counts"][nm] = meta["id_counts"].get(nm, 0) + 1
 
     def walk(node: ET.Element, ancestors: tuple[str, ...], cell_text: str) -> None:
         kind = _kind_of(node)
@@ -201,6 +220,7 @@ def parse_page_source(
                 and "NavigationBar" in ancestors
                 and el.x < width * 0.4
                 and not el.disabled
+                and _looks_like_back(el)
             ):
                 meta["back_candidate"] = el
         child_cell_text = label if kind == "Cell" and label else cell_text
@@ -224,10 +244,7 @@ def build_screen(xml_text: str, *, include_hidden: bool = False) -> IOSWorldScre
     # to the raw string, so hand it the display name and restore the real bundle id afterwards.
     snap = render_snapshot(elements, bundle_id=meta["app_name"] or bundle, screen=meta["app_name"])
     snap.bundle_id = bundle
-    counts: dict[str, int] = {}
-    for el in elements:
-        if el.element_id:
-            counts[el.element_id] = counts.get(el.element_id, 0) + 1
+    counts: dict[str, int] = meta["id_counts"]
     return IOSWorldScreen(
         snapshot=snap,
         width=meta["width"],
@@ -499,22 +516,23 @@ def agent_step(
     elif messages[-1]["role"] == "assistant":
         # Deliver the previous call's result: fresh screen, or why it failed.
         prev_tool = messages[-1]["tool_calls"][0]["function"]["name"]
-        result = screen.text
+        prefix = ""
         if state.get("pending_error"):
-            result = f"ERROR: {state['pending_error']}\n\n{result}"
+            prefix = f"ERROR: {state['pending_error']}\n\n"
         elif action_error:
-            result = f"ERROR: {action_error}\n\n{result}"
+            prefix = f"ERROR: {action_error}\n\n"
         if note:
-            result = f"NOTE: {note}\n\n{result}"
+            prefix = f"NOTE: {note}\n\n" + prefix
         if state.get("pending_ask"):
-            result = f"{ask_user_reply}\n\n{result}"
-        messages.append(chat.format_tool_result(calls, prev_tool, result))
+            prefix = f"{ask_user_reply}\n\n" + prefix
+        state["last_prefix"] = prefix  # re-applied if the model call fails and we refresh next turn
+        messages.append(chat.format_tool_result(calls, prev_tool, prefix + screen.text))
     else:
         # The model call failed last turn before producing a tool call: just refresh the observation.
         if messages[-1]["role"] == "user":
             messages[-1]["content"] = chat.format_user_turn(goal, screen.text)
         else:
-            messages[-1]["content"] = screen.text
+            messages[-1]["content"] = state.get("last_prefix", "") + screen.text
     state["pending_error"] = state["pending_ask"] = None
 
     try:
@@ -522,6 +540,9 @@ def agent_step(
     except ValueError as exc:  # unparsable / schema-violating model output: let it retry next turn
         path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
         return {"actions": [{"type": "wait", "duration": 0.5}], "summary": f"unusable model output: {exc}"}
+    except Exception:  # endpoint down / transport failure: keep the trace, fail the step loudly
+        path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        raise
     messages.append(chat.format_assistant_tool_call(calls + 1, tool, args))
     try:
         plan = tool_call_to_actions(tool, args, screen, manifest=manifest, prefer_ids=prefer_ids)

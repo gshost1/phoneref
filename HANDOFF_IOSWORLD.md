@@ -136,7 +136,7 @@ Open a PR; tell George the pass rate (iOSWorld pass = every rubric criterion sat
 ## 8. Unverified on a simulator: please check and note results
 
 - **V1 `tap` by accessibility id.** We tap `accessibility id` when the id is unique on screen, else `tap_xy` (0-1000). If taps miss, rerun with `--no-ids`.
-- **V2 `back`.** Taps the first nav-bar button on the left, else swipes right from the left edge. Check on a pushed screen.
+- **V2 `back`.** Taps a leading nav-bar button named `BackButton` or labelled Back/Cancel/Close, else swipes right from the left edge (SwiftUI back buttons are labelled with the previous title, so the swipe path is likely common). Check on a pushed screen.
 - **V3 `type(clear=true / submit=true)`.** Implemented as `\b` × current-value-length and a trailing `\n` through iOSWorld's `type` action (`mobile: type`). Check that text is actually cleared and Return fires; if not, tell George (needs a different mechanism).
 - **V4 `swipe` direction** passes straight through to `mobile: swipe`; confirm `up` scrolls content up (finger up).
 - **V5 tool-call parsing** from your endpoint (model emits real `tool_calls`; otherwise `done()` is inferred from plain text, which ends the task early).

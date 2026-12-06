@@ -57,8 +57,10 @@ class TestXmlToCompact(unittest.TestCase):
 
     def test_back_candidate(self) -> None:
         self.assertEqual(_screen("alarm_detail_keyboard.xml").back_candidate.element_id, "BackButton")
-        # Alarm list: first nav button is the leading "Settings" button (x<40%), a valid candidate.
-        self.assertEqual(_screen().back_candidate.label, "Settings")
+        # Alarm list is a root screen: its leading "Settings" button is an action, not a way back.
+        self.assertIsNone(_screen().back_candidate)
+        self.assertEqual(ia.tool_call_to_actions("back", {}, _screen()).actions,
+                         [{"type": "swipe", "direction": "right", "x": 5, "y": 500}])
 
     def test_invalid_xml(self) -> None:
         with self.assertRaises(ia.AdapterError):
@@ -98,6 +100,16 @@ class TestToolMapping(unittest.TestCase):
             "</XCUIElementTypeApplication></AppiumAUT>"
         )
         plan = ia.tool_call_to_actions("tap", {"ref": "@e2"}, ia.build_screen(xml))
+        self.assertEqual(plan.actions[0]["type"], "tap_xy")
+
+    def test_hidden_or_keyboard_twin_makes_id_unsafe(self) -> None:
+        xml = (
+            '<AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Mail" width="393" height="852" x="0" y="0">'
+            '<XCUIElementTypeButton type="XCUIElementTypeButton" name="Save" label="Save" visible="false" x="0" y="900" width="100" height="50"/>'
+            '<XCUIElementTypeButton type="XCUIElementTypeButton" name="Save" label="Save" visible="true" x="0" y="100" width="100" height="50"/>'
+            "</XCUIElementTypeApplication></AppiumAUT>"
+        )
+        plan = ia.tool_call_to_actions("tap", {"ref": "@e1"}, ia.build_screen(xml))
         self.assertEqual(plan.actions[0]["type"], "tap_xy")
 
     def test_unknown_ref(self) -> None:
@@ -290,6 +302,35 @@ class TestAgentCmd(unittest.TestCase):
             o2 = ia.agent_step({**base, "step": 2}, call_model=model, state_dir=Path(tmp))
         self.assertEqual(o1["actions"][0]["type"], "wait")
         self.assertEqual(o2["actions"], [{"type": "stop", "answer": "ok"}])
+
+    def test_transport_error_propagates_but_state_is_saved(self) -> None:
+        def boom(messages):
+            raise RuntimeError("endpoint down")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = {"task": {"name": "t"}, "goal": "g", "iteration": 0, "step": 1,
+                       "observation": {"source": str(FIX / "clock_alarms.xml")}}
+            with self.assertRaises(RuntimeError):
+                ia.agent_step(payload, call_model=boom, state_dir=Path(tmp))
+            self.assertTrue((Path(tmp) / "t.iter0.json").exists())
+
+    def test_error_and_ask_survive_a_failed_model_call(self) -> None:
+        calls = iter([("ask_user", {"question": "Sure?"}), ValueError("garbled"), ("done", {"summary": "x"})])
+        seen = []
+
+        def model(messages):
+            seen.append(messages[-1]["content"])
+            c = next(calls)
+            if isinstance(c, Exception):
+                raise c
+            return c
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = {"task": {"name": "t"}, "goal": "g", "iteration": 0, "observation": {"source": str(FIX / "clock_alarms.xml")}}
+            for i in (1, 2, 3):
+                ia.agent_step({**base, "step": i}, call_model=model, state_dir=Path(tmp))
+        self.assertIn("No user is available", seen[1])
+        self.assertIn("No user is available", seen[2])  # still there after the garbled turn
 
     def test_missing_source_waits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
