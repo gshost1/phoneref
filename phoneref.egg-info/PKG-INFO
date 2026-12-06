@@ -1,0 +1,5 @@
+Metadata-Version: 2.4
+Name: phoneref
+Version: 0.1.0
+Summary: Compact @eN-ref accessibility-tree phone control schema, stateful iOS simulator, graders, CLI, and MCP server.
+Requires-Python: >=3.9

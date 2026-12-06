@@ -259,3 +259,43 @@ def test_query_bench_and_replay_against_fake_server(fake_server):
     assert one["step_latency_p50_s"] is not None and rep["by_concurrency"]["4"]["aggregate_tok_s"] > 0
     rp = mod.run_replay(fake_server, "m", ROOT / "data" / "real_ios" / "traces", workers=4, limit=20)
     assert rp["steps"] == 20 and rp["errors"] == 0 and 0.0 <= rp["step_accuracy"] <= 1.0
+
+
+def test_shell_python_shim_ablate_and_parity_gate():
+    text = SH.read_text()
+    assert 'command -v python >/dev/null 2>&1 || ln -sf "$(command -v python3)"' in text  # image has python3 only
+    assert "PIP_BREAK_SYSTEM_PACKAGES=1" in text
+    assert "PHONEREF_COMPACT_AX" in text and "PHONEREF_LOOP_RECOVERY" in text
+    assert "parity_gate || return 1" in text and "REQUIRE_PARITY" in text
+    assert mod.parse_stages("ablate,parity") == ["parity", "ablate"]
+    assert mod.PRICE_PER_HOUR["cpu-xl"] == 1.0
+
+
+def test_extra_env_src_prefix_and_v2_parts():
+    cmd = mod.build_job_command(stages=["bench"], run_tag="t", extra_env=["BENCH_DSPARK_ONLY=1"],
+                                src_prefix="inputs/src-x", eval_parts_v2=["bfcl", "ifeval"])
+    assert "BENCH_DSPARK_ONLY=1" in cmd and "EVAL_PARTS_V2=bfcl,ifeval" in cmd
+    assert "SRC=/bucket/inputs/src-x" in cmd and cmd[-1] == "/bucket/inputs/src-x/scripts/serve_inkling_vllm.sh"
+    with pytest.raises(SystemExit):
+        mod.build_job_command(stages=["bench"], extra_env=["X=$(rm -rf /)"])
+
+
+def test_requests_pin_reasoning_effort_none():
+    assert mod.REASONING_EFFORT == "none"
+    text = SH.read_text()
+    assert text.count("--reasoning-effort none") == 3  # bfcl + ifeval + official replay
+    src = Path(mod.__file__).read_text()
+    assert src.count("reasoning_effort=REASONING_EFFORT") == 2  # parity prompts + replay requests
+
+
+def test_env_cannot_override_launcher_controlled_vars():
+    for kv in ("HF_TOKEN=x", "RUN_TAG=../../x", "STAGES=all", "SRC=/x", "BUCKET_OUT_PREFIX=x"):
+        with pytest.raises(SystemExit):
+            mod.build_job_command(stages=["bench"], extra_env=[kv])
+    mod.build_job_command(stages=["bench"], extra_env=["BFCL_LIMIT=200", "CUDA_LAUNCH_BLOCKING=1"])
+
+
+def test_parity_gate_has_no_stale_fallback_when_parity_ran():
+    text = SH.read_text()
+    assert "never fall back to another run's result" in text
+    assert "nothing to run" in text  # BENCH_DSPARK_ONLY with BENCH_DSPARK=0 is an error, not a green no-op

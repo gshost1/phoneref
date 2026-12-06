@@ -17,8 +17,11 @@ Stages (canonical order; pick any subset with --stages, or `all`):
     parity-ref     transformers + PEFT reference answers for 5 prompts (tool name + args), before vLLM owns the GPU
     parity         vLLM on the merged model answers the same 5 prompts; compare to the reference
     eval-v2        phoneref eval (3 seeds, concurrent) + real-iOS replay + BFCL + IFEval on the v2 merged model
+    ablate         zero-data inference ablations on the v2 model, one seed: PHONEREF_COMPACT_AX=1, PHONEREF_LOOP_RECOVERY=1
     bench          speed benchmark on the merged model: tok/s, TTFT, p50/p95 step latency, DSpark off then on
     eval-base      same evals as eval-v2 on the unmodified base model
+    gguf           (CPU job is enough) llama.cpp convert_hf_to_gguf.py on the merged model (NVFP4 pass-through), CPU smoke
+                   generation, and a PRIVATE upload to cioran123/phoneref-inkling-2-mini-v2-gguf only if the smoke passes
 
 Everything the job writes is copied to hf://buckets/<bucket>/outputs/overnight-2026-12-06/<run-tag>/ from an EXIT
 trap in scripts/serve_inkling_vllm.sh. Every HF repo this script creates is private (enforced in `ensure_private`).
@@ -48,7 +51,7 @@ REPO = Path(__file__).resolve().parent.parent
 BUCKET = "cioran123/phoneref-v2-eval"
 IMAGE = "vllm/vllm-openai:inkling-2-mini"
 FLAVOR = "rtx-pro-6000"
-PRICE_PER_HOUR = {"rtx-pro-6000": 2.75, "h200": 5.00}
+PRICE_PER_HOUR = {"cpu-basic": 0.01, "cpu-xl": 1.00, "rtx-pro-6000": 2.75, "h200": 5.00}
 DEFAULT_TIMEOUT = "45m"
 DEFAULT_MAX_USD = 4.0  # per job; the overnight budget is $10 shared
 OUT_PREFIX = "outputs/overnight-2026-12-06"
@@ -56,11 +59,15 @@ SRC_PREFIX = "inputs/src-overnight"
 ADAPTER_BUCKET_PATH = "inputs/adapter/v2/checkpoint-173"
 BASE_MODEL = "thinkingmachines/Inkling-2-Mini"
 LORA_REPO = "cioran123/phoneref-inkling-2-mini-v2-lora"
+GGUF_REPO = "cioran123/phoneref-inkling-2-mini-v2-gguf"
 MERGED_REPO = "cioran123/phoneref-inkling-2-mini-v2-nvfp4"
 SERVED_NAME = "phoneref"
+REASONING_EFFORT = "none"  # SFT rows and eval_runner pin it; vLLM's template otherwise defaults to 0.9 (thinking)
 HF = ["uvx", "--from", "huggingface_hub", "hf"]
 
-STAGES = ("lora-upload", "merge", "merged-upload", "parity-ref", "parity", "eval-v2", "bench", "eval-base")
+# set by the launcher itself (or a secret); never overridable through --env
+RESERVED_ENV = frozenset({"HF_TOKEN", "STAGES", "RUN_TAG", "SRC", "BUCKET_OUT_PREFIX", "EVAL_PARTS", "EVAL_PARTS_V2", "EVAL_CONCURRENCY", "BENCH_DSPARK"})
+STAGES = ("lora-upload", "merge", "merged-upload", "parity-ref", "parity", "eval-v2", "ablate", "bench", "eval-base", "gguf")
 EVAL_PARTS = ("seeds", "replay", "bfcl", "ifeval")
 
 
@@ -114,6 +121,9 @@ def build_job_command(
     max_usd: float = DEFAULT_MAX_USD,
     detach: bool = True,
     hf: Sequence[str] = HF,
+    src_prefix: str = SRC_PREFIX,
+    eval_parts_v2: Sequence[str] | None = None,
+    extra_env: Sequence[str] = (),
 ) -> list[str]:
     """The exact `hf jobs run` argv. Pure: nothing is submitted here."""
     stages = list(stages)
@@ -138,12 +148,20 @@ def build_job_command(
         "-e", f"EVAL_CONCURRENCY={eval_concurrency}",
         "-e", f"BENCH_DSPARK={'1' if dspark_bench else '0'}",
         "-e", f"BUCKET_OUT_PREFIX={OUT_PREFIX}",
-        "-e", f"SRC=/bucket/{SRC_PREFIX}",
+        "-e", f"SRC=/bucket/{src_prefix}",
         "-v", f"hf://buckets/{BUCKET}:/bucket",
     ]
+    for kv in extra_env:
+        if kv.split("=", 1)[0] in RESERVED_ENV:
+            raise SystemExit(f"--env cannot set {kv.split('=', 1)[0]}: the launcher controls it")
+        if not re.fullmatch(r"[A-Z_][A-Z0-9_]*=[A-Za-z0-9._,:/+-]*", kv):
+            raise SystemExit(f"--env must be KEY=VALUE with safe characters, got {kv!r}")
+        cmd[cmd.index("-v"):cmd.index("-v")] = ["-e", kv]
+    if eval_parts_v2:
+        cmd[cmd.index("-v"):cmd.index("-v")] = ["-e", f"EVAL_PARTS_V2={','.join(eval_parts_v2)}"]
     if detach:
         cmd.insert(cmd.index("--name"), "--detach")
-    cmd += [image, "bash", f"/bucket/{SRC_PREFIX}/scripts/serve_inkling_vllm.sh"]
+    cmd += [image, "bash", f"/bucket/{src_prefix}/scripts/serve_inkling_vllm.sh"]
     return cmd
 
 
@@ -153,6 +171,7 @@ STAGE_FILES = (
     "scripts/serve_inkling_vllm.sh",
     "scripts/hf_openai_server.py",
     "scripts/score_ifeval.py",
+    "scripts/replay_real_ios_traces.py",
     "pyproject.toml",
 )
 STAGE_TREES = ("phoneref", "data/real_ios/traces")
@@ -184,7 +203,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
     (stage / "scripts" / "serve_inkling_vllm.sh").chmod(0o755)
     cmds = [
         [*HF, "buckets", "create", BUCKET, "--private", "--exist-ok"],
-        [*HF, "buckets", "sync", str(stage), f"hf://buckets/{BUCKET}/{SRC_PREFIX}"],
+        [*HF, "buckets", "sync", str(stage), f"hf://buckets/{BUCKET}/{args.src_prefix}"],
     ]
     for c in cmds:
         print("+", shlex.join(c), flush=True)
@@ -208,6 +227,9 @@ def cmd_launch(args: argparse.Namespace) -> int:
         dspark_bench=not args.no_dspark_bench,
         eval_concurrency=args.eval_concurrency,
         max_usd=args.max_usd,
+        src_prefix=args.src_prefix,
+        eval_parts_v2=parse_parts(args.eval_parts_v2) if args.eval_parts_v2 else None,
+        extra_env=args.env,
     )
     if args.dry_run:
         print(shlex.join(cmd))
@@ -263,7 +285,7 @@ def collect_prompts(n: int, *, fresh_seed: int = 7, seed: int = 101, solve_pool:
     from phoneref.sim.simulator import iPhoneSimulator
 
     tasks = load_eval_tasks(fresh_seed=fresh_seed + seed, eval_count=solve_pool, solve_oracle=True)
-    builder = OpenAICompatPolicy("http://unused/v1", SERVED_NAME, temperature=0.0)
+    builder = OpenAICompatPolicy("http://unused/v1", SERVED_NAME, temperature=0.0, reasoning_effort=REASONING_EFFORT)
     pool: list[dict[str, Any]] = []
     for task in tasks:
         oracle = make_oracle_policy(task)
@@ -468,7 +490,7 @@ def replay_request_bodies(trace: Sequence[dict[str, Any]], step_index: int) -> d
                                   observation="\n".join(nxt["before_elements"] if i + 1 < len(trace)
                                                         else row.get("after_elements") or [])))
     cur = SimpleNamespace(text="\n".join(trace[step_index]["before_elements"]))
-    policy = OpenAICompatPolicy("http://unused/v1", SERVED_NAME, temperature=0.0)
+    policy = OpenAICompatPolicy("http://unused/v1", SERVED_NAME, temperature=0.0, reasoning_effort=REASONING_EFFORT)
     body = policy.build_request_body(trace[0]["task"], first, [])  # pins the initial snapshot for this task
     if step_index:
         body = policy.build_request_body(trace[0]["task"], cur, history)
@@ -530,14 +552,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--image", default=IMAGE)
     p.add_argument("--run-tag", default=None, help="output subfolder under outputs/overnight-2026-12-06/")
     p.add_argument("--eval-parts", default=",".join(EVAL_PARTS), help=f"subset of {', '.join(EVAL_PARTS)}")
+    p.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="extra job env var (repeatable), e.g. BENCH_DSPARK_ONLY=1")
+    p.add_argument("--eval-parts-v2", default="", help="parts for eval-v2 only (default: --eval-parts)")
     p.add_argument("--eval-concurrency", type=int, default=16)
     p.add_argument("--no-dspark-bench", action="store_true", help="skip the DSpark-on pass in `bench`")
     p.add_argument("--max-usd", type=float, default=DEFAULT_MAX_USD, help="refuse if worst-case cost exceeds this")
+    p.add_argument("--src-prefix", default=SRC_PREFIX, help="bucket folder holding the staged scripts (use a new one when a job is running)")
     p.add_argument("--dry-run", action="store_true", help="print the command, submit nothing")
     p.set_defaults(func=cmd_launch)
 
     p = sub.add_parser("stage", help="sync phoneref/ + scripts + real traces to the private bucket")
     p.add_argument("--stage-dir", default="/tmp/phoneref_inkling_vllm_stage")
+    p.add_argument("--src-prefix", default=SRC_PREFIX)
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_stage)
 
