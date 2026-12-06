@@ -298,6 +298,117 @@ class TestAgentCmd(unittest.TestCase):
         self.assertEqual(out["actions"][0]["type"], "wait")
 
 
+class TestCompactInProcess(unittest.TestCase):
+    """The in-process launcher against a stub iOSWorld checkout (no Appium, no real iOSWorld code)."""
+
+    def _stub_root(self, tmp: str) -> Path:
+        root = Path(tmp) / "iOSWorld"
+        (root / "scripts").mkdir(parents=True)
+        (root / "scripts" / "appium_agent.py").write_text(
+            "import sys, json, llm_action_generator as lag\n"
+            "def main():\n"
+            "    payload = {'task': {'name': 't1', 'goal': 'g'}, 'iteration': 0, 'step': 1,\n"
+            "               'observation': {'source': sys.argv[sys.argv.index('--tasks') + 1]}}\n"
+            "    out = lag.generate_actions_inprocess(payload, xml_agent=True, conversation=None)\n"
+            "    print('ACTIONS', json.dumps(out[0]), 'QWEN', lag.is_qwen_cu_model('qwen3.5-4b'))\n"
+            "    return 0\n"
+        )
+        (root / "scripts" / "llm_action_generator.py").write_text(
+            "def generate_actions_inprocess(*a, **k): raise RuntimeError('unpatched')\n"
+            "def is_qwen_cu_model(m): return True\n"
+        )
+        return root
+
+    def test_run_compact_patches_generator_and_cu_detectors(self) -> None:
+        import contextlib
+        import sys as _sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stub_root(tmp)
+            fix = str(FIX / "clock_alarms.xml")  # the stub passes --tasks value as the ui.xml path
+            gen = ia.make_inprocess_generator(lambda m: ("tap", {"ref": "@e2"}), Path(tmp) / "state")
+            buf = io.StringIO()
+            saved = (list(_sys.path), dict(_sys.modules), list(_sys.argv))
+            try:
+                with contextlib.redirect_stdout(buf):
+                    rc = ia.run_compact(root, ["--tasks", fix], gen)
+            finally:
+                _sys.path[:] = saved[0]
+                for k in list(_sys.modules):
+                    if k not in saved[1]:
+                        del _sys.modules[k]
+                _sys.argv[:] = saved[2]
+            self.assertEqual(rc, 0)
+            self.assertIn('"value": "add-alarm"', buf.getvalue())
+            self.assertIn("QWEN False", buf.getvalue())
+
+    def test_run_compact_rejects_non_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ia.AdapterError):
+                ia.run_compact(tmp, [], lambda *a, **k: None)
+
+    def test_generator_resets_on_new_conversation_and_returns_5_tuple(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            seen = []
+
+            def model(messages):
+                seen.append(len(messages))
+                return ("done", {"summary": "ok"})
+
+            gen = ia.make_inprocess_generator(model, Path(tmp))
+            payload = {"task": {"name": "t"}, "goal": "g", "iteration": 0, "step": 3,
+                       "observation": {"source": str(FIX / "clock_alarms.xml")}}
+            actions, summary, raw, raw_text, conv = gen(payload, stuck_hint=None, app_manifest=None, conversation=None)
+            self.assertEqual(actions, [{"type": "stop", "answer": "ok"}])
+            self.assertEqual(seen, [2])  # conversation=None -> fresh messages even though payload step was 3
+            self.assertEqual(conv[-1]["role"], "assistant")
+            self.assertEqual(json.loads(raw_text)["actions"], actions)
+
+    def test_stuck_hint_reaches_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            got = []
+            calls = iter([("swipe", {"direction": "up"}), ("done", {"summary": "x"})])
+
+            def model(messages):
+                got.append(messages[-1]["content"])
+                return next(calls)
+
+            gen = ia.make_inprocess_generator(model, Path(tmp))
+            p = {"task": {"name": "t"}, "goal": "g", "iteration": 0, "observation": {"source": str(FIX / "clock_alarms.xml")}}
+            _, _, _, _, conv = gen({**p, "step": 1}, conversation=None)
+            gen({**p, "step": 2}, stuck_hint="same action 3x", conversation=conv)
+            self.assertTrue(got[1].startswith("NOTE: same action 3x"))
+
+    def test_appium_args_and_extract_task(self) -> None:
+        argv = ia.compact_appium_args(tasks_file="/t.json", run_dir="/r", udid="U", app_manifest="/m.json",
+                                      platform_version="26.2", evaluate=True)
+        for flag in ("--xml-agent", "--xml-no-screenshot", "--inprocess", "--skip-erase", "--evaluate"):
+            self.assertIn(flag, argv)
+        self.assertEqual(argv[argv.index("--action-mode") + 1], "step")
+        self.assertEqual(argv[argv.index("--platform-version") + 1], "26.2")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "one.json"
+            task = ia.extract_task(FIX / "tasks_sample.json", "mail-002", out)
+            self.assertEqual(task["apps"], ["mail", "quickchat"])
+            self.assertEqual(json.loads(out.read_text())[0]["name"], "mail-002")
+            with self.assertRaises(ia.AdapterError):
+                ia.extract_task(FIX / "tasks_sample.json", "nope-1", out)
+
+    def test_cli_compact_print_only(self) -> None:
+        import contextlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = ia.main(["compact", "--iosworld-root", tmp, "--tasks-file", str(FIX / "tasks_sample.json"),
+                              "--task", "clock-001", "--base-url", "http://h/v1", "--model", "phoneref-4b",
+                              "--run-dir", str(Path(tmp) / "run"), "--udid", "UDID-1", "--print-only"])
+            self.assertEqual(rc, 0)
+            self.assertIn("--udid UDID-1", buf.getvalue())
+            self.assertIn("--xml-agent", buf.getvalue())
+            self.assertTrue((Path(tmp) / "run" / "task.json").exists())
+
+
 class TestCollectAndCli(unittest.TestCase):
     def test_collect_excludes_screenshots(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

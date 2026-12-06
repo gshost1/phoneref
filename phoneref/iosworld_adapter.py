@@ -8,16 +8,17 @@ Two ways to run a phoneref-served model on iOSWorld's simulator benchmark:
    - `tool_call_to_actions` maps one validated phoneref tool call back to iOSWorld action dicts
      (`tap`, `tap_xy`, `type`, `swipe`, `launch_app`, `home`, `wait`, `stop`) that
      `scripts/appium_agent.py::perform_action` executes;
-   - `agent-cmd` (CLI) is a stateful `--agent-cmd` for `appium_agent.py` (stdin JSON payload ->
-     stdout `{"actions": [...], "summary": ...}`) that drives the whole loop against any
-     OpenAI-compatible endpoint with phoneref's tool schema.
+   - `compact` (CLI) runs iOSWorld's `appium_agent.py` in-process with our loop swapped in
+     (`make_inprocess_generator`), driving any OpenAI-compatible endpoint with phoneref's tool schema;
+     `agent-cmd` is the same loop as a stateless-process `--agent-cmd` (note: ui.xml then lacks rects,
+     see `run_compact`; kept for debugging and replay).
 2. **Native bridge**: `NativeBridgeConfig` builds the command/env that runs iOSWorld's *own*
    `--xml-agent --xml-no-screenshot` agent against our endpoint (JSON-action prompt, no tools).
 
 No simulator, Appium, or network is needed to import or test this module. iOSWorld source is only
 ever read by the helpers that build commands; nothing here executes it.
 
-CLI:  python -m phoneref.iosworld_adapter {convert-xml,agent-cmd,native,collect} ...
+CLI:  python -m phoneref.iosworld_adapter {convert-xml,compact,agent-cmd,native,collect} ...
 """
 
 from __future__ import annotations
@@ -463,9 +464,11 @@ def agent_step(
     manifest: dict[str, dict[str, str]] | None = None,
     prefer_ids: bool = True,
     ask_user_reply: str = ASK_USER_REPLY,
+    note: str | None = None,
 ) -> dict[str, Any]:
-    """One iOSWorld `--agent-cmd` turn: payload (stdin JSON) -> `{"actions": [...], "summary": ...}`.
+    """One iOSWorld agent turn: payload (stdin JSON) -> `{"actions": [...], "summary": ...}`.
 
+    Used by `--agent-cmd` (stdin/stdout JSON) and by the in-process `compact` launcher.
     `call_model(messages) -> (tool, arguments)` is injected (see `make_model_caller`) so tests need no network.
     The phoneref multi-turn message list (exact SFT/inference format from `phoneref.chat`) is persisted in
     `state_dir/<task>.iter<N>.json`; it doubles as the phoneref-format trace to copy back into the repo.
@@ -501,6 +504,8 @@ def agent_step(
             result = f"ERROR: {state['pending_error']}\n\n{result}"
         elif action_error:
             result = f"ERROR: {action_error}\n\n{result}"
+        if note:
+            result = f"NOTE: {note}\n\n{result}"
         if state.get("pending_ask"):
             result = f"{ask_user_reply}\n\n{result}"
         messages.append(chat.format_tool_result(calls, prev_tool, result))
@@ -549,6 +554,102 @@ def make_model_caller(base_url: str, model: str, *, api_key_env: str | None = No
         return chat.parse_tool_call_response(chat.post_json(url, body, headers, timeout=timeout))
 
     return call
+
+
+# --------------------------------------------------------------------------------------------------
+# Compact mode, in-process: run iOSWorld's appium_agent.py with our @eN loop swapped in
+# --------------------------------------------------------------------------------------------------
+# Why not `--agent-cmd`: appium_agent only records element rects/visibility in ui.xml with --xml-agent, and
+# --xml-agent forces --inprocess, which bypasses --agent-cmd. So we import appium_agent in-process and replace
+# llm_action_generator.generate_actions_inprocess. iOSWorld's repo is never modified.
+
+_CU_DETECTORS = ("is_qwen_cu_model", "is_cua_model", "is_claude_cu_model", "is_gemini_cu_model")
+
+
+def make_inprocess_generator(
+    call_model: Any, state_dir: Path, *, manifest: dict[str, dict[str, str]] | None = None, prefer_ids: bool = True
+) -> Any:
+    """Drop-in for `llm_action_generator.generate_actions_inprocess` (same kwargs / 5-tuple return)."""
+
+    def generate(payload: dict[str, Any], *, stuck_hint: str | None = None, app_manifest: Any = None,
+                 conversation: list[dict[str, Any]] | None = None, **_ignored: Any) -> tuple[Any, ...]:
+        p = dict(payload)
+        if conversation is None:
+            p["step"] = 1  # iOSWorld starts a fresh conversation per task: reset our state too
+        out = agent_step(
+            p, call_model=call_model, state_dir=state_dir, manifest=app_manifest or manifest,
+            prefer_ids=prefer_ids, note=stuck_hint,
+        )
+        # iOSWorld logs `conversation` as [{"role","text"}]; mirror a readable transcript.
+        conv = list(conversation or [])
+        conv.append({"role": "assistant", "text": out["summary"] or ""})
+        return out["actions"], out["summary"], out, json.dumps(out), conv
+
+    return generate
+
+
+def compact_appium_args(
+    *, tasks_file: str, run_dir: str, udid: str, app_manifest: str, device_name: str = "iPhone 17 Pro",
+    platform_version: str = "", max_steps: int = 50, task_timeout: int = 360, evaluate: bool = False,
+) -> list[str]:
+    """argv for appium_agent.main(), mirroring scripts/run_task_by_id.sh plus --xml-agent (needed for rects)."""
+    args = [
+        "--tasks", tasks_file, "--udid", udid, "--device-name", device_name,
+        "--app-manifest", app_manifest, "--inprocess", "--skip-erase", "--action-mode", "step",
+        "--max-steps", str(max_steps), "--task-timeout", str(task_timeout), "--run-dir", run_dir,
+        "--xml-agent", "--xml-no-screenshot",
+    ]
+    if platform_version:
+        args += ["--platform-version", platform_version]
+    if evaluate:
+        args.append("--evaluate")
+    return args
+
+
+def extract_task(tasks_json: str | os.PathLike[str], task_id: str, out_path: str | os.PathLike[str]) -> dict[str, Any]:
+    """Write a one-task tasks file (same shape as run_task_by_id.sh does) and return the task."""
+    data = json.loads(Path(tasks_json).read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise AdapterError(f"expected {tasks_json} to be a JSON array of tasks")
+    task = next((t for t in data if t.get("name") == task_id or t.get("id") == task_id), None)
+    if task is None:
+        raise AdapterError(f"task id {task_id!r} not found in {tasks_json}")
+    Path(out_path).write_text(json.dumps([task], indent=2), encoding="utf-8")
+    return task
+
+
+def run_compact(iosworld_root: str | os.PathLike[str], appium_argv: Sequence[str], generator: Any) -> int:
+    """Import iOSWorld's appium_agent, patch in `generator`, run it. Needs iOSWorld's own Python env."""
+    import importlib
+
+    scripts = str(Path(iosworld_root).resolve() / "scripts")
+    if not Path(scripts, "appium_agent.py").is_file():
+        raise AdapterError(f"{scripts}/appium_agent.py not found: is --iosworld-root an iOSWorld checkout?")
+    sys.path.insert(0, scripts)
+    lag = importlib.import_module("llm_action_generator")
+    for name in _CU_DETECTORS:  # never divert into a CU/mobile_use path: our loop owns the model call
+        if hasattr(lag, name):
+            setattr(lag, name, lambda *_a, **_k: False)
+    lag.generate_actions_inprocess = generator
+    agent = importlib.import_module("appium_agent")
+    sys.argv = ["appium_agent.py", *appium_argv]
+    return int(agent.main() or 0)
+
+
+def detect_booted_udid() -> str:
+    """UDID of the first booted iPhone simulator (macOS only); '' if none/not available."""
+    import subprocess
+
+    try:
+        out = subprocess.run(["xcrun", "simctl", "list", "devices", "booted", "-j"], capture_output=True,
+                             text=True, check=True, timeout=30).stdout
+        for devs in json.loads(out).get("devices", {}).values():
+            for d in devs:
+                if d.get("state") == "Booted" and "iPhone" in d.get("name", ""):
+                    return str(d["udid"])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return ""
 
 
 # --------------------------------------------------------------------------------------------------
@@ -625,6 +726,33 @@ def _cmd_native(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_compact(ns: argparse.Namespace) -> int:
+    root = Path(ns.iosworld_root).resolve()
+    run_dir = Path(ns.run_dir).resolve()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    task_file = run_dir / "task.json"
+    extract_task(ns.tasks_file or root / "tasks.json", ns.task, task_file)
+    manifest_path = ns.app_manifest or str(root / "iphone" / "bootstrap" / ".app_manifest.json")
+    udid = ns.udid or os.environ.get("SIMCTL_UDID") or detect_booted_udid()
+    if not udid:
+        raise AdapterError("no booted iPhone simulator found; boot one or pass --udid")
+    argv = compact_appium_args(
+        tasks_file=str(task_file), run_dir=str(run_dir), udid=udid, app_manifest=manifest_path,
+        device_name=ns.device_name or os.environ.get("DEVICE_NAME", "iPhone 17 Pro"),
+        platform_version=ns.platform_version or os.environ.get("PLATFORM_VERSION", ""),
+        max_steps=ns.max_steps, task_timeout=ns.task_timeout, evaluate=ns.evaluate,
+    )
+    state_dir = Path(ns.state_dir) if ns.state_dir else run_dir / "phoneref_state"
+    print(f"appium_agent.py {' '.join(shlex.quote(a) for a in argv)}")
+    print(f"endpoint={ns.base_url} model={ns.model} state_dir={state_dir}")
+    if ns.print_only:
+        return 0
+    caller = make_model_caller(ns.base_url, ns.model, api_key_env=ns.api_key_env, temperature=ns.temperature,
+                               timeout=ns.timeout, seed=ns.seed)
+    gen = make_inprocess_generator(caller, state_dir, manifest=load_manifest(manifest_path), prefer_ids=not ns.no_ids)
+    return run_compact(root, argv, gen)
+
+
 def _cmd_collect(ns: argparse.Namespace) -> int:
     names = collect_results(ns.run_dir, ns.out, include_screenshots=ns.screenshots)
     print(f"wrote {ns.out} ({len(names)} files)")
@@ -664,6 +792,29 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("--allow-qwen-cu", action="store_true")
     n.add_argument("--run", action="store_true", help="actually run it (default: just print)")
     n.set_defaults(fn=_cmd_native)
+
+    m = sub.add_parser("compact", help="run one iOSWorld task with phoneref's compact @eN loop (in-process)")
+    m.add_argument("--iosworld-root", required=True)
+    m.add_argument("--task", required=True, help="task id, e.g. clock-001")
+    m.add_argument("--tasks-file", default=None, help="default: <iosworld-root>/tasks.json")
+    m.add_argument("--base-url", required=True)
+    m.add_argument("--model", required=True)
+    m.add_argument("--api-key-env", default=None)
+    m.add_argument("--run-dir", required=True)
+    m.add_argument("--state-dir", default=None, help="default: <run-dir>/phoneref_state (phoneref-format traces)")
+    m.add_argument("--app-manifest", default=None)
+    m.add_argument("--udid", default=None, help="default: $SIMCTL_UDID or first booted iPhone sim")
+    m.add_argument("--device-name", default=None)
+    m.add_argument("--platform-version", default=None)
+    m.add_argument("--max-steps", type=int, default=50)
+    m.add_argument("--task-timeout", type=int, default=360)
+    m.add_argument("--evaluate", action="store_true", help="run iOSWorld's rubric judge (needs its judge key)")
+    m.add_argument("--temperature", type=float, default=0.0)
+    m.add_argument("--seed", type=int, default=None)
+    m.add_argument("--timeout", type=float, default=120.0)
+    m.add_argument("--no-ids", action="store_true")
+    m.add_argument("--print-only", action="store_true")
+    m.set_defaults(fn=_cmd_compact)
 
     k = sub.add_parser("collect", help="tar.gz an iOSWorld results dir (no screenshots by default)")
     k.add_argument("run_dir")
