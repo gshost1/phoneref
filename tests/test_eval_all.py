@@ -40,8 +40,9 @@ class EvalAllDryRun(unittest.TestCase):
         self.assertIn("--seeds 101 --fresh-seed 20261213", cmds[3])
         self.assertIn("scripts/replay_eval_traces.py", cmds[4])
         self.assertEqual(cmds[5], "regrade_check")
-        self.assertIn("scripts/replay_real_ios_traces.py --traces-dir data/real_ios/traces", cmds[6])
-        self.assertIn("STUB", r.stdout)  # real-iOS replay script does not exist yet
+        self.assertIn("scripts/replay_real_ios_traces.py --traces data/real_ios/traces --base-url http://h:1/v1 --model m", cmds[6])
+        self.assertIn(f"--out {out_dir}/real_ios.json", cmds[6])
+        self.assertNotIn("STUB", r.stdout)
         self.assertNotIn("--concurrency", joined)
         self.assertFalse(Path(out_dir).exists(), "dry run must not create the output dir")
 
@@ -53,6 +54,15 @@ class EvalAllDryRun(unittest.TestCase):
         self.assertEqual(len(cmds), 2, r.stdout)
         self.assertTrue(all("--concurrency 4" in c for c in cmds), cmds)
         self.assertNotIn("--bfcl", cmds[0])  # no bench step ran, so no stale regression file
+
+    def test_real_ios_step_gets_concurrency_and_extra_body(self) -> None:
+        r = _dry_run("/nonexistent-out", BASE_URL="http://h/v1", MODEL="m", CONCURRENCY="6", EXTRA_BODY='{"top_p": 1}',
+                     SKIP="bfcl,ifeval,regrade,phoneref_seeds,phoneref_unseen")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cmds = [ln for ln in r.stdout.splitlines() if ln.startswith("+ ")]
+        self.assertEqual(len(cmds), 1, r.stdout)
+        self.assertIn("--concurrency 6", cmds[0])
+        self.assertIn("--extra-body", cmds[0])
 
     def test_relative_paths_resolve_against_caller(self) -> None:
         r = _dry_run("rel-out", BASE_URL="http://h/v1", MODEL="m", ANDROID_CONTROL="ac.jsonl")
