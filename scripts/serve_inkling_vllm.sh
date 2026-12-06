@@ -184,7 +184,7 @@ st_eval_v2() { ensure_server v2 off || return 1; run_evals v2; }
 st_eval_base() { ensure_server base off || return 1; run_evals base; }
 
 spec_metrics() {  # DSpark acceptance lines from the vLLM log, if any
-  grep -i "SpecDecoding\|acceptance" "$OUT_LOCAL/vllm-v2-$1.log" 2>/dev/null | tail -5
+  grep -i "SpecDecoding\|acceptance" "$OUT_LOCAL/vllm-v2-$1.log" 2>/dev/null | tail -5 || true
 }
 
 st_bench() {
@@ -194,7 +194,9 @@ st_bench() {
   if [ "$BENCH_DSPARK" = 1 ]; then
     if ensure_server v2 on; then  # a DSpark failure must not lose the DSpark-off numbers
       $HELPER bench --base-url "$BASE_URL" --model "$SERVED" --prompts "$PROMPTS" --label v2-dspark-on --out "$OUT_LOCAL/bench_dspark_on.json"
-      spec_metrics on > "$OUT_LOCAL/dspark_acceptance.txt"
+      local brc=$?
+      spec_metrics on > "$OUT_LOCAL/dspark_acceptance.txt" || true
+      [ $brc -eq 0 ] || return $brc
     else
       log "DSpark-on server failed to start; keeping DSpark-off numbers"; echo "dspark-on failed to start" > "$OUT_LOCAL/dspark_acceptance.txt"
     fi
