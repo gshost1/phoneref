@@ -26,16 +26,50 @@ class MacLocalQwen(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.models = str(Path(self._tmp.name) / "models")
         self.state = str(Path(self._tmp.name) / "state")
+        self.mlx = str(Path(self._tmp.name) / "mlx-4bit")
+        self.venv = str(Path(self._tmp.name) / "venv")
 
     def _dry(self, *args: str, **env: str) -> subprocess.CompletedProcess:
-        return _run(*args, "--dry-run", PHONEREF_MODELS_DIR=self.models, PHONEREF_STATE_DIR=self.state, **env)
+        return _run(*args, "--dry-run", PHONEREF_MODELS_DIR=self.models, PHONEREF_MLX_DIR=self.mlx,
+                    PHONEREF_STATE_DIR=self.state, PHONEREF_MLX_VENV=self.venv, **env)
 
     def test_bash_syntax(self) -> None:
         r = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    def test_start_dry_run_downloads_then_serves_loopback_only(self) -> None:
+    def test_start_defaults_to_mlx_loopback_only(self) -> None:
         r = self._dry("start")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout
+        self.assertIn("cioran123/phoneref-qwen35-4b-sft-mlx --local-dir " + self.mlx, out)
+        self.assertIn("uv venv " + self.venv, out)
+        self.assertIn("uv pip install --python " + self.venv + "/bin/python mlx-lm", out)
+        self.assertIn(self.venv + "/bin/mlx_lm.server --model " + self.mlx, out)
+        for flag in ("--host 127.0.0.1", "--port 8089", "--prompt-cache-bytes 600000000",
+                     "--prefill-step-size 512", "enable_thinking"):
+            self.assertIn(flag, out)
+        self.assertNotIn("0.0.0.0", out)
+        self.assertIn("export OPENAI_BASE_URL=http://127.0.0.1:8089/v1", out)
+        self.assertIn("export OPENAI_MODEL=default_model", out)  # mlx_lm.server only knows this name
+        for d in (self.mlx, self.models, self.state, self.venv):
+            self.assertFalse(Path(d).exists(), f"dry run must not create {d}")
+
+    def test_mlx_skips_download_and_venv_when_present(self) -> None:
+        Path(self.mlx).mkdir(parents=True)
+        (Path(self.mlx) / "model.safetensors").write_bytes(b"x")
+        (Path(self.venv) / "bin").mkdir(parents=True)
+        server = Path(self.venv) / "bin" / "mlx_lm.server"
+        server.write_text("#!/bin/sh\n")
+        server.chmod(0o755)
+        r = self._dry("start", "--port", "9123")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("download", r.stdout)
+        self.assertNotIn("uv venv", r.stdout)
+        self.assertIn("--port 9123", r.stdout)
+        self.assertIn("http://127.0.0.1:9123/v1", r.stdout)
+
+    def test_llama_runtime_downloads_then_serves_loopback_only(self) -> None:
+        r = self._dry("start", "--runtime", "llama")
         self.assertEqual(r.returncode, 0, r.stderr)
         out = r.stdout
         self.assertIn("cioran123/phoneref-qwen35-4b-sft-gguf phoneref-qwen35-4b-sft-IQ4_XS.gguf", out)
@@ -45,26 +79,23 @@ class MacLocalQwen(unittest.TestCase):
                      "--host 127.0.0.1", "--port 8089"):
             self.assertIn(flag, out)
         self.assertNotIn("0.0.0.0", out)
-        self.assertIn("export OPENAI_BASE_URL=http://127.0.0.1:8089/v1", out)
         self.assertIn("export OPENAI_MODEL=phoneref-4b", out)
         self.assertFalse(Path(self.models).exists(), "dry run must not create the models dir")
-        self.assertFalse(Path(self.state).exists(), "dry run must not create the state dir")
 
-    def test_start_dry_run_skips_download_when_gguf_present(self) -> None:
+    def test_llama_quant_selection_and_present_gguf(self) -> None:
         Path(self.models).mkdir(parents=True)
         (Path(self.models) / "phoneref-qwen35-4b-sft-Q4_K_M.gguf").write_bytes(b"x")
-        r = self._dry("start", "--quant", "Q4_K_M", "--port", "9123")
+        r = self._dry("start", "--runtime", "llama", "--quant", "Q4_K_M")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("download", r.stdout)
         self.assertIn("phoneref-qwen35-4b-sft-Q4_K_M.gguf", r.stdout)
-        self.assertIn("--port 9123", r.stdout)
-        self.assertIn("http://127.0.0.1:9123/v1", r.stdout)
 
     def test_stop_dry_run_only_kills_own_server(self) -> None:
         r = self._dry("stop")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("kill", r.stdout)
         self.assertIn("--port 8089", r.stdout)
+        self.assertIn("mlx_lm", r.stdout)
 
     def test_stop_without_pidfile_is_a_noop(self) -> None:
         r = _run("stop", PHONEREF_STATE_DIR=self.state)
@@ -81,6 +112,7 @@ class MacLocalQwen(unittest.TestCase):
         self.assertEqual(_run().returncode, 2)
         self.assertEqual(_run("start", "--quant", "bogus", "--dry-run").returncode, 2)
         self.assertEqual(_run("start", "--port", "x", "--dry-run").returncode, 2)
+        self.assertEqual(_run("start", "--runtime", "bogus", "--dry-run").returncode, 2)
         self.assertEqual(_run("frobnicate").returncode, 2)
 
 
