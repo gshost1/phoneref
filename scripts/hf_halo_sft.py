@@ -250,10 +250,15 @@ def cmd_stage(args: argparse.Namespace) -> int:
     data = Path(args.data)
     stage = Path(args.stage_dir)
     if stage.exists():
+        if any(stage.iterdir()) and not (stage / ".phoneref-stage").exists():
+            raise SystemExit(f"refusing to delete non-empty {stage}: not a previous stage dir (no .phoneref-stage marker)")
         shutil.rmtree(stage)
     (stage / "data").mkdir(parents=True)
+    (stage / ".phoneref-stage").write_text("")
     (stage / "recipes").mkdir()
     for name in [*DATA_FILES, "manifest-mix.json", "manifest-qwen35.json"]:
+        if name == "manifest-mix.json" and not (data / name).exists():
+            continue  # prep copies it only when the source has one
         shutil.copy(data / name, stage / "data" / name)
     for r in RUNS.values():
         shutil.copy(REPO / "recipes" / r[0], stage / "recipes" / r[0])

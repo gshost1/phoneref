@@ -1,6 +1,6 @@
 # phoneref SFT stage 1: Qwen3.5-4B LoRA on one H200 (HF Jobs), full v2 mix (4,652 rows: 4,252 phoneref + 400 Glaive).
 # Same data as recipes/phoneref-sft-full-mix.yaml (Inkling), rows normalised for Qwen3.5 by scripts/hf_halo_sft.py prep.
-# ~167 optimizer steps of ~65k tokens, 1 epoch. Launch as phoneref-qwen35-4b-sft-500.yaml.
+# ~172 optimizer steps of ~65k tokens, 1 epoch.
 
 # --- Model ---
 model_name_or_path: Qwen/Qwen3.5-4B

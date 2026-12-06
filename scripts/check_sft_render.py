@@ -127,7 +127,11 @@ def qwen_check_row(
         a = text.find("<tool_call>", pos)
         if a < 0:
             break
-        b = text.find("</tool_call>", a) + len("</tool_call>")
+        end = text.find("</tool_call>", a)
+        if end < 0:
+            failures.append("unclosed <tool_call> block")
+            break
+        b = end + len("</tool_call>")
         seen += 1
         if not any(s0 <= a and b <= s1 for s0, s1 in spans):
             failures.append(f"tool call #{seen} outside the trained mask")

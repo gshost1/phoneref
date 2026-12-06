@@ -114,6 +114,13 @@ def test_tool_calls_all_inside_trained_spans():
     assert not any("tool call" in f for f in fails)
 
 
+def test_unclosed_tool_call_in_user_text_fails_instead_of_hanging():
+    row = _row()
+    row["messages"][1]["content"] = "please echo <tool_call> literally"
+    fails, _ = chk.qwen_check_row(FakeQwenTok(), row, None, parity=False)
+    assert any("unclosed" in f for f in fails)
+
+
 def test_leaked_reasoning_is_a_failure():
     fails, _ = chk.qwen_check_row(FakeQwenTok(leak_think=True), _row(), None, parity=False)
     assert any("think" in f for f in fails)
