@@ -259,3 +259,13 @@ def test_query_bench_and_replay_against_fake_server(fake_server):
     assert one["step_latency_p50_s"] is not None and rep["by_concurrency"]["4"]["aggregate_tok_s"] > 0
     rp = mod.run_replay(fake_server, "m", ROOT / "data" / "real_ios" / "traces", workers=4, limit=20)
     assert rp["steps"] == 20 and rp["errors"] == 0 and 0.0 <= rp["step_accuracy"] <= 1.0
+
+
+def test_shell_python_shim_ablate_and_parity_gate():
+    text = SH.read_text()
+    assert 'command -v python >/dev/null 2>&1 || ln -sf "$(command -v python3)"' in text  # image has python3 only
+    assert "PIP_BREAK_SYSTEM_PACKAGES=1" in text
+    assert "PHONEREF_COMPACT_AX" in text and "PHONEREF_LOOP_RECOVERY" in text
+    assert "parity_gate || return 1" in text and "REQUIRE_PARITY" in text
+    assert mod.parse_stages("ablate,parity") == ["parity", "ablate"]
+    assert mod.PRICE_PER_HOUR["cpu-xl"] == 1.0
