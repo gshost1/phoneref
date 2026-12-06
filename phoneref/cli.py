@@ -32,6 +32,26 @@ _make_backend_alias = _make_backend
 create_backend = _make_backend  # noqa: F811
 
 
+def _apply_fast_flags(args: argparse.Namespace) -> None:
+    """Opt-in speed/robustness flags travel as env vars so every backend/runner/MCP path sees them."""
+    if getattr(args, "compact_ax", False):
+        os.environ["PHONEREF_COMPACT_AX"] = "1"
+    if getattr(args, "loop_recovery", False):
+        os.environ["PHONEREF_LOOP_RECOVERY"] = "1"
+    then = getattr(args, "then_elements", None)
+    if then:
+        os.environ["PHONEREF_THEN_ELEMENTS"] = then
+
+
+def _add_fast_flags(parser: argparse.ArgumentParser, *, loop: bool = True) -> None:
+    parser.add_argument("--compact-ax", action="store_true", help="prune noise AX nodes (every @eN ref is kept)")
+    parser.add_argument("--then-elements", choices=["auto", "off"], default=None,
+                        help="iOS: fetch post-action elements in the action call (default auto, falls back)")
+    if loop:
+        parser.add_argument("--loop-recovery", action="store_true",
+                            help="on a detected loop inject one recovery hint before ending the episode")
+
+
 def _close_backend(backend: Any) -> None:
     close = getattr(backend, "close", None)
     if callable(close):
@@ -93,6 +113,7 @@ def _cmd_schema(args: argparse.Namespace) -> int:
 
 
 def _cmd_snapshot(args: argparse.Namespace) -> int:
+    _apply_fast_flags(args)
     backend = _make_backend(args.backend)
     try:
         snap = backend.snapshot(filter_text=args.filter or "")
@@ -103,6 +124,7 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
+    _apply_fast_flags(args)
     backend = _make_backend(args.backend)
     try:
         if args.script:
@@ -212,6 +234,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
 
 def _cmd_mcp(args: argparse.Namespace) -> int:
+    _apply_fast_flags(args)
     from phoneref.mcp_server import MIN_TOKEN_LENGTH, PhonerefMCPServer
 
     token = (os.environ.get(args.token_env) or "") if args.token_env else ""
@@ -332,6 +355,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_snap.add_argument("--backend", choices=["sim", "ios"], default="sim")
     p_snap.add_argument("--raw", action="store_true")
     p_snap.add_argument("--filter", default="")
+    _add_fast_flags(p_snap, loop=False)
     p_snap.set_defaults(func=_cmd_snapshot)
 
     p_run = sub.add_parser("run", help="Execute a scripted or dry run")
@@ -340,6 +364,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--script", default=None)
     p_run.add_argument("--max-steps", type=int, default=25)
     p_run.add_argument("--record", default=None)
+    _add_fast_flags(p_run)
     p_run.set_defaults(func=_cmd_run)
 
     p_rec = sub.add_parser("record", help="Interactive REPL recording a JSONL trace")
@@ -359,6 +384,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp.add_argument("--base-url", default=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"))
     p_mcp.add_argument("--model", default=os.environ.get("OPENAI_MODEL", ""))
     p_mcp.add_argument("--api-key-env", default="OPENAI_API_KEY")
+    _add_fast_flags(p_mcp)
     p_mcp.set_defaults(func=_cmd_mcp)
 
     p_gen = sub.add_parser("generate", help="Generate balanced train/eval tasks & verified SFT trajectories")
