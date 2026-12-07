@@ -8,8 +8,10 @@ REST actions, so a fine-tuned model can drive a cloud iPhone with no MCP hop.
 Conventions
 - `Element.x/y` are the element *center* in logical points (393x852), exactly like `iphone_list_elements`
   (`@(x,y) WxH`); a tap therefore posts `(el.x, el.y)` unchanged.
-- Mobilerun marks every node `isClickable=true`, so interactivity comes from the XCUI class name
-  (`Button`, `SearchField`, ...) through `Element.interactive`, never from that flag.
+- Mobilerun marks many SpringBoard/Settings nodes `isClickable=true`, so interactivity primarily comes
+  from the XCUI class name (`Button`, `SearchField`, ...) through `Element.interactive`, plus list-row
+  promotion (`StaticText` with `isClickable=true` in list apps like Notes/Contacts/Reminders becomes
+  `Cell`, while `isClickable=false` headers stay plain `StaticText`).
 - The API key is read from an argument, `MOBILERUN_API_KEY`, or a key file (default
   `~/.config/phoneref/mobilerun.key`). It lives only in a private attribute and is scrubbed from every error
   message, repr and log line.
@@ -56,6 +58,34 @@ _KIND_ALIASES = {
     "Toggle": "Switch",
 }
 _SKIPPED_KINDS = frozenset({"Application", "Window"})
+# iOS 27 apps where Mobilerun exposes tappable list rows as StaticText(isClickable=True) with no Cell wrapper,
+# while non-interactive section/screen headers have isClickable=False.
+_CLICKABLE_LIST_ROW_APPS = frozenset(
+    {
+        "com.apple.mobilenotes",
+        "com.apple.MobileAddressBook",
+        "com.apple.reminders",
+        "com.apple.mobilecal",
+        "com.apple.mobilemail",
+        "com.apple.MobileSMS",
+    }
+)
+# Apps / fallback labels where wide clickable StaticText nodes are readouts or system tiles, not list rows.
+_NO_GENERIC_CELL_PROMOTION = frozenset(
+    {
+        SPRINGBOARD,
+        "com.apple.Preferences",
+        "com.apple.mobiletimer",
+        "com.apple.calculator",
+        "",
+        "unknown",
+        "Settings",
+        "Home",
+        "SpringBoard",
+        "Clock",
+        "Calculator",
+    }
+)
 _RETURN_KEY_LABELS = frozenset({"return", "search", "go", "send", "done", "join", "next"})
 _KEY_LABELS = _RETURN_KEY_LABELS | {"shift", "delete", "space", "more", "numbers", "letters", "emoji"}
 _BACK_LABELS = ("Back", "Cancel", "close", "Close")
@@ -258,42 +288,88 @@ class MobilerunBackend(PhoneBackend):
 
     # ------------------------------------------------------------- snapshot
 
-    def _kind(self, node: dict[str, Any], keyboard_visible: bool, cy: int, label: str) -> str:
+    def _kind(
+        self,
+        node: dict[str, Any],
+        keyboard_visible: bool,
+        cx: int,
+        cy: int,
+        label: str,
+        package: str = "",
+        w: int = 0,
+        h: int = 0,
+        inside_interactive: bool = False,
+    ) -> str:
         raw = str(node.get("className") or "Other")
         kind = _KIND_ALIASES.get(raw, raw)
         # Software keyboard keys are dropped by render_snapshot (kind "Key"); the API may list them as Buttons.
         kb_top = int(self.screen_h * 0.65)
         if kind == "Button" and keyboard_visible and cy >= kb_top and (len(label) == 1 or label.lower() in _KEY_LABELS):
             return "Key"
+        onscreen = (
+            w > 0
+            and h > 0
+            and 0 <= cx <= self.screen_w
+            and int(self.screen_h * 0.11) <= cy <= self.screen_h
+            and (not keyboard_visible or cy < kb_top)
+        )
+        if (
+            kind == "StaticText"
+            and label
+            and not inside_interactive
+            and onscreen
+            and node.get("isClickable") is True
+            and node.get("isEnabled") is not False
+        ):
+            if package in _CLICKABLE_LIST_ROW_APPS:
+                return "Cell"
+            if (
+                package not in _NO_GENERIC_CELL_PROMOTION
+                and w >= int(self.screen_w * 0.55)
+                and h >= 34
+            ):
+                return "Cell"
         return kind
 
-    def _elements(self, tree: dict[str, Any], keyboard_visible: bool) -> list[Element]:
+    def _elements(self, tree: dict[str, Any], keyboard_visible: bool, package: str = "") -> list[Element]:
         elements: list[Element] = []
         focused: set[tuple[str, str, int, int]] = set()
         returns: list[tuple[str, int, int]] = []
 
-        def visit(node: dict[str, Any], depth: int = 0) -> None:
+        def visit(node: dict[str, Any], depth: int = 0, inside_interactive: bool = False) -> None:
             if not isinstance(node, dict):
                 return
             cls = str(node.get("className") or "")
+            child_inside = inside_interactive
             if cls not in _SKIPPED_KINDS:
-                el = self._node_to_element(node, keyboard_visible)
+                el = self._node_to_element(
+                    node, keyboard_visible, package, inside_interactive=inside_interactive
+                )
                 if el is not None:
                     elements.append(el)
+                    if el.interactive:
+                        child_inside = True
                     if node.get("isFocused"):
                         focused.add((el.kind, el.label, el.x, el.y))
                     if el.kind == "Key" and el.label.lower() in _RETURN_KEY_LABELS:
                         returns.append((el.label, el.x, el.y))
             if depth < 64:
                 for child in node.get("children") or []:
-                    visit(child, depth + 1)
+                    visit(child, depth + 1, child_inside)
 
         visit(tree)
         self._focused_keys = focused
         self._return_keys = returns
         return elements
 
-    def _node_to_element(self, node: dict[str, Any], keyboard_visible: bool) -> Element | None:
+    def _node_to_element(
+        self,
+        node: dict[str, Any],
+        keyboard_visible: bool,
+        package: str = "",
+        *,
+        inside_interactive: bool = False,
+    ) -> Element | None:
         b = node.get("boundsInScreen")
         if not isinstance(b, dict) or not b:
             return None
@@ -307,7 +383,17 @@ class MobilerunBackend(PhoneBackend):
         text = str(node.get("text") or "").strip()
         desc = str(node.get("contentDescription") or "").strip()
         label = (desc or text).replace("\n", " ")
-        kind = self._kind(node, keyboard_visible, cy, label)
+        kind = self._kind(
+            node,
+            keyboard_visible,
+            cx,
+            cy,
+            label,
+            package,
+            w,
+            h,
+            inside_interactive=inside_interactive,
+        )
         value = ""
         if kind == "Switch":
             if node.get("isCheckable") or node.get("isChecked"):
@@ -347,9 +433,9 @@ class MobilerunBackend(PhoneBackend):
             pass
         keyboard = bool(phone.get("keyboardVisible"))
         self._keyboard_visible = keyboard
-        elements = self._elements(state["a11y_tree"], keyboard)
-        self._unfiltered_elements = elements
         bundle = str(phone.get("packageName") or "").strip() or str(phone.get("currentApp") or "").strip() or "unknown"
+        elements = self._elements(state["a11y_tree"], keyboard, bundle)
+        self._unfiltered_elements = elements
         snap = render_snapshot(
             elements,
             bundle_id=bundle,
@@ -527,17 +613,32 @@ class MobilerunBackend(PhoneBackend):
     def list_devices(self) -> list[dict[str, Any]]:
         data = self._request("GET", "/devices")
         items = data.get("items") if isinstance(data, dict) else data
-        return [d for d in (items or []) if isinstance(d, dict)]
+        if not isinstance(items, list):
+            return []
+        return [d for d in items if isinstance(d, dict)]
 
     def screenshot_bytes(self) -> bytes:
         """PNG of the current screen (never saved server-side)."""
         return self._request("POST", self._dev("/screenshots"), raw=True)
 
+    def list_recordings(self) -> list[dict[str, Any]]:
+        data = self._request("GET", self._dev("/recordings"))
+        if isinstance(data, dict):
+            items = data.get("items")
+            if items is None:
+                items = data.get("recordings")
+        else:
+            items = data
+        if not isinstance(items, list):
+            return []
+        return [r for r in items if isinstance(r, dict)]
+
     def start_recording(self, name: str = "phoneref") -> str:
         info = self._request("POST", self._dev("/recordings"), {"name": name})
-        rid = str((info or {}).get("id") or "")
-        if not rid:
+        raw_rid = info.get("id") if isinstance(info, dict) else None
+        if not raw_rid:
             raise BackendError("Mobilerun recording start returned no id")
+        rid = _validate_path_id(raw_rid, "recording id")
         self._recording_id = rid
         return rid
 
@@ -547,5 +648,6 @@ class MobilerunBackend(PhoneBackend):
             raise BackendError("no recording in progress")
         rid = _validate_path_id(raw_rid, "recording id")
         info = self._request("POST", self._dev(f"/recordings/{urlparse.quote(rid, safe='')}"))
-        self._recording_id = None
+        if self._recording_id == rid:
+            self._recording_id = None
         return info if isinstance(info, dict) else {}

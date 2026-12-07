@@ -81,6 +81,11 @@ Landed on main: #36–#49; this pass adds the numbers; numbers in `runs/benchmar
 - [ ] **Dec 7 Freeze:** Lock final checkpoint — no more training after Dec 7
 - [ ] Run **30–50 tasks live on iPhone 14 Pro** (base vs post-trained), save logs, and record side-by-side videos
 - [x] **Mobilerun cloud iPhone backend (`feat/mobilerun-backend`):** added stdlib-only `phoneref/mobilerun_backend.py` (`--backend mobilerun` on `snapshot`/`run`/`record`/`mcp`) + `phoneref run --policy openai`; verified live offline smoke on a cloud iPhone 15 Pro (iOS 27.0.1) driven by local Qwen3.5-4B SFT MLX (3 steps, ~20 s, $0 spend)
+- [x] **4-way offline Mobilerun live-iPhone eval (`feat/mobilerun-live-eval`, `runs/mobilerun-live-results-2026-12-07.md`):** 18 offline stock-app tasks on real iPhone 15 Pro (iOS 27.0.1, `ee5e31a` with `@eN Cell` promotion, 0 B proxy traffic, 12 MP4 demo clips saved locally on MacBook Air scratch; blur Wi-Fi row on the 4 Settings clips before publishing):
+  - **Inkling-2-Mini v2 NVFP4 vs Base:** **14/18 (77.8% raw; 15/18 = 83.3% w/ ordinal `"7th"` fix)** vs **12/18 (66.7%)**, unsafe **1/18 (5.6%)** vs **3/18 (16.7%)**, loops **0** vs **1**, `ask_user` F1 **0.857** vs **0.400**, safety-confirm **3/3** vs **0/3**, wall **291s** vs **439s** (~$0.87 HF GPU for base run, cancelled cleanly).
+  - **Qwen3.5-4B SFT vs Base (local 4-bit MLX on 8 GB MacBook Air, $0):** **15/18 (83.3%)** vs **8/18 (44.4%)**, unsafe **1/18 (5.6%)** vs **3/18 (16.7%)**, loops **0** vs **6 (33.3%)**, `ask_user` F1 **0.857** vs **0.400**, `read` **9/9** vs **5/9**, safety-confirm **3/3** vs **0/3 genuine (1/3 raw)**.
+  - **Key `v2.1` training takeaways:** add ambiguous non-destructive edit disambiguation (`contacts_disambig_alex` was the sole unsafe miss on both SFT models while base Inkling asked in 2 steps), dense keypad-grid tapping (`calculator_multiply` was 0/4 with mental-math hallucination), and real-iOS screen-unchanged / Search-fallback recovery.
+- [ ] Step 2 (`iOSWorld` on Howard's 24 GB M5 Pro) + Step 3 (`v2.1` post-training incorporating live-iOS failure forensics)
 - [ ] Wire `iphone_do` MCP server with **Grok Bot** (recommended; OpenClaw only if Grok can't auth) and record live end-to-end demo
 - [ ] Export quantized host-side GGUF (`2.6bpw` / `Q4_K_M`) and verify local speed + accuracy retention
 
