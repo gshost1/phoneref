@@ -80,6 +80,7 @@ Landed on main: #36–#49; this pass adds the numbers; numbers in `runs/benchmar
 - [ ] **Dec 5 Gate:** If SFT is green by end of Dec 5, run **GRPO stretch** as *offline* GRPO only (Halo refuses adapter sync / live-rollout GRPO on Inkling-2-Mini) (passing-only efficiency penalty + correct-ask reward / unnecessary-ask penalty + optional White Circle trajectory scoring); otherwise run targeted SFT v2 data fixes
 - [ ] **Dec 7 Freeze:** Lock final checkpoint — no more training after Dec 7
 - [ ] Run **30–50 tasks live on iPhone 14 Pro** (base vs post-trained), save logs, and record side-by-side videos
+- [x] **Mobilerun cloud iPhone backend (`feat/mobilerun-backend`):** added stdlib-only `phoneref/mobilerun_backend.py` (`--backend mobilerun` on `snapshot`/`run`/`record`/`mcp`) + `phoneref run --policy openai`; verified live offline smoke on a cloud iPhone 15 Pro (iOS 27.0.1) driven by local Qwen3.5-4B SFT MLX (3 steps, ~20 s, $0 spend)
 - [ ] Wire `iphone_do` MCP server with **Grok Bot** (recommended; OpenClaw only if Grok can't auth) and record live end-to-end demo
 - [ ] Export quantized host-side GGUF (`2.6bpw` / `Q4_K_M`) and verify local speed + accuracy retention
 
