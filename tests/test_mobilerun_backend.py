@@ -236,6 +236,48 @@ class SnapshotTests(unittest.TestCase):
         self.assertIn('@e2 Cell "Alex Rivera"', csnap.text)
         self.assertEqual(set(csnap.refs), {"@e1", "@e2"})
 
+    def test_cell_promotion_excludes_readouts_unknown_offscreen_and_nested_children(self):
+        # Generic wide clickable row in another list app promotes to Cell.
+        other_app = ui_state(
+            [
+                node("StaticText", "Wide Row", isClickable=True, box=(16, 200, 350, 248)),
+                node("StaticText", "Disabled Row", isClickable=True, isEnabled=False, box=(16, 260, 350, 308)),
+                node("StaticText", "Offscreen Row", isClickable=True, box=(16, 900, 350, 948)),
+                node("StaticText", "Zero Size", isClickable=True, box=(16, 320, 16, 320)),
+                node(
+                    "Cell",
+                    "Parent Row",
+                    isClickable=True,
+                    box=(16, 360, 350, 410),
+                    children=[node("StaticText", "Child Label", isClickable=True, box=(20, 365, 340, 405))],
+                ),
+            ],
+            package="com.example.listapp",
+            current="List",
+        )
+        snap = make([other_app])[0].snapshot()
+        self.assertIn('@e1 Cell "Wide Row"', snap.text)
+        self.assertIn('@e2 Cell "Parent Row"', snap.text)
+        self.assertNotIn('Cell "Disabled Row"', snap.text)
+        self.assertNotIn('Cell "Offscreen Row"', snap.text)
+        self.assertNotIn('Cell "Zero Size"', snap.text)
+        self.assertNotIn('Cell "Child Label"', snap.text)
+
+        # Clock / Calculator / unknown readouts must NOT promote to Cell.
+        for pkg, label in (
+            ("com.apple.mobiletimer", "00:00.00"),
+            ("com.apple.calculator", "816"),
+            ("unknown", "Settings Row"),
+            ("Settings", "Settings Row"),
+        ):
+            st = ui_state(
+                [node("StaticText", label, isClickable=True, box=(0, 200, 393, 305))],
+                package=pkg,
+                current=pkg,
+            )
+            s = make([st])[0].snapshot()
+            self.assertNotIn("Cell", s.text, f"unexpected Cell promotion in {pkg!r}")
+
 
 class ActionTests(unittest.TestCase):
     def test_tap_posts_center_and_returns_fresh_snapshot(self):
@@ -440,6 +482,27 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(backend.stop_recording()["state"], "stopped")
         with self.assertRaises(BackendError):
             backend.stop_recording()
+
+    def test_list_recordings_shapes_and_stop_other_id_keeps_active(self):
+        extra = {
+            ("GET", f"/devices/{DEVICE}/recordings"): (200, b'{"recordings": [{"id": "r1", "state": "completed"}]}'),
+            ("POST", f"/devices/{DEVICE}/recordings"): (201, b'{"id": "rec-active"}'),
+            ("POST", f"/devices/{DEVICE}/recordings/rec-orphan"): (200, b'{"id": "rec-orphan", "status": "stopped"}'),
+            ("POST", f"/devices/{DEVICE}/recordings/rec-active"): (200, b'{"id": "rec-active", "status": "stopped"}'),
+        }
+        backend, _ = make([HOME], extra=extra)
+        self.assertEqual(backend.list_recordings(), [{"id": "r1", "state": "completed"}])
+        self.assertEqual(backend.start_recording("demo"), "rec-active")
+        # Stopping an explicit different recording id must NOT clear self._recording_id.
+        backend.stop_recording("rec-orphan")
+        self.assertEqual(backend.stop_recording()["id"], "rec-active")
+
+        # Malformed non-list JSON returns [] instead of crashing.
+        bad_backend, _ = make(
+            [HOME],
+            extra={("GET", f"/devices/{DEVICE}/recordings"): (200, b'{"items": 123}')},
+        )
+        self.assertEqual(bad_backend.list_recordings(), [])
 
 
 class AuthAndSafetyTests(unittest.TestCase):
