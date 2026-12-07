@@ -308,7 +308,6 @@ def build_offline_grpo_rows(
     groups: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     for item in episodes_or_traces:
-        extra: dict[str, Any] = {}
         if "completions" in item:
             prompt = [dict(m) for m in item["prompt"]]
             comps = [[dict(m) for m in c] for c in item["completions"]]
@@ -325,7 +324,6 @@ def build_offline_grpo_rows(
                 "tools": [dict(t) for t in (item.get("tools") or tools or TOOL_SCHEMAS)],
                 "reasoning_effort": item.get("reasoning_effort", reasoning_effort),
                 "task_id": item.get("task_id"),
-                **extra,
             }
             order.append(key)
         g = groups[key]
