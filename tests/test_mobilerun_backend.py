@@ -332,19 +332,43 @@ class ActionTests(unittest.TestCase):
 
     def test_back_prefers_named_back_button(self):
         state = ui_state(
-            [node("Button", "Edit", box=(16, 59, 60, 103)), node("Button", "Back", box=(200, 500, 260, 540))]
+            [node("Button", "Edit", box=(16, 59, 60, 103)), node("Button", "Back", box=(200, 500, 260, 540))],
+            package="com.apple.Preferences",
+            current="Settings",
         )
         backend, t = make([state])
         backend.back()
         self.assertEqual(t.actions(), [("POST", "/tap", {"x": 230, "y": 520})])
+
+    def test_back_ignores_disabled_back_button_and_springboard(self):
+        springboard_with_back = ui_state([node("Button", "Back", box=(16, 59, 60, 103))])
+        backend, t = make([springboard_with_back])
+        backend.back()
+        self.assertEqual(t.actions()[0][1], "/swipe")
+
+        disabled_back = ui_state(
+            [node("Button", "Back", box=(16, 59, 60, 103), isEnabled=False)],
+            package="com.apple.Preferences",
+            current="Settings",
+        )
+        backend2, t2 = make([disabled_back])
+        backend2.back()
+        self.assertEqual(t2.actions()[0][1], "/swipe")
 
     def test_back_falls_back_to_left_edge_swipe(self):
         backend, t = make([NO_BACK])
         backend.back()
         self.assertEqual(
             t.actions(),
-            [("POST", "/swipe", {"startX": 12, "startY": 426, "endX": 240, "endY": 426, "duration": 300})],
+            [("POST", "/swipe", {"startX": 12, "startY": 426, "endX": 255, "endY": 426, "duration": 300})],
         )
+
+    def test_back_works_after_filtered_snapshot(self):
+        backend, t = make([SETTINGS])
+        snap = backend.snapshot(filter_text="General")
+        self.assertIn("General", snap.text)
+        backend.back()
+        self.assertEqual(t.actions(), [("POST", "/tap", {"x": 38, "y": 81})])
 
     def test_back_on_springboard_never_taps_a_top_left_icon(self):
         state = ui_state([node("Button", "Weather", box=(16, 59, 60, 103))])
@@ -396,14 +420,32 @@ class AuthAndSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             kf = Path(d) / "k"
             kf.write_text("  filekey \n")
+            kf2 = Path(d) / "k2"
+            kf2.write_text("envfilekey\n")
             self.assertEqual(resolve_api_key("explicit", kf), "explicit")
             self.assertEqual(resolve_api_key(None, kf), "filekey")
             os.environ["MOBILERUN_API_KEY"] = "envkey"
-            self.assertEqual(resolve_api_key(None, kf), "envkey")
+            os.environ["MOBILERUN_API_KEY_FILE"] = str(kf2)
+            # Explicit key_file argument overrides MOBILERUN_API_KEY; env key beats env key_file.
+            self.assertEqual(resolve_api_key(None, kf), "filekey")
+            self.assertEqual(resolve_api_key(), "envkey")
             self.assertEqual(resolve_api_key("explicit", kf), "explicit")
             del os.environ["MOBILERUN_API_KEY"]
-            os.environ["MOBILERUN_API_KEY_FILE"] = str(kf)
-            self.assertEqual(resolve_api_key(), "filekey")
+            self.assertEqual(resolve_api_key(), "envfilekey")
+
+    def test_api_key_rejects_control_chars_and_invalid_key_files(self):
+        for bad in ("abc\r\nX-Injected: 1", "line1\nline2", "tok\x00en"):
+            with self.assertRaisesRegex(BackendError, "control characters") as cm:
+                resolve_api_key(bad)
+            self.assertNotIn("abc", str(cm.exception))
+            self.assertNotIn("line1", str(cm.exception))
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(BackendError, "regular file"):
+                resolve_api_key(None, d)
+            bad_utf8 = Path(d) / "bin.key"
+            bad_utf8.write_bytes(b"\xff\xfe\xfd")
+            with self.assertRaisesRegex(BackendError, "unreadable"):
+                resolve_api_key(None, bad_utf8)
 
     def test_missing_or_empty_key_is_clear_error(self):
         with tempfile.TemporaryDirectory() as d:
@@ -420,8 +462,27 @@ class AuthAndSafetyTests(unittest.TestCase):
         os.environ["MOBILERUN_DEVICE_ID"] = DEVICE
         self.assertEqual(MobilerunBackend(api_key=SECRET, transport=FakeTransport([HOME])).device_id, DEVICE)
 
+    def test_path_id_validation_blocks_traversal_and_control_chars(self):
+        for bad in (".", "..", "a/b", "a\\b", "id\r\n"):
+            with self.assertRaises(BackendError, msg=bad):
+                MobilerunBackend(bad, api_key=SECRET)
+        backend, _ = make([HOME])
+        for bad in (".", "..", "rec/1", "rec\n1"):
+            with self.assertRaises(BackendError, msg=bad):
+                backend.stop_recording(bad)
+
     def test_base_url_validation(self):
-        for bad in ("ftp://x/v1", "api.mobilerun.ai/v1", "http://api.mobilerun.ai/v1", "https://u:p@host/v1"):
+        bad_urls = (
+            "ftp://x/v1",
+            "api.mobilerun.ai/v1",
+            "http://api.mobilerun.ai/v1",
+            "https://u:p@host/v1",
+            "https://api.mobilerun.ai/v1?foo=1",
+            "https://api.mobilerun.ai/v1#frag",
+            "https://api.mobilerun.ai:99999/v1",
+            "https://api.mobilerun.ai/v1\r\n",
+        )
+        for bad in bad_urls:
             with self.assertRaises(BackendError, msg=bad):
                 MobilerunBackend(DEVICE, api_key=SECRET, base_url=bad)
         ok = MobilerunBackend(DEVICE, api_key=SECRET, base_url="http://127.0.0.1:9/v1/")
@@ -430,8 +491,8 @@ class AuthAndSafetyTests(unittest.TestCase):
         self.assertEqual(MobilerunBackend(DEVICE, api_key=SECRET).base_url, "https://example.test/v9")
 
     def test_device_id_is_url_encoded(self):
-        backend = MobilerunBackend("a/b?c", api_key=SECRET)
-        self.assertEqual(backend._dev("/tap"), "/devices/a%2Fb%3Fc/tap")
+        backend = MobilerunBackend("dev?c#1", api_key=SECRET)
+        self.assertEqual(backend._dev("/tap"), "/devices/dev%3Fc%231/tap")
 
     def test_bearer_header_sent(self):
         backend, t = make([HOME])
@@ -474,6 +535,95 @@ class AuthAndSafetyTests(unittest.TestCase):
             with self.assertRaises(BackendError) as cm:
                 MobilerunBackend(DEVICE, key_file=Path(d) / "nope")
             self.assertIn("nope", str(cm.exception))
+
+    def test_secret_spanning_error_truncation_boundary_is_redacted(self):
+        body = ("x" * 290 + SECRET + "tail").encode()
+        backend, _ = make([HOME], extra={("POST", f"/devices/{DEVICE}/tap"): (500, body)})
+        backend.snapshot()
+        with self.assertRaises(BackendError) as cm:
+            backend.tap("@e1")
+        self.assertNotIn(SECRET[:12], str(cm.exception))
+        self.assertIn("***", str(cm.exception))
+
+    def test_empty_post_sets_content_length_zero(self):
+        backend, t = make(
+            [HOME],
+            extra={
+                ("POST", f"/devices/{DEVICE}/screenshots"): (200, b"\x89PNG"),
+                ("POST", f"/devices/{DEVICE}/recordings/rec-1"): (200, b"{}"),
+            },
+        )
+        backend.screenshot_bytes()
+        backend.stop_recording("rec-1")
+        self.assertEqual(t.calls[0][3].get("Content-Length"), "0")
+        self.assertEqual(t.calls[1][3].get("Content-Length"), "0")
+
+    def test_urllib_transport_blocks_redirects_without_leaking_auth(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+
+        seen_paths = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                seen_paths.append((self.path, self.headers.get("Authorization")))
+                if self.path.endswith("/ui-state?filter=true"):
+                    self.send_response(302)
+                    self.send_header("Location", "/stolen")
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+
+            def log_message(self, *_args):
+                return
+
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        port = srv.server_address[1]
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            backend = MobilerunBackend(DEVICE, api_key=SECRET, base_url=f"http://127.0.0.1:{port}/v1")
+            with self.assertRaisesRegex(BackendError, "HTTP 302"):
+                backend.snapshot()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+        self.assertEqual([p for p, _ in seen_paths], [f"/v1/devices/{DEVICE}/ui-state?filter=true"])
+
+    def test_snapshot_handles_malformed_bounds_small_screen_keyboard_and_filter_kb(self):
+        small_kb = {
+            "a11y_tree": {
+                "className": "Application",
+                "boundsInScreen": {"left": 0, "top": 0, "right": 375, "bottom": 667},
+                "children": [
+                    {"className": "Button", "text": "NoBounds"},
+                    {"className": "Button", "text": "BadBounds", "boundsInScreen": "oops"},
+                    node("Button", "Save", box=(300, 50, 360, 90)),
+                    node("Button", "q", box=(5, 450, 40, 490)),
+                ],
+            },
+            "phone_state": {"keyboardVisible": True, "packageName": "com.apple.mobilenotes"},
+            "device_context": {"screen_bounds": {"width": 375, "height": 667}},
+        }
+        backend, _ = make([small_kb])
+        snap = backend.snapshot(filter_text="Save")
+        self.assertTrue(backend._keyboard_visible)
+        self.assertIn("Save", snap.text)
+        self.assertNotIn('"q"', snap.text)
+        self.assertNotIn("NoBounds", snap.text)
+        self.assertNotIn("BadBounds", snap.text)
+
+        neg = {
+            "a11y_tree": {"className": "Application", "children": []},
+            "phone_state": "invalid",
+            "device_context": {"screen_bounds": {"width": -10, "height": 0}},
+        }
+        backend2, _ = make([neg])
+        backend2.snapshot()
+        self.assertEqual((backend2.screen_w, backend2.screen_h), (393, 852))
 
 
 class CliWiringTests(unittest.TestCase):
@@ -552,6 +702,20 @@ class CliWiringTests(unittest.TestCase):
                 rc = main(["run", "--backend", "sim", "--task", "x", "--script", str(script)])
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(buf.getvalue())["summary"], "ok")
+
+    def test_script_conflicts_with_openai_policy(self):
+        buf = io.StringIO()
+        with mock.patch("phoneref.cli._make_backend", return_value=make([HOME])[0]), mock.patch("sys.stderr", buf):
+            rc = main(["run", "--backend", "sim", "--task", "x", "--script", "a.json", "--policy", "openai"])
+        self.assertEqual(rc, 2)
+        self.assertIn("--script", buf.getvalue())
+
+    def test_non_mobilerun_backend_calls_one_arg_factory(self):
+        buf = io.StringIO()
+        with mock.patch("phoneref.cli._make_backend", return_value=make([HOME])[0]) as mk, mock.patch("sys.stdout", buf):
+            rc = main(["snapshot", "--backend", "sim"])
+        self.assertEqual(rc, 0)
+        mk.assert_called_once_with("sim")
 
 
 if __name__ == "__main__":

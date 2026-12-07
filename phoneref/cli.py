@@ -35,20 +35,22 @@ def _make_backend(name: str, *, device_id: str | None = None, key_file: str | No
 
 
 def _backend_from_args(args: argparse.Namespace):
-    return _make_backend(
-        args.backend,
-        device_id=getattr(args, "device_id", None),
-        key_file=getattr(args, "mobilerun_key_file", None),
-    )
+    if args.backend == "mobilerun":
+        return _make_backend(
+            args.backend,
+            device_id=getattr(args, "device_id", None),
+            key_file=getattr(args, "mobilerun_key_file", None),
+        )
+    return _make_backend(args.backend)
 
 
 def _add_backend_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--backend", choices=BACKEND_CHOICES, default="sim")
     parser.add_argument("--device-id", default=os.environ.get("MOBILERUN_DEVICE_ID"),
                         help="mobilerun: cloud device id (default $MOBILERUN_DEVICE_ID)")
-    parser.add_argument("--mobilerun-key-file", default=os.environ.get("MOBILERUN_API_KEY_FILE"),
-                        help="mobilerun: file holding the API key (default $MOBILERUN_API_KEY, then "
-                             "~/.config/phoneref/mobilerun.key)")
+    parser.add_argument("--mobilerun-key-file", default=None,
+                        help="mobilerun: file holding the API key (overrides $MOBILERUN_API_KEY; "
+                             "else $MOBILERUN_API_KEY, $MOBILERUN_API_KEY_FILE, or ~/.config/phoneref/mobilerun.key)")
 
 
 # Aliases so tests / other branches can patch a stable name.
@@ -152,6 +154,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
     _apply_fast_flags(args)
     backend = _backend_from_args(args)
     try:
+        if args.script and args.policy and args.policy != "script":
+            print(f"error: --script cannot be combined with --policy {args.policy}", file=sys.stderr)
+            return 2
         policy_name = args.policy or ("script" if args.script else "dry")
         if policy_name == "script":
             if not args.script:
@@ -303,7 +308,9 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     key_file = getattr(args, "mobilerun_key_file", None)
 
     def backend_factory():
-        return _make_backend(backend_name, device_id=device_id, key_file=key_file)
+        if backend_name == "mobilerun":
+            return _make_backend(backend_name, device_id=device_id, key_file=key_file)
+        return _make_backend(backend_name)
 
     kwargs: dict[str, Any] = {}
     policy_name = getattr(args, "policy", "dummy") or "dummy"

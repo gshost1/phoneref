@@ -17,10 +17,11 @@ Conventions
 
 from __future__ import annotations
 
+import http.client
 import json
-import logging
 import os
 from pathlib import Path
+import re
 import time
 from typing import Any, Callable
 from urllib import error as urlerror
@@ -30,8 +31,6 @@ from urllib import request as urlrequest
 from phoneref.backend import BackendError, PhoneBackend
 from phoneref.schema import resolve_bundle_id
 from phoneref.tree import Element, Snapshot, render_snapshot
-
-logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://api.mobilerun.ai/v1"
 DEFAULT_KEY_FILE = "~/.config/phoneref/mobilerun.key"
@@ -45,6 +44,9 @@ GLOBAL_ACTION_HOME = 2  # Android-style global action enum; verified to return i
 KEY_ENTER = 66  # Android KeyEvent code; the keyboard endpoint takes Android key codes
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _MAX_ERROR_BODY = 300
+_MAX_ERROR_READ_BYTES = 16 * 1024
+_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+_BUNDLE_ID_RE = re.compile(r"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){2,}$")
 
 # XCUI class names Mobilerun reports -> the kinds `phoneref.tree` knows.
 _KIND_ALIASES = {
@@ -77,41 +79,80 @@ def _urllib_transport(method: str, url: str, headers: dict[str, str], body: byte
     req = urlrequest.Request(url, data=body, method=method, headers=headers)
     try:
         with _OPENER.open(req, timeout=timeout) as resp:  # noqa: S310 - scheme validated in __init__
-            return resp.status, resp.read()
+            payload = resp.read(_MAX_RESPONSE_BYTES + 1)
+            if len(payload) > _MAX_RESPONSE_BYTES:
+                raise BackendError(f"Mobilerun {method} response exceeded {_MAX_RESPONSE_BYTES} bytes")
+            return resp.status, payload
     except urlerror.HTTPError as exc:
         try:
-            return exc.code, exc.read()
+            return exc.code, exc.read(_MAX_ERROR_READ_BYTES)
         finally:
             exc.close()
+
+
+def _has_control_chars(text: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
+
+
+def _validate_path_id(value: Any, label: str) -> str:
+    if not isinstance(value, str):
+        raise BackendError(f"Mobilerun {label} must be a non-empty string")
+    if _has_control_chars(value):
+        raise BackendError(f"Mobilerun {label} must not contain control characters")
+    cleaned = value.strip()
+    if not cleaned or cleaned in (".", "..") or "/" in cleaned or "\\" in cleaned:
+        raise BackendError(f"Invalid Mobilerun {label}")
+    return cleaned
 
 
 def _read_key_file(path: str | os.PathLike[str]) -> str:
     p = Path(path).expanduser()
     try:
+        if not p.exists():
+            raise BackendError(f"Mobilerun key file not found: {p}")
+        if not p.is_file():
+            raise BackendError(f"Mobilerun key path is not a regular file: {p}")
         return p.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        raise BackendError(f"Mobilerun key file not found: {p}") from None
-    except OSError as exc:
+    except BackendError:
+        raise
+    except (OSError, UnicodeDecodeError) as exc:
         raise BackendError(f"Mobilerun key file unreadable: {p} ({type(exc).__name__})") from None
 
 
 def resolve_api_key(api_key: str | None = None, key_file: str | os.PathLike[str] | None = None) -> str:
-    """Explicit arg -> MOBILERUN_API_KEY -> key file (arg, MOBILERUN_API_KEY_FILE, default path)."""
-    key = (api_key or os.environ.get(ENV_API_KEY) or "").strip()
-    if key:
-        return key
-    key = _read_key_file(key_file or os.environ.get(ENV_KEY_FILE) or DEFAULT_KEY_FILE)
+    """Explicit api_key -> explicit key_file -> MOBILERUN_API_KEY -> MOBILERUN_API_KEY_FILE -> default path."""
+    if api_key is not None and str(api_key).strip():
+        key = str(api_key).strip()
+    elif key_file is not None and str(key_file).strip():
+        key = _read_key_file(key_file)
+    elif (os.environ.get(ENV_API_KEY) or "").strip():
+        key = os.environ[ENV_API_KEY].strip()
+    else:
+        key = _read_key_file(os.environ.get(ENV_KEY_FILE) or DEFAULT_KEY_FILE)
     if not key:
         raise BackendError("Mobilerun API key is empty: set MOBILERUN_API_KEY or fill the key file")
+    if _has_control_chars(key):
+        raise BackendError("Mobilerun API key must not contain control characters or newlines")
     return key
 
 
 def _validate_base_url(base_url: str) -> str:
-    parts = urlparse.urlsplit((base_url or "").strip())
+    if not isinstance(base_url, str) or _has_control_chars(base_url):
+        raise BackendError("Invalid Mobilerun base URL")
+    cleaned = base_url.strip()
+    if not cleaned or any(ord(ch) <= 32 or ord(ch) == 127 for ch in cleaned):
+        raise BackendError("Invalid Mobilerun base URL")
+    parts = urlparse.urlsplit(cleaned)
     if parts.scheme not in ("https", "http") or not parts.hostname:
         raise BackendError(f"Invalid Mobilerun base URL scheme/host: {parts.scheme or '?'}://{parts.hostname or '?'}")
     if parts.username or parts.password:
         raise BackendError("Mobilerun base URL must not embed credentials")
+    if parts.query or parts.fragment:
+        raise BackendError("Mobilerun base URL must not contain query parameters or fragments")
+    try:
+        _ = parts.port
+    except ValueError:
+        raise BackendError("Invalid Mobilerun base URL port") from None
     if parts.scheme == "http" and parts.hostname not in _LOOPBACK_HOSTS:
         raise BackendError("Mobilerun base URL must be https (plain http is allowed only for loopback test servers)")
     return (parts.geturl()).rstrip("/")
@@ -137,9 +178,10 @@ class MobilerunBackend(PhoneBackend):
         screen_h: int = 852,
         transport: Transport | None = None,
     ) -> None:
-        device = (device_id or os.environ.get(ENV_DEVICE_ID) or "").strip()
-        if not device:
+        raw_device = device_id if device_id is not None else os.environ.get(ENV_DEVICE_ID)
+        if not raw_device or not str(raw_device).strip():
             raise BackendError("Mobilerun device id required: pass --device-id or set MOBILERUN_DEVICE_ID")
+        device = _validate_path_id(raw_device, "device id")
         self.device_id = device
         self._device_path = urlparse.quote(device, safe="")
         self.base_url = _validate_base_url(base_url or os.environ.get(ENV_BASE_URL) or DEFAULT_BASE_URL)
@@ -154,6 +196,7 @@ class MobilerunBackend(PhoneBackend):
         self.screen_h = screen_h
         self._transport: Transport = transport or _urllib_transport
         self._last_snapshot: Snapshot | None = None
+        self._unfiltered_elements: list[Element] = []
         self._keyboard_visible = False
         self._focused_keys: set[tuple[str, str, int, int]] = set()
         self._return_keys: list[tuple[str, int, int]] = []
@@ -184,19 +227,22 @@ class MobilerunBackend(PhoneBackend):
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
+        elif method in ("POST", "PUT", "PATCH"):
+            headers["Content-Length"] = "0"
         try:
             status, payload = self._transport(method, url, headers, data, self.timeout)
         except BackendError:
             raise
         except TimeoutError:
             raise BackendError(f"Mobilerun {method} {path} timed out after {self.timeout:g}s") from None
-        except (urlerror.URLError, OSError) as exc:
+        except (urlerror.URLError, OSError, http.client.HTTPException, ValueError) as exc:
             reason = getattr(exc, "reason", exc)
             raise BackendError(
                 self._redact(f"Mobilerun {method} {path} failed: {type(reason).__name__}")
             ) from None
         if not 200 <= status < 300:
-            detail = payload[:_MAX_ERROR_BODY].decode("utf-8", "replace").strip()
+            raw_detail = payload[:_MAX_ERROR_READ_BYTES].decode("utf-8", "replace").strip()
+            detail = self._redact(raw_detail)[:_MAX_ERROR_BODY]
             raise BackendError(self._redact(f"Mobilerun {method} {path} -> HTTP {status}: {detail}"))
         if raw:
             return payload
@@ -212,12 +258,12 @@ class MobilerunBackend(PhoneBackend):
 
     # ------------------------------------------------------------- snapshot
 
-    @staticmethod
-    def _kind(node: dict[str, Any], keyboard_visible: bool, cy: int, label: str) -> str:
+    def _kind(self, node: dict[str, Any], keyboard_visible: bool, cy: int, label: str) -> str:
         raw = str(node.get("className") or "Other")
         kind = _KIND_ALIASES.get(raw, raw)
         # Software keyboard keys are dropped by render_snapshot (kind "Key"); the API may list them as Buttons.
-        if kind == "Button" and keyboard_visible and cy >= 520 and (len(label) == 1 or label.lower() in _KEY_LABELS):
+        kb_top = int(self.screen_h * 0.65)
+        if kind == "Button" and keyboard_visible and cy >= kb_top and (len(label) == 1 or label.lower() in _KEY_LABELS):
             return "Key"
         return kind
 
@@ -248,7 +294,9 @@ class MobilerunBackend(PhoneBackend):
         return elements
 
     def _node_to_element(self, node: dict[str, Any], keyboard_visible: bool) -> Element | None:
-        b = node.get("boundsInScreen") or {}
+        b = node.get("boundsInScreen")
+        if not isinstance(b, dict) or not b:
+            return None
         try:
             left, top = int(b.get("left", 0)), int(b.get("top", 0))
             right, bottom = int(b.get("right", left)), int(b.get("bottom", top))
@@ -285,17 +333,22 @@ class MobilerunBackend(PhoneBackend):
         state = self._request("GET", self._dev("/ui-state?filter=true"))
         if not isinstance(state, dict) or not isinstance(state.get("a11y_tree"), dict):
             raise BackendError("Mobilerun ui-state response has no a11y_tree")
-        phone = state.get("phone_state") or {}
-        bounds = (state.get("device_context") or {}).get("screen_bounds") or {}
+        phone = state.get("phone_state") if isinstance(state.get("phone_state"), dict) else {}
+        ctx = state.get("device_context") if isinstance(state.get("device_context"), dict) else {}
+        bounds = ctx.get("screen_bounds") if isinstance(ctx.get("screen_bounds"), dict) else {}
         try:
-            self.screen_w = int(bounds.get("width") or self.screen_w)
-            self.screen_h = int(bounds.get("height") or self.screen_h)
+            bw = int(bounds.get("width") or 0)
+            bh = int(bounds.get("height") or 0)
+            if bw > 0:
+                self.screen_w = bw
+            if bh > 0:
+                self.screen_h = bh
         except (TypeError, ValueError):
             pass
         keyboard = bool(phone.get("keyboardVisible"))
-        if not filter_text:
-            self._keyboard_visible = keyboard
+        self._keyboard_visible = keyboard
         elements = self._elements(state["a11y_tree"], keyboard)
+        self._unfiltered_elements = elements
         bundle = str(phone.get("packageName") or "").strip() or str(phone.get("currentApp") or "").strip() or "unknown"
         snap = render_snapshot(
             elements,
@@ -416,9 +469,14 @@ class MobilerunBackend(PhoneBackend):
         try:
             target = resolve_bundle_id(cleaned)
         except ValueError:
-            target = self._lookup_app(cleaned)  # third-party / unmapped apps: match the device's own app list
-            if target is None:
+            target = None
+        if target is None or (target == cleaned and not _BUNDLE_ID_RE.match(cleaned)):
+            looked_up = self._lookup_app(cleaned)
+            if looked_up is not None:
+                target = looked_up
+            elif target is None:
                 raise BackendError(f"App {cleaned!r} is not installed on this Mobilerun device") from None
+        target = _validate_path_id(target, "bundle id")
         if target == SPRINGBOARD:
             return self.home()
         # An empty body is rejected with HTTP 400: the API requires a JSON object.
@@ -431,21 +489,26 @@ class MobilerunBackend(PhoneBackend):
 
     def _find_back_button(self) -> Element | None:
         snap = self._last_snapshot
-        if snap is None:
+        if snap is None or snap.bundle_id == SPRINGBOARD:
             return None
-        for el in snap.refs.values():
+        candidates = self._unfiltered_elements or list(snap.refs.values())
+        for el in candidates:
+            if el.disabled or not el.interactive:
+                continue
             if el.element_id == "BackButton" or el.label in _BACK_LABELS:
                 return el
-        if snap.bundle_id == SPRINGBOARD:
-            return None
         # Mobilerun gives no ids: an iOS nav-bar back button is the top-left Button whose label is the previous title.
-        for el in snap.refs.values():
+        max_left = max(24, int(self.screen_w * 0.08))
+        max_y = max(110, int(self.screen_h * 0.14))
+        max_w = max(160, int(self.screen_w * 0.42))
+        for el in candidates:
             if (
-                el.kind == "Button"
+                not el.disabled
+                and el.kind == "Button"
                 and el.label not in _NOT_BACK_LABELS
-                and el.x - el.w // 2 <= 24
-                and 40 <= el.y <= 110
-                and 0 < el.w <= 160
+                and el.x - el.w // 2 <= max_left
+                and 30 <= el.y <= max_y
+                and 0 < el.w <= max_w
             ):
                 return el
         return None
@@ -457,7 +520,7 @@ class MobilerunBackend(PhoneBackend):
         if el is not None:
             self._post_tap(el.x, el.y)
             return self._after_action()
-        return self._swipe_coords(12, self.screen_h // 2, 240, self.screen_h // 2)
+        return self._swipe_coords(12, self.screen_h // 2, int(self.screen_w * 0.65), self.screen_h // 2)
 
     # ------------------------------------------------------ demo capture etc.
 
@@ -479,9 +542,10 @@ class MobilerunBackend(PhoneBackend):
         return rid
 
     def stop_recording(self, recording_id: str | None = None) -> dict[str, Any]:
-        rid = recording_id or self._recording_id
-        if not rid:
+        raw_rid = recording_id if recording_id is not None else self._recording_id
+        if not raw_rid:
             raise BackendError("no recording in progress")
+        rid = _validate_path_id(raw_rid, "recording id")
         info = self._request("POST", self._dev(f"/recordings/{urlparse.quote(rid, safe='')}"))
         self._recording_id = None
         return info if isinstance(info, dict) else {}
