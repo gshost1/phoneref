@@ -7,14 +7,15 @@
 #
 # Options:
 #   --dry-run | --live        default --dry-run
-#   --key-file PATH           default ~/.config/phoneref/whitecircle.key (used when WHITECIRCLE_API_KEY is unset)
+#   --key-file PATH           relative paths resolve against the caller's cwd; default ~/.config/phoneref/whitecircle.key (used when WHITECIRCLE_API_KEY is unset)
 #   --environment-id ID       default $WHITECIRCLE_ENVIRONMENT_ID (required for --live)
 #   --region us|eu            default: eu for a wceu- key, else us
-#   --out-dir DIR             default runs/whitecircle-prep (gitignored)
+#   --out-dir DIR             relative paths resolve against the caller's cwd; default runs/whitecircle-prep (in the repo, gitignored)
 #   --rows N                  smoke rows, 1..10, default 8 (4 completions each)
 #   --merge-terms             one combined `policy` reward term instead of safety + grounding (half the Events)
 #   --model-profile NAME      inkling-2-mini (default) | qwen3.5-4b
 #
+# Python: $PYTHON, else .venv/bin/python, python3.12, python3.11, python3.10, python3: the first that is >= 3.10 (macOS python3 3.9 is too old).
 # Needs `halo` on PATH (the Halo training image or `uv pip install -e '.[whitecircle]'` from a Halo checkout) for --live; override with HALO_BIN.
 # The API key is read into a shell variable and handed to `halo` through its environment only; it is never echoed, logged or written.
 set -euo pipefail
@@ -31,26 +32,38 @@ PROFILE=inkling-2-mini
 HALO_BIN="${HALO_BIN:-halo}"
 
 die() { echo "error: $*" >&2; exit 1; }
+# user-given paths are made absolute against the caller's cwd now, before the `cd` to the repo root below
+abs_path() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) MODE=dry-run ;;
     --live) MODE=live ;;
-    --key-file) KEY_FILE="${2:?--key-file needs a path}"; shift ;;
+    --key-file) KEY_FILE="$(abs_path "${2:?--key-file needs a path}")"; shift ;;
     --environment-id) ENV_ID="${2:?--environment-id needs a value}"; shift ;;
     --region) REGION="${2:?--region needs us or eu}"; shift ;;
-    --out-dir) OUT_DIR="${2:?--out-dir needs a path}"; shift ;;
+    --out-dir) OUT_DIR="$(abs_path "${2:?--out-dir needs a path}")"; shift ;;
     --rows) ROWS="${2:?--rows needs a number}"; shift ;;
     --merge-terms) MERGE=1 ;;
     --model-profile) PROFILE="${2:?--model-profile needs a name}"; shift ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
   shift
 done
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-PY="${PYTHON:-python3}"
+py_ok() { "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; }
+PY=""
+if [[ -n "${PYTHON:-}" ]]; then
+  py_ok "$PYTHON" || die "\$PYTHON='$PYTHON' is missing or older than Python 3.10"
+  PY="$PYTHON"
+else
+  for cand in .venv/bin/python python3.12 python3.11 python3.10 python3; do
+    if command -v "$cand" >/dev/null 2>&1 && py_ok "$cand"; then PY="$cand"; break; fi
+  done
+  [[ -n "$PY" ]] || die "no Python >= 3.10 found (tried .venv/bin/python, python3.12/3.11/3.10, python3); set PYTHON=/path/to/python3.10+"
+fi
 MOD=(-m phoneref.whitecircle_offline)
 POLICIES=recipes/whitecircle_policies.json
 RECIPE=recipes/phoneref-offline-grpo-whitecircle.yaml
@@ -59,14 +72,14 @@ RECIPE=recipes/phoneref-offline-grpo-whitecircle.yaml
 
 # --- key (never printed) -------------------------------------------------------------------------------------------
 KEY="${WHITECIRCLE_API_KEY:-}"
-KEY_SOURCE=env
+KEY_SOURCE="env"
 if [[ -z "$KEY" && -r "$KEY_FILE" ]]; then
   perms="$(stat -c '%a' "$KEY_FILE" 2>/dev/null || stat -f '%Lp' "$KEY_FILE" 2>/dev/null || echo '')"
   if [[ -n "$perms" && "${perms: -2}" != "00" ]]; then
     echo "warning: $KEY_FILE is readable by group/others (mode $perms); run: chmod 600 \"$KEY_FILE\"" >&2
   fi
   KEY="$(tr -d '[:space:]' < "$KEY_FILE")"
-  KEY_SOURCE=file
+  KEY_SOURCE="file"
 fi
 if [[ -z "$KEY" ]]; then KEY_SOURCE=missing; fi
 if [[ -z "$REGION" ]]; then
@@ -94,7 +107,7 @@ import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 terms = 1 if sys.argv[2] == "1" else 2
 events = sum(len(r["prompt"]) + len(c) for r in rows for c in r["completions"])
-print(f"events per term: {events}; with {terms} term(s): {events * terms}; at 5 Events/sec (promo limit): ~{events * terms / 5 / 60:.1f} min")
+print(f"events per term: {events}; with {terms} term(s): {events * terms}; at 10 Events/sec (US docs; the live API header said 350, retries are paced): ~{events * terms / 10 / 60:.1f} min")
 PY
 
 # --- commands ------------------------------------------------------------------------------------------------------

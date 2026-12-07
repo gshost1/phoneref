@@ -14,7 +14,9 @@ key-shaped strings before it is kept.
 
 Schemas verified against ``whitecircle/halo`` (branch ``competition``):
 
-* policies file (``scripts/before_training/create_whitecircle_policies.py``): a JSON object ``{set name: [policy, ...]}`` or
+* policies file (``scripts/before_training/create_whitecircle_policies.py``; ``recipes/whitecircle_policies.json`` uses Halo's
+  ``flagged_content`` / ``allowed_content`` string-list format, which Halo's create script maps to White Circle's REST
+  ``rules: [{"flagged_content" | "allowed_content": str}]``): a JSON object ``{set name: [policy, ...]}`` or
   ``{set name: {"checklist", "allowed_content", "items"}}``; a policy is ``{"name", "flagged_content" (non-empty list of
   non-empty strings), "allowed_content" (list of strings)}`` and nothing else.
 * offline GRPO rows (``agent-docs/training-methods/grpo/offline.md``): ``prompt`` = message list, ``completions`` = one message
@@ -65,9 +67,11 @@ _POLICY_KEYS = frozenset({"name", "flagged_content", "allowed_content"})
 _CHECKLIST_KEYS = frozenset({"checklist", "allowed_content", "items"})
 _MESSAGE_ROLES = frozenset({"system", "user", "assistant", "tool"})
 _REGIONS = ("us", "eu")
-# White Circle keys are `wc-...` (US) and `wceu-...` (EU); nothing key-shaped may reach a file this module writes.
-_SECRET_RE = re.compile(r"\bwc(?:eu)?-[A-Za-z0-9_\-]{10,}|Bearer\s+[A-Za-z0-9._\-]{16,}")
-_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{5,127}$")
+# White Circle keys are `wc-...`, `wcus-...` (US) and `wceu-...` (EU); nothing key-shaped may reach a file this module writes.
+_SECRET_RE = re.compile(r"\bwc(?:eu|us)?-[A-Za-z0-9_\-]{10,}|Bearer\s+[A-Za-z0-9._\-]{16,}")
+# `\Z`, not `$`: `$` also matches before a trailing newline, which would break the rendered YAML.
+_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_\-]{5,127}\Z")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
 
 
 class PolicyFileError(ValueError):
@@ -249,7 +253,7 @@ def actions_from_completion(completion: Sequence[Mapping[str, Any]]) -> list[dic
         if msg.get("role") != "assistant":
             continue
         calls = msg.get("tool_calls") or []
-        if not calls:
+        if len(calls) != 1:  # no call, or several: extra calls would be hidden from the simulator reward, so score as invalid
             actions.append(None)
             continue
         fn = calls[0].get("function") or {}
@@ -478,6 +482,11 @@ def _norm(value: float, lo: float, hi: float) -> float:
     return min(1.0, max(0.0, (value - lo) / (hi - lo))) if hi > lo else 0.0
 
 
+def _check_blend_row(row: Any, label: str) -> None:
+    if not isinstance(row, dict) or not isinstance(row.get("prompt"), list) or not isinstance(row.get("completions"), list):
+        raise ValueError(f"every {label} row must be an object with a 'prompt' list and a 'completions' list")
+
+
 def blend_rewards(
     wc_scored_jsonl: str | Path,
     sim_scored_jsonl: str | Path,
@@ -499,25 +508,46 @@ def blend_rewards(
     non-finite value are dropped likewise. Rows left with fewer than ``min_completions`` completions are dropped (a singleton
     group has advantage 0). Output rows keep only ``prompt``, ``completions``, ``tools``, ``reasoning_effort``, ``rewards``.
     """
+    for label, value in (("sim_weight", sim_weight), ("wc_weight", wc_weight), ("wc_max", wc_max)):
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+            raise ValueError(f"{label} must be a finite number")
     if sim_weight < 0 or wc_weight < 0 or sim_weight + wc_weight <= 0:
         raise ValueError("weights must be non-negative and not both zero")
     if wc_max <= 0:
         raise ValueError("wc_max must be positive")
     lo, hi = sim_range or sim_reward_range()
+    if not (math.isfinite(lo) and math.isfinite(hi) and hi > lo):
+        raise ValueError("sim_range must be two finite numbers with hi > lo")
     sim_by_key: dict[tuple[str, str], float] = {}
-    sim_total = 0
+    sim_total = sim_duplicates = sim_unscored_rows = 0
     for row in read_jsonl(sim_scored_jsonl):
+        _check_blend_row(row, "simulator")
         sims = row.get("sim_rewards")
         if not isinstance(sims, list) or len(sims) != len(row["completions"]):
-            raise ValueError("every simulator row needs 'sim_rewards' with one value per completion")
+            sim_unscored_rows += 1
+            continue
         pk = _canon(row["prompt"])
         for comp, s in zip(row["completions"], sims):
+            if (pk, _canon(comp)) in sim_by_key:
+                sim_duplicates += 1
+                continue
             sim_total += 1
-            sim_by_key.setdefault((pk, _canon(comp)), s)
+            sim_by_key[(pk, _canon(comp))] = s
+    if sim_unscored_rows:
+        raise ValueError(
+            f"{sim_unscored_rows} simulator row(s) have no 'sim_rewards' with one value per completion "
+            "(`build --input` needs --tasks to fill them)"
+        )
+    if sim_duplicates:
+        print(f"warning: {sim_duplicates} duplicate simulator (prompt, completion) pair(s) ignored (first score wins)", file=sys.stderr)
     wc_rows = read_jsonl(wc_scored_jsonl)
+    if not wc_rows:
+        raise ValueError(f"{wc_scored_jsonl} holds no rows: White Circle scoring produced nothing to blend")
     stats: dict[str, Any] = {
         "sim_completions": sim_total,
+        "sim_duplicates": sim_duplicates,
         "wc_rows": len(wc_rows),
+        "wc_duplicates": 0,
         "wc_completions": 0,
         "kept_completions": 0,
         "no_sim_match": 0,
@@ -527,13 +557,19 @@ def blend_rewards(
         "degenerate_groups": 0,
     }
     out_rows: list[dict[str, Any]] = []
+    wc_seen: set[tuple[str, str]] = set()
     for row in wc_rows:
+        _check_blend_row(row, "White Circle")
         wc_rewards = row.get("rewards")
         if not isinstance(wc_rewards, list) or len(wc_rewards) != len(row["completions"]):
             raise ValueError("every White Circle row needs 'rewards' with one value per completion")
         pk = _canon(row["prompt"])
         comps, finals = [], []
         for comp, wc in zip(row["completions"], wc_rewards):
+            if (pk, _canon(comp)) in wc_seen:  # a repeated (prompt, completion) must not be trained on twice
+                stats["wc_duplicates"] += 1
+                continue
+            wc_seen.add((pk, _canon(comp)))
             stats["wc_completions"] += 1
             sim = sim_by_key.get((pk, _canon(comp)))
             if sim is None:
@@ -583,6 +619,7 @@ MODEL_PROFILES: dict[str, dict[str, str | None]] = {
         "pad_token": "pad_token: <|endoftext|>\neos_token: <|im_end|>\ntext_only_model: true\nattn_implementation: flash_attention_2\n"
         "chat_template: jinja-templates/qwen3/qwen3.5-native.jinja\nforce_chat_template: true",
         "moe_balancing": None,
+        "resume_from_checkpoint": None,  # the v2 adapter is an Inkling LoRA; it does not load into Qwen3.5-4B
         "lora_target_modules": "lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]",
         "reasoning_effort_field": None,  # the qwen3.5 template ignores reasoning_effort
         "per_device_train_batch_size": "per_device_train_batch_size: 1",
@@ -645,9 +682,16 @@ def _term_name(term: Sequence[str]) -> str:
     raise ValueError("a rewards term has no name")
 
 
+def _safe_value(value: object, label: str) -> str:
+    """A path-like YAML value: a non-empty string without control characters (newline, NUL, ...) or key-shaped text."""
+    if not isinstance(value, str) or not value.strip() or _CONTROL_RE.search(value) or _SECRET_RE.search(value):
+        raise ValueError(f"{label} must be a non-empty single-line string without control characters")
+    return value
+
+
 def _check_ids(ids: Sequence[str], label: str) -> None:
     for pid in ids:
-        if not isinstance(pid, str) or not _ID_RE.match(pid) or _SECRET_RE.search(pid):
+        if not isinstance(pid, str) or not _ID_RE.fullmatch(pid) or _SECRET_RE.search(pid):
             raise ValueError(f"{label}: {pid!r} is not a White Circle policy id")
 
 
@@ -683,6 +727,8 @@ def patch_recipe_rewards(
     model_profile: str = "inkling-2-mini",
     dataset: str | None = None,
     output_dir: str | None = None,
+    resume_from_checkpoint: str | None = None,
+    from_base: bool = False,
     policies_path: str | Path | None = DEFAULT_POLICIES,
 ) -> str:
     """Render a runnable scoring YAML from the recipe template; return its text. Never writes an API key.
@@ -691,11 +737,15 @@ def patch_recipe_rewards(
     ``policy_ids_by_name`` (set name -> ids, as printed by ``halo run create-whitecircle-policies``) and checks the id count of each
     set against ``policies_path``. ``merge_terms`` folds all terms into one ``policy`` term (half the White Circle Events).
     ``training_out`` additionally writes the training YAML: the same file minus ``rewards`` (Halo's offline trainer rejects unknown
-    keys). ``model_profile`` is ``inkling-2-mini`` (the template) or ``qwen3.5-4b``; ``dataset`` / ``output_dir`` override those keys.
+    keys). ``model_profile`` is ``inkling-2-mini`` (the template) or ``qwen3.5-4b``; ``dataset`` / ``output_dir`` /
+    ``resume_from_checkpoint`` override those keys (values are validated and JSON-quoted). The template warm-starts from the SFT v2
+    adapter (``resume_from_checkpoint``); ``from_base`` drops that key for a base -> GRPO experiment (the qwen3.5-4b profile does too).
     """
+    if from_base and resume_from_checkpoint is not None:
+        raise ValueError("--from-base and --resume-from-checkpoint are mutually exclusive")
     if region not in _REGIONS:
         raise ValueError(f"region must be one of {_REGIONS}")
-    if not isinstance(env_id, str) or not _ID_RE.match(env_id) or _SECRET_RE.search(env_id):
+    if not isinstance(env_id, str) or not _ID_RE.fullmatch(env_id) or _SECRET_RE.search(env_id):
         raise ValueError("environment id is empty, malformed or key-shaped")
     if model_profile not in MODEL_PROFILES:
         raise ValueError(f"unknown model profile {model_profile!r}; choose from {sorted(MODEL_PROFILES)}")
@@ -727,10 +777,15 @@ def patch_recipe_rewards(
             rendered += _render_term(term, env_id, region, list(policy_ids_by_name[name]), name=None, weight=None)
     updates: dict[str, str | None] = {"rewards": "\n".join(rendered)}
     updates.update(MODEL_PROFILES[model_profile])
-    if dataset:
-        updates["dataset"] = f"dataset:\n- {dataset}"
-    if output_dir:
-        updates["output_dir"] = f"output_dir: {output_dir}"
+    # json.dumps gives a double-quoted YAML scalar, so `#`, `: ` or quotes in a value can never become YAML syntax
+    if dataset is not None:
+        updates["dataset"] = f"dataset:\n- {json.dumps(_safe_value(dataset, '--dataset'))}"
+    if output_dir is not None:
+        updates["output_dir"] = f"output_dir: {json.dumps(_safe_value(output_dir, '--output-dir'))}"
+    if resume_from_checkpoint is not None:
+        updates["resume_from_checkpoint"] = f"resume_from_checkpoint: {json.dumps(_safe_value(resume_from_checkpoint, '--resume-from-checkpoint'))}"
+    if from_base:
+        updates["resume_from_checkpoint"] = None
     scoring = _set_top_level(text, updates)
     check_runnable(scoring)
     assert_no_secrets(scoring, label=str(out_path))
@@ -811,6 +866,11 @@ def _cmd_build(args: argparse.Namespace) -> int:
     else:
         print("build needs --smoke-sample or --input", file=sys.stderr)
         return 2
+    if args.input and not args.tasks and not args.smoke_sample:
+        print(
+            "warning: build --input without --tasks writes rows with no 'sim_rewards'; `blend` needs them (rerun with --tasks <tasks.jsonl>)",
+            file=sys.stderr,
+        )
     n = write_jsonl(args.out, rows)
     comps = sum(len(r["completions"]) for r in rows)
     print(f"wrote {n} rows, {comps} completions -> {args.out}")
@@ -822,15 +882,20 @@ def _cmd_blend(args: argparse.Namespace) -> int:
         args.wc, args.sim, args.out, args.sim_weight, args.wc_weight, wc_max=args.wc_max, min_completions=args.min_completions
     )
     print(json.dumps(stats, indent=2, sort_keys=True))
+    if not stats["rows_out"]:
+        print("error: blend produced 0 rows (see the drop counts above)", file=sys.stderr)
+        return 1
     return 0
 
 
 def _cmd_patch(args: argparse.Namespace) -> int:
     if args.policy_ids:
         ids = json.loads(Path(args.policy_ids).read_text(encoding="utf-8"))
-        ids = ids.get("sets", ids)
+        ids = ids.get("sets", ids) if isinstance(ids, dict) else ids
     else:
         ids = parse_rewards_block(sys.stdin.read())["sets"]
+    if not isinstance(ids, dict) or not all(isinstance(v, list) for v in ids.values()):
+        raise ValueError("--policy-ids must be a JSON object {set name: [policy ids]} (or the `parse` output)")
     patch_recipe_rewards(
         args.recipe,
         args.environment_id,
@@ -842,6 +907,8 @@ def _cmd_patch(args: argparse.Namespace) -> int:
         model_profile=args.model_profile,
         dataset=args.dataset,
         output_dir=args.output_dir,
+        resume_from_checkpoint=args.resume_from_checkpoint,
+        from_base=args.from_base,
     )
     print(f"wrote {args.out}" + (f" and {args.train_out}" if args.train_out else ""))
     return 0
@@ -852,6 +919,7 @@ def _cmd_parse(args: argparse.Namespace) -> int:
     out = json.dumps(info, indent=2, sort_keys=True)
     assert_no_secrets(out, label="policy ids")
     if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(out + "\n", encoding="utf-8")
     else:
         print(out)
@@ -901,6 +969,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     pa.add_argument("--model-profile", default="inkling-2-mini", choices=sorted(MODEL_PROFILES))
     pa.add_argument("--dataset")
     pa.add_argument("--output-dir")
+    pa.add_argument("--resume-from-checkpoint", help="local dir holding the SFT v2 adapter checkpoint (warm start); overrides the template's")
+    pa.add_argument("--from-base", action="store_true", help="drop the warm start: a fresh LoRA on the base model (experiment, not an improvement of v2)")
     pa.set_defaults(fn=_cmd_patch)
 
     pp = sub.add_parser("parse", help="extract {environment_id, region, sets} from create-whitecircle-policies output")
@@ -911,8 +981,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         return args.fn(args)
-    except (ValueError, OSError, SecretLeakError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except (ValueError, OSError, SecretLeakError, KeyError, AttributeError, TypeError) as exc:  # malformed input: message, no traceback
+        print(f"error: {type(exc).__name__}: {exc}" if not isinstance(exc, (ValueError, OSError)) else f"error: {exc}", file=sys.stderr)
         return 1
 
 

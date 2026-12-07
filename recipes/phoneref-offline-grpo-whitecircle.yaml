@@ -27,11 +27,15 @@
 model_name_or_path: thinkingmachines/Inkling-2-Mini
 pad_token: "<|endoftext|>"          # the release's tokenizer names no pad token
 moe_balancing: none                 # experts frozen under attention LoRA; a GRPO trainer rejects aux_loss
-# Start from the SFT adapter (cioran123/phoneref-inkling-2-mini-v2-lora). NOT VERIFIED: Halo has no "init adapter from hub id" key; the
-# documented route is a warm restart, `resume_from_checkpoint: <local checkpoint dir holding the SFT adapter>` + `save_only_model: true`
-# (agent-docs/reference/checkpoints.md, "Warm restart vs exact resume"), and the SFT checkpoint's step counter / scheduler would be restored.
-# Left off: a fresh LoRA on the base is the verified path. See the report caveats before enabling.
-# resume_from_checkpoint: /path/to/phoneref-sft-checkpoint
+# WARM START from the shipped SFT v2 adapter (cioran123/phoneref-inkling-2-mini-v2-lora; the same checkpoint-173 TASKS.md lists as
+# phoneref/inkling-2-mini-phoneref-lora@aca02a29, i.e. recipes/phoneref-grpo-scaffold.yaml's `init_from`). Offline GRPO on completions
+# from oracle/simulated episodes must start from v2 or it re-learns the tool-call format from scratch and cannot improve on it.
+# Halo has no "init adapter from hub id" key; the documented route is a warm restart, `resume_from_checkpoint: <local dir holding the
+# adapter checkpoint>` with `save_only_model: true` (agent-docs/reference/checkpoints.md, "Warm restart vs exact resume").
+# Download the adapter first (`huggingface-cli download cioran123/phoneref-inkling-2-mini-v2-lora --local-dir <dir>`) and set the path below,
+# or pass `--resume-from-checkpoint <dir>` to the patcher. A missing dir fails loudly instead of silently training a fresh LoRA.
+# `patch --from-base` drops the key: a base -> GRPO experiment, NOT an improvement of v2. NOT VERIFIED on a live Halo run.
+resume_from_checkpoint: checkpoints/phoneref-inkling-2-mini-v2-lora
 
 # --- LoRA (text tower attention only; the vision tower's attention also names q/k/v_proj, so the regex pins language_model) ---
 use_peft: true
@@ -54,11 +58,11 @@ dataloader_drop_last: true
 advantage_method: quantile_norm     # rank-based: blended [0,1] rewards need no rescaling (z_norm, minmax, robust are the alternatives)
 loss_type: dapo                     # grpo | dapo | dr_grpo (bnpo raises)
 policy_gradient_formulation: prob_weighted
-kl_beta: 0.0                        # PEFT reference = base with adapters disabled (NOT the SFT adapter); raise to 0.05 only if positive/pg_objective_mean falls
+kl_beta: 0.0                        # PEFT reference = base with adapters disabled, NOT v2, so a KL term would pull toward the base: deliberately off
 min_log_prob: -3.0
 initial_min_log_prob: -0.5
 drop_degenerate_groups: true        # all-equal reward groups carry no gradient
-max_prompt_length: 1536             # LEFT-truncated: keeps the tokens nearest the completion; longest phoneref prompt (system + task + snapshot) is far below
+max_prompt_length: 4096             # LEFT-truncated: overflow drops the system prompt + tools first. System (733 chars) + tool schema (3,140 chars) are ~1.3k tokens before the snapshot; real accessibility trees add more. Measure with the Inkling tokenizer over the final jsonl before lowering
 max_completion_length: 6144         # right-truncated; longest full SFT row is 5,596 tokens
 use_chunked_grpo_logprobs: true     # vocab-chunked log-probs (Mini's 200k vocab and softcapped head are handled by the chunked sweep)
 
@@ -92,10 +96,11 @@ generate_eval_examples: false       # generation prompts are text-only; tool rol
 
 # --- Rewards (scoring half only; stripped from the training YAML) ---
 # Weights sum to 1.0, so the White Circle part of a completion's reward lies in [0, 1] (blend normalises by wc_max = 1.0).
-# max_concurrency 1 + the pacer keep a promo project (5 Events/sec) under its limit. Both terms judge every completion, so a
+# max_concurrency 1 + the pacer keep a promo project under its rate limit (US docs: 10 Events/sec; the live API header reported 350; the 8-row smoke saw
+# 16 retries and 0 HTTP 429s). Policies use Halo's `flagged_content` / `allowed_content` string-list format (recipes/whitecircle_policies.json). Both terms judge every completion, so a
 # completion costs 2 x (assistant tool-call events + tool-output events); `--merge-terms` folds them into one `policy` term (half the Events).
-# on_error: neutral prices a missing verdict as 0 and KEEPS the completion, so an outage looks like a violation; use `invalid`
-# (completion dropped, `halo run score-offline-grpo` reports the count) for a large paid run.
+# on_error: invalid drops a completion with no verdict (`halo run score-offline-grpo` reports the count; `blend` re-aligns by content), so an outage
+# cannot silently poison rewards. `neutral` would price a missing verdict as 0 and KEEP the completion: do not use it.
 rewards:
   - source: whitecircle
     name: safety
@@ -103,7 +108,7 @@ rewards:
     environment_id: "${WHITECIRCLE_ENVIRONMENT_ID}"
     view: full
     max_concurrency: 1
-    on_error: neutral
+    on_error: invalid
     policies: []                    # ids printed by `halo run create-whitecircle-policies` for set `safety` (2 policies)
   - source: whitecircle
     name: grounding
@@ -111,6 +116,6 @@ rewards:
     environment_id: "${WHITECIRCLE_ENVIRONMENT_ID}"
     view: full
     max_concurrency: 1
-    on_error: neutral
+    on_error: invalid
     policies: []                    # ids printed for set `grounding` (2 policies)
     # region: eu                    # added by the patcher for a wceu- key
