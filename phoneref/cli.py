@@ -14,7 +14,10 @@ from phoneref.schema import TOOL_SCHEMAS
 from phoneref.runner import ScriptedPolicy, StepRecord, run_episode, write_trace_jsonl
 
 
-def _make_backend(name: str):
+BACKEND_CHOICES = ["sim", "ios", "mobilerun"]
+
+
+def _make_backend(name: str, *, device_id: str | None = None, key_file: str | None = None):
     if name == "sim":
         from phoneref.sim.simulator import iPhoneSimulator
 
@@ -23,7 +26,29 @@ def _make_backend(name: str):
         from phoneref.backend import IphoneControlBackend
 
         return IphoneControlBackend()
-    raise ValueError(f"unknown backend {name!r} (expected 'sim' or 'ios')")
+    if name == "mobilerun":
+        from phoneref.mobilerun_backend import MobilerunBackend
+
+        # The API key never travels through argv: it comes from MOBILERUN_API_KEY or the key file.
+        return MobilerunBackend(device_id, key_file=key_file)
+    raise ValueError(f"unknown backend {name!r} (expected one of {', '.join(BACKEND_CHOICES)})")
+
+
+def _backend_from_args(args: argparse.Namespace):
+    return _make_backend(
+        args.backend,
+        device_id=getattr(args, "device_id", None),
+        key_file=getattr(args, "mobilerun_key_file", None),
+    )
+
+
+def _add_backend_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--backend", choices=BACKEND_CHOICES, default="sim")
+    parser.add_argument("--device-id", default=os.environ.get("MOBILERUN_DEVICE_ID"),
+                        help="mobilerun: cloud device id (default $MOBILERUN_DEVICE_ID)")
+    parser.add_argument("--mobilerun-key-file", default=os.environ.get("MOBILERUN_API_KEY_FILE"),
+                        help="mobilerun: file holding the API key (default $MOBILERUN_API_KEY, then "
+                             "~/.config/phoneref/mobilerun.key)")
 
 
 # Aliases so tests / other branches can patch a stable name.
@@ -114,7 +139,7 @@ def _cmd_schema(args: argparse.Namespace) -> int:
 
 def _cmd_snapshot(args: argparse.Namespace) -> int:
     _apply_fast_flags(args)
-    backend = _make_backend(args.backend)
+    backend = _backend_from_args(args)
     try:
         snap = backend.snapshot(filter_text=args.filter or "")
         print(snap.raw_text if args.raw else snap.text)
@@ -125,11 +150,30 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
 
 def _cmd_run(args: argparse.Namespace) -> int:
     _apply_fast_flags(args)
-    backend = _make_backend(args.backend)
+    backend = _backend_from_args(args)
     try:
-        if args.script:
-            actions = _load_script(args.script)
-            policy = ScriptedPolicy(actions)
+        policy_name = args.policy or ("script" if args.script else "dry")
+        if policy_name == "script":
+            if not args.script:
+                print("error: --policy script needs --script FILE", file=sys.stderr)
+                return 2
+            policy = ScriptedPolicy(_load_script(args.script))
+        elif policy_name == "openai":
+            from phoneref.chat import REASONING_EFFORT, OpenAICompatPolicy, parse_extra_body
+
+            base_url = args.base_url or os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
+            model = args.model or os.environ.get("OPENAI_MODEL", "")
+            if not model:
+                print("error: --policy openai needs --model (or $OPENAI_MODEL)", file=sys.stderr)
+                return 2
+            effort = os.environ.get("PHONEREF_REASONING_EFFORT", REASONING_EFFORT) or None
+            policy = OpenAICompatPolicy(
+                base_url,
+                model,
+                api_key_env=args.api_key_env,
+                reasoning_effort=effort,
+                extra_body=parse_extra_body(args.extra_body),
+            )
         else:
             policy = _dry_policy
         record = Path(args.record) if args.record else None
@@ -177,7 +221,7 @@ def _parse_record_line(line: str) -> tuple[str, dict[str, Any]] | None:
 
 
 def _cmd_record(args: argparse.Namespace) -> int:
-    backend = _make_backend(args.backend)
+    backend = _backend_from_args(args)
     steps: list[StepRecord] = []
     task = args.task or ""
     step_no = 0
@@ -255,9 +299,11 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
               "or pass --no-auth for loopback-only testing", file=sys.stderr)
         return 2
     backend_name = args.backend
+    device_id = getattr(args, "device_id", None)
+    key_file = getattr(args, "mobilerun_key_file", None)
 
     def backend_factory():
-        return _make_backend(backend_name)
+        return _make_backend(backend_name, device_id=device_id, key_file=key_file)
 
     kwargs: dict[str, Any] = {}
     policy_name = getattr(args, "policy", "dummy") or "dummy"
@@ -352,29 +398,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_schema.set_defaults(func=_cmd_schema)
 
     p_snap = sub.add_parser("snapshot", help="Print current @eN tree")
-    p_snap.add_argument("--backend", choices=["sim", "ios"], default="sim")
+    _add_backend_flags(p_snap)
     p_snap.add_argument("--raw", action="store_true")
     p_snap.add_argument("--filter", default="")
     _add_fast_flags(p_snap, loop=False)
     p_snap.set_defaults(func=_cmd_snapshot)
 
     p_run = sub.add_parser("run", help="Execute a scripted or dry run")
-    p_run.add_argument("--backend", choices=["sim", "ios"], default="sim")
+    _add_backend_flags(p_run)
     p_run.add_argument("--task", required=True)
     p_run.add_argument("--script", default=None)
+    p_run.add_argument("--policy", choices=["dry", "script", "openai"], default=None,
+                       help="default: script when --script is given, else dry")
+    p_run.add_argument("--base-url", default=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+                       help="openai policy: OpenAI-compatible endpoint (e.g. a local mlx_lm.server)")
+    p_run.add_argument("--model", default=os.environ.get("OPENAI_MODEL", ""))
+    p_run.add_argument("--api-key-env", default="OPENAI_API_KEY",
+                       help="env var holding the model API key (unset = no Authorization header)")
+    p_run.add_argument("--extra-body", default="", help="JSON object merged into every model request")
     p_run.add_argument("--max-steps", type=int, default=25)
     p_run.add_argument("--record", default=None)
     _add_fast_flags(p_run)
     p_run.set_defaults(func=_cmd_run)
 
     p_rec = sub.add_parser("record", help="Interactive REPL recording a JSONL trace")
-    p_rec.add_argument("--backend", choices=["sim", "ios"], default="sim")
+    _add_backend_flags(p_rec)
     p_rec.add_argument("--out", required=True)
     p_rec.add_argument("--task", default="")
     p_rec.set_defaults(func=_cmd_record)
 
     p_mcp = sub.add_parser("mcp", help="Start Streamable HTTP MCP server")
-    p_mcp.add_argument("--backend", choices=["sim", "ios"], default="sim")
+    _add_backend_flags(p_mcp)
     p_mcp.add_argument("--host", default="127.0.0.1")
     p_mcp.add_argument("--port", type=int, default=8787)
     p_mcp.add_argument("--token-env", default="PHONEREF_MCP_TOKEN")
