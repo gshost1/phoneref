@@ -200,6 +200,42 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaises(BackendError):
             backend.snapshot()
 
+    def test_clickable_list_rows_in_notes_and_contacts_become_cells(self):
+        notes = ui_state(
+            [
+                node("StaticText", "Notes", isClickable=False, box=(16, 100, 120, 134)),
+                node("StaticText", "1 Note", isClickable=False, box=(160, 790, 230, 810)),
+                node(
+                    "StaticText",
+                    "Trip Packing List, modified 8:21 AM, passport, charger, adapter",
+                    isClickable=True,
+                    box=(16, 170, 377, 238),
+                ),
+            ],
+            package="com.apple.mobilenotes",
+            current="Notes",
+        )
+        snap = make([notes])[0].snapshot()
+        self.assertIn('text "Notes"', snap.text)
+        self.assertIn('text "1 Note"', snap.text)
+        self.assertIn('@e1 Cell "Trip Packing List, modified 8:21 AM, passport, charger, adapter"', snap.text)
+        self.assertEqual(set(snap.refs), {"@e1"})
+
+        contacts = ui_state(
+            [
+                node("StaticText", "Contacts", isClickable=True, box=(150, 62, 240, 88)),  # nav bar title (cy=75 < 11%)
+                node("StaticText", "Alex Kim", isClickable=True, box=(16, 160, 120, 196)),
+                node("StaticText", "Alex Rivera", isClickable=True, box=(16, 204, 140, 240)),
+            ],
+            package="com.apple.MobileAddressBook",
+            current="Contacts",
+        )
+        csnap = make([contacts])[0].snapshot()
+        self.assertIn('text "Contacts"', csnap.text)
+        self.assertIn('@e1 Cell "Alex Kim"', csnap.text)
+        self.assertIn('@e2 Cell "Alex Rivera"', csnap.text)
+        self.assertEqual(set(csnap.refs), {"@e1", "@e2"})
+
 
 class ActionTests(unittest.TestCase):
     def test_tap_posts_center_and_returns_fresh_snapshot(self):

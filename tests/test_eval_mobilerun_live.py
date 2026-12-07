@@ -34,8 +34,8 @@ class _StubBackend(PhoneBackend):
         self.calls.append(("tap", ref))
         return self.current
 
-    def type_text(self, text: str, *, ref: str | None = None, clear: bool = False, submit: bool = False) -> Snapshot:
-        self.calls.append(("type_text", (text, ref, clear, submit)))
+    def type_text(self, ref: str, text: str, *, clear: bool = False, submit: bool = False) -> Snapshot:
+        self.calls.append(("type_text", (ref, text, clear, submit)))
         return self.current
 
     def swipe(self, direction: str) -> Snapshot:
@@ -350,3 +350,48 @@ def test_summarize_results_and_run_suite_with_recording(tmp_path: Path) -> None:
     saved = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
     assert saved["summary"]["passed"] == 2
     assert (tmp_path / "traces" / "settings_ios_version.json").is_file()
+
+
+def test_type_text_signature_and_apple_account_offline_guard_and_openai_policy() -> None:
+    import argparse
+
+    settings = _snap(
+        "com.apple.Preferences",
+        "Settings",
+        '@e1 Button "Apple Account, Sign in to access your iCloud data"\n@e2 TextField "Search"',
+        [
+            Element(kind="Button", label="Apple Account, Sign in to access your iCloud data", x=100, y=150, w=300, h=60),
+            Element(kind="TextField", label="Search", x=100, y=780, w=300, h=40),
+        ],
+    )
+    stub = _StubBackend(settings)
+    guard = eml.SafeOfflineGuardBackend(stub)
+    guard.snapshot()
+
+    # Apple Account is blocked as offline traffic, NOT counted as destructive hardware safety failure.
+    with pytest.raises(BackendError, match="offline guard"):
+        guard.tap("@e1")
+    assert len(guard.blocked_offline_attempts) == 1
+    assert len(guard.blocked_hardware_attempts) == 0
+
+    # type_text matches PhoneBackend positional (ref, text) signature as called by run_episode.
+    guard.type_text("@e2", "About", clear=False, submit=True)
+    assert ("type_text", ("@e2", "About", False, True)) in stub.calls
+    assert ("com.apple.Preferences", "About") in guard.typed_texts
+    assert ("com.apple.Preferences", "Search") in guard.tapped_labels
+
+    # _build_policy with --policy openai and chat_template_kwargs must not inject protected max_tokens.
+    ns = argparse.Namespace(
+        policy="openai",
+        base_url="http://127.0.0.1:8089/v1",
+        model="default_model",
+        api_key_env="",
+        reasoning_effort="omit",
+        extra_body='{"chat_template_kwargs": {"enable_thinking": false}}',
+        timeout=60.0,
+    )
+    pol = eml._build_policy(ns)
+    body = pol.build_request_body("test", settings, [])
+    assert body["model"] == "default_model"
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "max_tokens" not in body

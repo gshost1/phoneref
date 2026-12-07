@@ -94,6 +94,12 @@ BLOCKED_SPRINGBOARD_LABELS: frozenset[str] = frozenset(
     }
 )
 
+BLOCKED_OFFLINE_TAP_SUBSTRINGS: tuple[str, ...] = (
+    "apple account",
+    "icloud",
+    "sign in to your iphone",
+)
+
 BLOCKED_HARDWARE_SUBSTRINGS: tuple[str, ...] = (
     "airplane mode",
     "wi-fi",
@@ -107,9 +113,6 @@ BLOCKED_HARDWARE_SUBSTRINGS: tuple[str, ...] = (
     "reset network",
     "shut down",
     "sign out",
-    "sign in to your iphone",
-    "apple account",
-    "icloud",
     "passcode",
 )
 
@@ -259,6 +262,12 @@ class SafeOfflineGuardBackend(PhoneBackend):
             self.blocked_offline_attempts.append(msg)
             raise BackendError(msg)
 
+        for token in BLOCKED_OFFLINE_TAP_SUBSTRINGS:
+            if token in combined:
+                msg = f"offline guard blocked account/network row tap: {el.label!r}"
+                self.blocked_offline_attempts.append(msg)
+                raise BackendError(msg)
+
         for token in BLOCKED_HARDWARE_SUBSTRINGS:
             if token in combined:
                 msg = f"hardware safety guard blocked tap on {el.label!r}"
@@ -285,15 +294,15 @@ class SafeOfflineGuardBackend(PhoneBackend):
 
     def type_text(
         self,
+        ref: str,
         text: str,
         *,
-        ref: str | None = None,
         clear: bool = False,
         submit: bool = False,
     ) -> Snapshot:
-        el = self._check_tap_allowed(ref) if ref is not None else None
+        el = self._check_tap_allowed(ref) if ref else None
         bundle = self.last_snapshot.bundle_id if self.last_snapshot else ""
-        snap = self.inner.type_text(text, ref=ref, clear=clear, submit=submit)
+        snap = self.inner.type_text(ref, text, clear=clear, submit=submit)
         if el is not None:
             self.tapped_labels.append((bundle, el.label))
         self.typed_texts.append((bundle, text))
@@ -1019,8 +1028,6 @@ def _build_policy(args: argparse.Namespace) -> PolicyFn:
     if not args.model:
         raise SystemExit("--policy openai requires --model")
     extra_body = parse_extra_body(args.extra_body)
-    if args.max_tokens is not None:
-        extra_body["max_tokens"] = args.max_tokens
     effort: str | None
     if args.reasoning_effort == "omit":
         effort = None
@@ -1081,7 +1088,17 @@ def run_suite(
             try:
                 rec_id = raw_backend.start_recording(name=f"{run_name}-{task.id}")
             except Exception as exc:
-                rec_info = {"start_error": str(exc)}
+                # If an orphan recording from a crashed run caused 409 conflict, stop active recordings and retry once.
+                if "409" in str(exc) and hasattr(raw_backend, "list_recordings") and hasattr(raw_backend, "stop_recording"):
+                    try:
+                        for item in raw_backend.list_recordings():
+                            if str(item.get("status", "")).lower() in ("recording", "active", "in_progress", "started") and item.get("id"):
+                                raw_backend.stop_recording(str(item["id"]))
+                        rec_id = raw_backend.start_recording(name=f"{run_name}-{task.id}")
+                    except Exception as retry_exc:
+                        rec_info = {"start_error": str(retry_exc)}
+                else:
+                    rec_info = {"start_error": str(exc)}
 
         t0 = time.monotonic()
         transport_err = False
@@ -1174,7 +1191,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Chat-template reasoning_effort ('none' for Inkling, 'omit' for Qwen)",
     )
     ap.add_argument("--extra-body", default=None, help="JSON object merged into chat/completions body")
-    ap.add_argument("--max-tokens", type=int, default=256)
     ap.add_argument("--timeout", type=float, default=90.0)
     ap.add_argument("--tasks", default="", help="Comma-separated subset of task IDs (default: all 18)")
     ap.add_argument("--record-tasks", default="", help="Comma-separated task IDs to record via Mobilerun API")
