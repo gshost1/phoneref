@@ -1,28 +1,35 @@
 #!/usr/bin/env python3
-"""Serve one of the 6 iOSWorld sweep models on an HF Job, reachable through a Cloudflare quick tunnel.
+"""Serve one of the 6 iOSWorld sweep models on an HF Job via native `--expose 8000` + a local auth relay.
 
-The public eval repo (gshost1/phoneref-iosworld-eval) must never hold an HF token. So the job serves the model on
-127.0.0.1:8000 behind an ephemeral bearer token (VLLM_API_KEY / LLAMA_ARG_API_KEY, never on a command line, so vLLM's
-startup arg dump cannot print it) and opens `cloudflared tunnel --url http://127.0.0.1:8000` with a scrubbed env. Only
-the trycloudflare URL and that ephemeral token go into the repo secrets.
+Inside HF Jobs, we run ONLY the model server (`vllm` or `llama-server`) bound to 0.0.0.0:8000 behind HF's built-in
+private `--expose 8000` proxy (`https://<job_id>--8000.hf.jobs/v1`, authenticated by HF's edge with `HF_TOKEN`).
+Never download or run third-party tunnels (`cloudflared`, `ngrok`, etc.) inside an HF Job.
+
+Because the public eval repo (`gshost1/phoneref-iosworld-eval`) must never hold `HF_TOKEN`, run `relay` on your own
+machine (e.g. fronted by your host's reverse proxy / named tunnel): it verifies an ephemeral bearer token saved in
+`--state-dir` (0600) and attaches `HF_TOKEN` locally when forwarding `GET /v1/models` and `POST /v1/chat/completions`
+to `https://<job_id>--8000.hf.jobs/v1`.
 
     python scripts/hf_iosworld_serve.py presets                  # list the 6 models and their worst-case cost
     python scripts/hf_iosworld_serve.py launch MODEL --dry-run   # print the exact `hf jobs run` argv, submit nothing
     python scripts/hf_iosworld_serve.py launch MODEL             # SPENDS MONEY: submits the job, saves token + job id
-    python scripts/hf_iosworld_serve.py url MODEL                # wait for TUNNEL_URL= in the job logs, save it
-    python scripts/hf_iosworld_serve.py check MODEL              # /v1/models + 1 real PhoneRef tool-call request
-    python scripts/hf_iosworld_serve.py secrets MODEL            # set IOSWORLD_BASE_URL / IOSWORLD_API_KEY (stdin)
+    python scripts/hf_iosworld_serve.py url MODEL                # wait for SERVER_READY=1 in job logs, print HF URL
+    python scripts/hf_iosworld_serve.py relay MODEL              # run local auth relay on 127.0.0.1:8780 -> HF --expose
+    python scripts/hf_iosworld_serve.py check MODEL --direct     # verify HF --expose directly with local HF_TOKEN
+    python scripts/hf_iosworld_serve.py check MODEL --base-url URL  # verify relay URL + ephemeral token (200/401/tool_calls)
+    python scripts/hf_iosworld_serve.py secrets MODEL --base-url URL # set IOSWORLD_BASE_URL / IOSWORLD_API_KEY (stdin)
     python scripts/hf_iosworld_serve.py dispatch MODEL           # 5-shard full sweep on the public repo
     python scripts/hf_iosworld_serve.py cancel MODEL             # cancel the HF Job, then `hf jobs ps` must be empty
     python scripts/hf_iosworld_serve.py clear-secrets            # delete both repo secrets after the last sweep
 
-State (job id, token, tunnel URL) lives in --state-dir (default ~/.cache/phoneref-iosworld, files 0600).
-The token is never printed.
+State (job id, ephemeral relay token, URLs) lives in --state-dir (default ~/.cache/phoneref-iosworld, files 0600).
+Tokens are never printed.
 """
 
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import os
 import re
@@ -31,8 +38,10 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -47,7 +56,8 @@ DEFAULT_TIMEOUT = "3h"
 FIXTURE = REPO / "eval" / "fixtures" / "iosworld" / "clock-001-state.json"
 FORBIDDEN_NAME_PARTS = ("qwen3.5", "qwen-vl", "qwen2-vl", "qwen2.5-vl", "qwen3-vl")
 QWEN_NO_THINK = '{"chat_template_kwargs":{"enable_thinking":false}}'
-CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-linux-amd64"
+ALLOWED_RELAY_ROUTES = {("GET", "/v1/models"), ("POST", "/v1/chat/completions")}
+MAX_RELAY_BODY_BYTES = 16 * 1024 * 1024
 
 VLLM_INKLING = ("--tensor-parallel-size 1 --reasoning-parser inkling --enable-auto-tool-choice --tool-call-parser inkling "
                 "--enable-prefix-caching --max-model-len 32768 --gpu-memory-utilization 0.90")
@@ -112,20 +122,38 @@ def max_cost_usd(flavor: str, timeout: str) -> float:
     return PRICE_PER_HOUR[flavor] * timeout_seconds(timeout) / 3600.0
 
 
+def hf_expose_url(job_id: str) -> str:
+    return f"https://{job_id}--8000.hf.jobs/v1"
+
+
+def validate_public_relay_url(url: str) -> str:
+    clean = url.strip().rstrip("/")
+    parsed = urllib.parse.urlparse(clean)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host:
+        raise SystemExit(f"relay --base-url must be https://..., got {url!r}")
+    if host.endswith(".hf.jobs") or host == "hf.jobs":
+        raise SystemExit("refusing to store a direct *.hf.jobs URL in the public eval repo (would require HF_TOKEN)")
+    if host.endswith(".trycloudflare.com") or host == "trycloudflare.com":
+        raise SystemExit("refusing trycloudflare.com URL; use HF --expose 8000 + your own host relay")
+    if host in {"localhost", "127.0.0.1", "::1"}:
+        raise SystemExit(f"relay --base-url must be publicly reachable by GitHub Actions, got loopback {url!r}")
+    if not clean.endswith("/v1"):
+        raise SystemExit(f"relay --base-url must end with /v1, got {url!r}")
+    return clean
+
+
 def container_script(p: Preset) -> str:
-    """Bash run inside the job. Serves on 127.0.0.1:8000, then opens the quick tunnel and prints TUNNEL_URL=."""
+    """Bash run inside the HF Job. Serves on 0.0.0.0:8000 behind HF's private `--expose 8000` edge proxy."""
     check_served_name(p.served_name)
     if p.server == "vllm":
-        # VLLM_API_KEY (secret env) is enforced on /v1/*; it is never on the command line.
-        serve = f"vllm serve {p.repo} --served-model-name {p.served_name} --host 127.0.0.1 --port 8000 {p.args}"
+        serve = f"vllm serve {p.repo} --served-model-name {p.served_name} --host 0.0.0.0 --port 8000 {p.args}"
         ready = "http://127.0.0.1:8000/v1/models"
-        auth = 'export VLLM_API_KEY="$SERVE_TOKEN"'
         fetch = ""
     else:
-        serve = (f"$(command -v llama-server || echo /app/llama-server) -m /models/{p.gguf_file} --alias {p.served_name} --host 127.0.0.1 --port 8000 "
-                 f"{p.args}")
+        serve = (f"$(command -v llama-server || echo /app/llama-server) -m /models/{p.gguf_file} --alias {p.served_name} "
+                 f"--host 0.0.0.0 --port 8000 {p.args}")
         ready = "http://127.0.0.1:8000/health"
-        auth = 'export LLAMA_ARG_API_KEY="$SERVE_TOKEN"'
         fetch = (
             "mkdir -p /models\n"
             "python3 -m pip install -q --break-system-packages 'huggingface_hub[hf_xet]' >/dev/null 2>&1 "
@@ -135,39 +163,22 @@ def container_script(p: Preset) -> str:
         )
     return f"""set -u
 log() {{ echo "[$(date -u +%H:%M:%S)] $*"; }}
-[ -n "${{SERVE_TOKEN:-}}" ] || {{ echo "FATAL SERVE_TOKEN missing"; exit 1; }}
-log "fetching cloudflared"
-python3 - <<'PY' || {{ echo "FATAL cloudflared download failed"; exit 1; }}
-import os, urllib.request
-urllib.request.urlretrieve("{CLOUDFLARED_URL}", "/tmp/cloudflared"); os.chmod("/tmp/cloudflared", 0o755)
-PY
-{fetch}{auth}
-log "starting {p.server} server for {p.label}"
+{fetch}log "starting {p.server} server for {p.label}"
 {serve} > /tmp/server.log 2>&1 &
 SPID=$!
+code=0
 for i in $(seq 1 360); do
   kill -0 $SPID 2>/dev/null || {{ tail -60 /tmp/server.log; echo "FATAL server died"; exit 1; }}
-  code=$(python3 -c "import urllib.request,os
-r=urllib.request.Request('{ready}',headers={{'Authorization':'Bearer '+os.environ['SERVE_TOKEN']}})
-try: print(urllib.request.urlopen(r,timeout=5).status)
+  code=$(python3 -c "import urllib.request
+try: print(urllib.request.urlopen('{ready}',timeout=5).status)
 except Exception as e: print(getattr(e,'code',0))" 2>/dev/null)
   [ "$code" = 200 ] && break
   sleep 5
 done
 [ "$code" = 200 ] || {{ tail -60 /tmp/server.log; echo "FATAL server not ready after 30 min"; exit 1; }}
 log "server ready"; tail -5 /tmp/server.log
-# scrubbed env: cloudflared never sees HF_TOKEN or SERVE_TOKEN
-env -i PATH=/usr/bin:/bin HOME=/tmp /tmp/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8000 > /tmp/cf.log 2>&1 &
-CPID=$!
-for i in $(seq 1 60); do
-  url=$(grep -oE 'https://[a-z0-9-]+\\.trycloudflare\\.com' /tmp/cf.log | head -1)
-  [ -n "$url" ] && grep -q "Registered tunnel connection" /tmp/cf.log && break
-  sleep 2
-done
-[ -n "${{url:-}}" ] || {{ tail -40 /tmp/cf.log; echo "FATAL no tunnel"; exit 1; }}
-echo "TUNNEL_URL=$url"
+echo "SERVER_READY=1"
 while kill -0 $SPID 2>/dev/null; do
-  kill -0 $CPID 2>/dev/null || {{ tail -20 /tmp/cf.log; echo "FATAL tunnel died"; exit 1; }}
   sleep 30
 done
 tail -60 /tmp/server.log; echo "FATAL server exited"; exit 1
@@ -175,12 +186,12 @@ tail -60 /tmp/server.log; echo "FATAL server exited"; exit 1
 
 
 def job_command(p: Preset, timeout: str) -> list[str]:
-    return [*HF, "jobs", "run", "--detach", "--flavor", p.flavor, "--timeout", timeout,
-            "--name", f"iosworld-{p.label}", "-s", "HF_TOKEN", "-s", "SERVE_TOKEN",
+    return [*HF, "jobs", "run", "--detach", "--expose", "8000", "--flavor", p.flavor, "--timeout", timeout,
+            "--name", f"iosworld-{p.label}", "-s", "HF_TOKEN",
             p.image, "bash", "-c", container_script(p)]
 
 
-# ------------------------------------------------------------------ local state
+# ------------------------------------------------------------------ local state & tokens
 
 def state_dir(args: argparse.Namespace) -> Path:
     d = Path(args.state_dir).expanduser()
@@ -209,6 +220,109 @@ def preset(label: str) -> Preset:
     return PRESETS[label]
 
 
+def resolve_hf_token() -> str:
+    tok = os.environ.get("HF_TOKEN", "").strip()
+    if tok:
+        return tok
+    token_file = Path.home() / ".cache" / "huggingface" / "token"
+    if token_file.exists():
+        tok = token_file.read_text().strip()
+        if tok:
+            return tok
+    out = subprocess.run([*HF, "auth", "token"], capture_output=True, text=True).stdout.strip().splitlines()
+    if out and out[-1].startswith("hf_"):
+        return out[-1]
+    raise SystemExit("HF_TOKEN not set and no cached Hugging Face token found")
+
+
+def redact(text: str, *secrets_to_hide: str) -> str:
+    for s in secrets_to_hide:
+        if s:
+            text = text.replace(s, "***")
+    return text
+
+
+# ------------------------------------------------------------------ local auth relay
+
+def make_relay_handler(upstream_origin: str, hf_tok: str, client_tok: str, upstream_timeout: float = 180.0):
+    """Build an HTTP handler that checks an ephemeral client bearer token and forwards to HF `--expose` with HF_TOKEN."""
+    origin = upstream_origin.rstrip("/")
+    expected_auth = f"Bearer {client_tok}".encode()
+
+    class RelayHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            raw = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _handle(self, method: str) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            if (method, parsed.path) not in ALLOWED_RELAY_ROUTES or parsed.query:
+                self._send_json(404, {"error": "not found"})
+                return
+            got = (self.headers.get("Authorization") or "").encode()
+            if not hmac.compare_digest(got, expected_auth):
+                self._send_json(401, {"error": "unauthorized"})
+                return
+            body: bytes | None = None
+            if method == "POST":
+                cl_hdr = self.headers.get("Content-Length")
+                if cl_hdr is None:
+                    self._send_json(411, {"error": "content-length required"})
+                    return
+                try:
+                    length = int(cl_hdr)
+                except ValueError:
+                    self._send_json(400, {"error": "invalid content-length"})
+                    return
+                if length < 0 or length > MAX_RELAY_BODY_BYTES:
+                    self._send_json(413, {"error": "payload too large"})
+                    return
+                body = self.rfile.read(length) if length else b""
+            headers = {"Authorization": f"Bearer {hf_tok}"}
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+            req = urllib.request.Request(origin + parsed.path, data=body, method=method, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=upstream_timeout) as resp:
+                    resp_body = resp.read()
+                    status = resp.status
+                    ctype = resp.headers.get("Content-Type", "application/json")
+            except urllib.error.HTTPError as e:
+                with e:
+                    resp_body = e.read()
+                    status = e.code
+                    ctype = e.headers.get("Content-Type", "application/json") if e.headers else "application/json"
+            except Exception as e:  # noqa: BLE001
+                self._send_json(502, {"error": redact(str(e), hf_tok, client_tok)[:400]})
+                return
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(resp_body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(resp_body)
+
+        def do_GET(self) -> None:  # noqa: N802
+            self._handle("GET")
+
+        def do_POST(self) -> None:  # noqa: N802
+            self._handle("POST")
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            path = urllib.parse.urlsplit(self.path).path
+            status = args[1] if len(args) > 1 else "-"
+            print(f"[relay] {self.command} {path} -> {status}", file=sys.stderr, flush=True)
+
+    return RelayHandler
+
+
 # ------------------------------------------------------------------ commands
 
 def cmd_presets(args: argparse.Namespace) -> int:
@@ -232,20 +346,25 @@ def cmd_launch(args: argparse.Namespace) -> int:
     st = load_state(args, p.label)
     if st.get("job_id") and not st.get("cancelled"):
         raise SystemExit(f"{p.label} already has job {st['job_id']}; cancel it first")
-    token = secrets.token_hex(24)
-    env = dict(os.environ, SERVE_TOKEN=token)
-    if not env.get("HF_TOKEN"):
-        tok = subprocess.run([*HF, "auth", "token"], capture_output=True, text=True).stdout.strip().splitlines()
-        if tok and tok[-1].startswith("hf_"):
-            env["HF_TOKEN"] = tok[-1]
+    hf_tok = resolve_hf_token()
+    env = dict(os.environ, HF_TOKEN=hf_tok)
     out = subprocess.run(cmd, env=env, capture_output=True, text=True)
-    sys.stderr.write(out.stderr.replace(token, "***"))
+    sys.stderr.write(redact(out.stderr, hf_tok))
     m = re.search(r"\b([0-9a-f]{24})\b", out.stdout)
     if out.returncode != 0 or not m:
-        print(out.stdout.replace(token, "***"))
+        print(redact(out.stdout, hf_tok))
         raise SystemExit("hf jobs run failed")
-    save_state(args, p.label, {"job_id": m.group(1), "token": token, "launched": time.time(), "flavor": p.flavor})
-    print(f"launched {p.label}: job {m.group(1)} ({p.flavor}, timeout {args.timeout}, worst-case ${cost:.2f})")
+    job_id = m.group(1)
+    token = secrets.token_hex(24)  # local ephemeral bearer token for `relay` / GitHub Actions only
+    save_state(args, p.label, {
+        "job_id": job_id,
+        "hf_base_url": hf_expose_url(job_id),
+        "token": token,
+        "launched": time.time(),
+        "flavor": p.flavor,
+    })
+    print(f"launched {p.label}: job {job_id} ({p.flavor}, timeout {args.timeout}, worst-case ${cost:.2f})")
+    print(f"hf_base_url: {hf_expose_url(job_id)}")
     return 0
 
 
@@ -262,16 +381,35 @@ def cmd_url(args: argparse.Namespace) -> int:
         if "FATAL" in logs:
             print("\n".join(logs.splitlines()[-60:]))
             raise SystemExit("job reported FATAL; cancel it")
-        m = re.search(r"TUNNEL_URL=(https://[a-z0-9-]+\.trycloudflare\.com)", logs)
-        if m:
-            st["base_url"] = m.group(1) + "/v1"
+        if re.search(r"^SERVER_READY=1$", logs, re.MULTILINE):
+            st["hf_base_url"] = hf_expose_url(st["job_id"])
             save_state(args, p.label, st)
-            print(f"{p.label}: {st['base_url']}")
+            print(f"{p.label}: {st['hf_base_url']}")
             return 0
         if time.time() > deadline:
             print("\n".join(logs.splitlines()[-20:]))
-            raise SystemExit("no tunnel URL yet")
+            raise SystemExit("server not ready yet")
         time.sleep(20)
+
+
+def cmd_relay(args: argparse.Namespace) -> int:
+    p = preset(args.model)
+    st = load_state(args, p.label)
+    if not st.get("job_id") or not st.get("token"):
+        raise SystemExit(f"no active state for {p.label}; run launch first")
+    hf_tok = resolve_hf_token()
+    upstream_base = st.get("hf_base_url") or hf_expose_url(st["job_id"])
+    upstream_origin = upstream_base[:-3] if upstream_base.endswith("/v1") else upstream_base
+    handler = make_relay_handler(upstream_origin, hf_tok, st["token"], upstream_timeout=args.timeout)
+    srv = ThreadingHTTPServer((args.host, args.port), handler)
+    print(f"relay listening on http://{args.host}:{args.port}/v1 -> {upstream_origin}/v1 (ephemeral token auth)", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        srv.server_close()
+    return 0
 
 
 def http(url: str, token: str, body: dict[str, Any] | None = None, timeout: float = 120) -> tuple[int, Any]:
@@ -282,7 +420,8 @@ def http(url: str, token: str, body: dict[str, Any] | None = None, timeout: floa
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, json.loads(r.read() or b"null")
     except urllib.error.HTTPError as e:
-        return e.code, e.read().decode(errors="replace")[:2000]
+        with e:
+            return e.code, e.read().decode(errors="replace")[:2000]
 
 
 def check_request(p: Preset) -> dict[str, Any]:
@@ -322,15 +461,24 @@ def evaluate_check(payload: Any) -> tuple[bool, str]:
 def cmd_check(args: argparse.Namespace) -> int:
     p = preset(args.model)
     st = load_state(args, p.label)
-    base, token = st["base_url"], st["token"]
+    if args.direct:
+        base = st.get("hf_base_url") or hf_expose_url(st["job_id"])
+        token = resolve_hf_token()
+        allowed_reject = {401, 403}
+    else:
+        base = (args.base_url or st.get("relay_url") or "").strip().rstrip("/")
+        if not base:
+            raise SystemExit("pass --base-url <relay /v1 URL> or --direct")
+        token = st["token"]
+        allowed_reject = {401}
     code, models = http(f"{base}/models", token, timeout=30)
     ids = [m.get("id") for m in (models or {}).get("data", [])] if code == 200 and isinstance(models, dict) else []
     print(f"/v1/models -> {code} {ids}")
     if code != 200 or p.served_name not in ids:
         return 1
     code_noauth, _ = http(f"{base}/models", "wrong-token", timeout=30)
-    print(f"/v1/models with a wrong token -> {code_noauth} (must be 401)")
-    if code_noauth != 401:
+    print(f"/v1/models with a wrong token -> {code_noauth} (must be in {sorted(allowed_reject)})")
+    if code_noauth not in allowed_reject:
         return 1
     ok_all = True
     for i in range(args.repeat):
@@ -348,10 +496,14 @@ def gh_secret(name: str, value: str) -> None:
 
 
 def cmd_secrets(args: argparse.Namespace) -> int:
-    st = load_state(args, preset(args.model).label)
-    gh_secret("IOSWORLD_BASE_URL", st["base_url"])
+    p = preset(args.model)
+    st = load_state(args, p.label)
+    relay_url = validate_public_relay_url(args.base_url or st.get("relay_url", ""))
+    st["relay_url"] = relay_url
+    save_state(args, p.label, st)
+    gh_secret("IOSWORLD_BASE_URL", relay_url)
     gh_secret("IOSWORLD_API_KEY", st["token"])
-    print(f"set IOSWORLD_BASE_URL and IOSWORLD_API_KEY on {EVAL_REPO} for {args.model}")
+    print(f"set IOSWORLD_BASE_URL ({relay_url}) and ephemeral IOSWORLD_API_KEY on {EVAL_REPO} for {args.model}")
     return 0
 
 
@@ -402,8 +554,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     s.add_argument("--max-usd", type=float, default=9.0); s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_launch)
     s = sub.add_parser("url"); s.add_argument("model"); s.add_argument("--wait", type=int, default=2400); s.set_defaults(fn=cmd_url)
-    s = sub.add_parser("check"); s.add_argument("model"); s.add_argument("--repeat", type=int, default=1); s.set_defaults(fn=cmd_check)
-    s = sub.add_parser("secrets"); s.add_argument("model"); s.set_defaults(fn=cmd_secrets)
+    s = sub.add_parser("relay"); s.add_argument("model"); s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8780); s.add_argument("--timeout", type=float, default=180.0)
+    s.set_defaults(fn=cmd_relay)
+    s = sub.add_parser("check"); s.add_argument("model"); s.add_argument("--base-url", default="")
+    s.add_argument("--direct", action="store_true"); s.add_argument("--repeat", type=int, default=1)
+    s.set_defaults(fn=cmd_check)
+    s = sub.add_parser("secrets"); s.add_argument("model"); s.add_argument("--base-url", default="")
+    s.set_defaults(fn=cmd_secrets)
     s = sub.add_parser("dispatch"); s.add_argument("model"); s.add_argument("--label-suffix", default="")
     s.add_argument("--dry-run", action="store_true"); s.set_defaults(fn=cmd_dispatch)
     s = sub.add_parser("cancel"); s.add_argument("model"); s.set_defaults(fn=cmd_cancel)
