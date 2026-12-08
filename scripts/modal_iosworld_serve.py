@@ -234,7 +234,7 @@ def validate_modal_url(url: str) -> str:
 
 
 def parse_modal_deploy_url(output: str) -> str:
-    matches = re.findall(r"https://[a-z0-9][a-z0-9-]*\.modal\.run", output)
+    matches = re.findall(r"https://[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.modal\.run", output)
     if not matches:
         raise SystemExit("could not find https://*.modal.run endpoint URL in `modal deploy` output")
     return validate_modal_url(matches[-1])

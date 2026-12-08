@@ -112,6 +112,14 @@ class ModalPresetAndSafetyTests(unittest.TestCase):
             m.parse_modal_deploy_url(sample),
             "https://gshost1--phoneref-iosworld-serve-serve.modal.run/v1",
         )
+        regional = (
+            "└── ✓ Created Function serve\n"
+            "    └── https://gshost1--phoneref-iosworld-serve-serve.us-east.modal.run\n"
+        )
+        self.assertEqual(
+            m.parse_modal_deploy_url(regional),
+            "https://gshost1--phoneref-iosworld-serve-serve.us-east.modal.run/v1",
+        )
 
     def test_push_modal_serve_secret_uses_temp_json_never_argv(self):
         captured: dict[str, object] = {}
