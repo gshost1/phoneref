@@ -570,7 +570,7 @@ def verify_modal_app_stopped(app_name: str = APP_NAME) -> list[dict[str, Any]]:
 
 
 def cmd_stop(args: argparse.Namespace) -> int:
-    stop_res = subprocess.run([modal_bin(), "app", "stop", APP_NAME], capture_output=True, text=True)
+    stop_res = subprocess.run([modal_bin(), "app", "stop", "--yes", APP_NAME], capture_output=True, text=True)
     combined = ((stop_res.stdout or "") + "\n" + (stop_res.stderr or "")).strip()
     if stop_res.returncode != 0:
         low = combined.lower()
