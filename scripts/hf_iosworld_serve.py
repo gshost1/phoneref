@@ -156,20 +156,105 @@ def validate_hf_public_url(url: str) -> str:
     return clean
 
 
+AUTH_PROXY_SCRIPT = """import hmac, json, os, sys, urllib.error, urllib.parse, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TOK = os.environ["SERVE_TOKEN"].encode()
+BEARER = b"Bearer " + TOK
+ALLOWED = {("GET", "/v1/models"), ("POST", "/v1/chat/completions")}
+MAX_BYTES = 16 * 1024 * 1024
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def _json(self, code, obj):
+        raw = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _handle(self, method):
+        p = urllib.parse.urlsplit(self.path)
+        if (method, p.path) not in ALLOWED or p.query:
+            return self._json(404, {"error": "not found"})
+        xkey = (self.headers.get("X-Api-Key") or "").strip().encode()
+        auth = (self.headers.get("Authorization") or "").strip().encode()
+        if not (hmac.compare_digest(xkey, TOK) or hmac.compare_digest(auth, BEARER)):
+            return self._json(401, {"error": "unauthorized"})
+        body = None
+        if method == "POST":
+            cl = self.headers.get("Content-Length")
+            if cl is None:
+                return self._json(411, {"error": "content-length required"})
+            try:
+                n = int(cl)
+            except ValueError:
+                return self._json(400, {"error": "invalid content-length"})
+            if n < 0 or n > MAX_BYTES:
+                return self._json(413, {"error": "payload too large"})
+            body = self.rfile.read(n) if n else b""
+        hdrs = {"Authorization": "Bearer " + os.environ["SERVE_TOKEN"]}
+        if body is not None:
+            hdrs["Content-Type"] = "application/json"
+        req = urllib.request.Request("http://127.0.0.1:8001" + p.path, data=body, method=method, headers=hdrs)
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                rb, code, ct = r.read(), r.status, r.headers.get("Content-Type", "application/json")
+        except urllib.error.HTTPError as e:
+            with e:
+                rb, code = e.read(), e.code
+                ct = e.headers.get("Content-Type", "application/json") if e.headers else "application/json"
+        except Exception as e:
+            return self._json(502, {"error": str(e)[:300]})
+        self.send_response(code)
+        self.send_header("Content-Type", ct)
+        self.send_header("Content-Length", str(len(rb)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(rb)
+
+    def do_GET(self):
+        self._handle("GET")
+
+    def do_POST(self):
+        self._handle("POST")
+
+    def log_message(self, fmt, *args):
+        path = urllib.parse.urlsplit(self.path).path
+        status = args[1] if len(args) > 1 else "-"
+        print(f"[auth-proxy] {self.command} {path} -> {status}", file=sys.stderr, flush=True)
+
+
+ThreadingHTTPServer(("0.0.0.0", 8000), H).serve_forever()
+"""
+
+
 def container_script(p: Preset, *, expose_public: bool = False) -> str:
-    """Bash run inside the HF Job. Serves on 0.0.0.0:8000 behind HF's native `--expose` or `--expose-public` edge proxy."""
+    """Bash run inside the HF Job. Serves on 0.0.0.0:8000 behind HF's native `--expose` or `--expose-public` edge proxy.
+
+    HF's `--expose-public` edge proxy strips the `Authorization` header while forwarding `X-Api-Key`, so in public mode
+    the model server binds loopback 127.0.0.1:8001 (--api-key "$SERVE_TOKEN") behind a stdlib auth bridge on 0.0.0.0:8000
+    that validates `X-Api-Key` (or `Authorization: Bearer`) and forwards only `/v1/models` and `/v1/chat/completions`.
+    """
     check_served_name(p.served_name)
     auth_arg = ' --api-key "$SERVE_TOKEN"' if expose_public else ""
     auth_guard = '[ -n "${SERVE_TOKEN:-}" ] || { echo "FATAL missing SERVE_TOKEN"; exit 1; }\n' if expose_public else ""
+    bind_host = "127.0.0.1" if expose_public else "0.0.0.0"
+    bind_port = 8001 if expose_public else 8000
     ready_headers = "{'Authorization': 'Bearer ' + os.environ['SERVE_TOKEN']}" if expose_public else "{}"
     if p.server == "vllm":
-        serve = f"vllm serve {p.repo} --served-model-name {p.served_name} --host 0.0.0.0 --port 8000{auth_arg} {p.args}"
-        ready = "http://127.0.0.1:8000/v1/models"
+        serve = (f"vllm serve {p.repo} --served-model-name {p.served_name} "
+                 f"--host {bind_host} --port {bind_port}{auth_arg} {p.args}")
+        ready = f"http://127.0.0.1:{bind_port}/v1/models"
         fetch = ""
     else:
         serve = (f"$(command -v llama-server || echo /app/llama-server) -m /models/{p.gguf_file} --alias {p.served_name} "
-                 f"--host 0.0.0.0 --port 8000{auth_arg} {p.args}")
-        ready = "http://127.0.0.1:8000/health"
+                 f"--host {bind_host} --port {bind_port}{auth_arg} {p.args}")
+        ready = f"http://127.0.0.1:{bind_port}/health"
         fetch = (
             "mkdir -p /models\n"
             "python3 -m pip install -q --break-system-packages 'huggingface_hub[hf_xet]' >/dev/null 2>&1 "
@@ -177,6 +262,28 @@ def container_script(p: Preset, *, expose_public: bool = False) -> str:
             f"python3 -c \"from huggingface_hub import hf_hub_download as d; print(d('{p.repo}', '{p.gguf_file}', "
             "local_dir='/models'))\" || { echo 'FATAL gguf download failed'; exit 1; }\n"
         )
+    proxy_start = ""
+    keepalive_cond = "kill -0 $SPID 2>/dev/null"
+    if expose_public:
+        proxy_start = (
+            "cat <<'PYAUTH' > /tmp/auth_proxy.py\n"
+            f"{AUTH_PROXY_SCRIPT}"
+            "PYAUTH\n"
+            "python3 /tmp/auth_proxy.py > /tmp/auth_proxy.log 2>&1 &\n"
+            "APID=$!\n"
+            "pcode=0\n"
+            "for i in $(seq 1 30); do\n"
+            "  kill -0 $APID 2>/dev/null || { tail -40 /tmp/auth_proxy.log; echo \"FATAL auth proxy died\"; exit 1; }\n"
+            "  pcode=$(python3 -c \"import os, urllib.request\n"
+            "req = urllib.request.Request('http://127.0.0.1:8000/v1/models', headers={'X-Api-Key': os.environ['SERVE_TOKEN']})\n"
+            "try: print(urllib.request.urlopen(req,timeout=5).status)\n"
+            "except Exception as e: print(getattr(e,'code',0))\" 2>/dev/null)\n"
+            "  [ \"$pcode\" = 200 ] && break\n"
+            "  sleep 1\n"
+            "done\n"
+            "[ \"$pcode\" = 200 ] || { tail -40 /tmp/auth_proxy.log; echo \"FATAL auth proxy not ready\"; exit 1; }\n"
+        )
+        keepalive_cond = "kill -0 $SPID 2>/dev/null && kill -0 $APID 2>/dev/null"
     return f"""set -u
 log() {{ echo "[$(date -u +%H:%M:%S)] $*"; }}
 {auth_guard}{fetch}log "starting {p.server} server for {p.label}"
@@ -193,12 +300,12 @@ except Exception as e: print(getattr(e,'code',0))" 2>/dev/null)
   sleep 5
 done
 [ "$code" = 200 ] || {{ tail -60 /tmp/server.log; echo "FATAL server not ready after 30 min"; exit 1; }}
-log "server ready"; tail -5 /tmp/server.log
+{proxy_start}log "server ready"; tail -5 /tmp/server.log
 echo "SERVER_READY=1"
-while kill -0 $SPID 2>/dev/null; do
+while {keepalive_cond}; do
   sleep 30
 done
-tail -60 /tmp/server.log; echo "FATAL server exited"; exit 1
+tail -60 /tmp/server.log; [ -f /tmp/auth_proxy.log ] && tail -40 /tmp/auth_proxy.log; echo "FATAL server exited"; exit 1
 """
 
 
@@ -443,6 +550,7 @@ def cmd_relay(args: argparse.Namespace) -> int:
 def http(url: str, token: str, body: dict[str, Any] | None = None, timeout: float = 120) -> tuple[int, Any]:
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, headers={"Authorization": f"Bearer {token}",
+                                                          "X-Api-Key": token,
                                                           "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:

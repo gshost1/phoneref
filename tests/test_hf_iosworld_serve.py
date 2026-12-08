@@ -68,8 +68,12 @@ class PresetTests(unittest.TestCase):
         self.assertFalse(any(a.startswith("SERVE_TOKEN=") for a in cmd))
         script = cmd[-1]
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+        compile(m.AUTH_PROXY_SCRIPT, "auth_proxy.py", "exec")
+        self.assertIn("--host 127.0.0.1 --port 8001", script)
         self.assertIn('--api-key "$SERVE_TOKEN"', script)
         self.assertIn("headers={'Authorization': 'Bearer ' + os.environ['SERVE_TOKEN']}", script)
+        self.assertIn("headers={'X-Api-Key': os.environ['SERVE_TOKEN']}", script)
+        self.assertIn("python3 /tmp/auth_proxy.py", script)
         self.assertNotIn("cloudflared", script.lower())
         self.assertEqual(
             m.validate_hf_public_url("https://6b17815bd4e4160c7620174f--8000.hf.jobs/v1/"),
