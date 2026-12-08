@@ -69,6 +69,7 @@ class PresetTests(unittest.TestCase):
         script = cmd[-1]
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
         self.assertIn('--api-key "$SERVE_TOKEN"', script)
+        self.assertIn("headers={'Authorization': 'Bearer ' + os.environ['SERVE_TOKEN']}", script)
         self.assertNotIn("cloudflared", script.lower())
         self.assertEqual(
             m.validate_hf_public_url("https://6b17815bd4e4160c7620174f--8000.hf.jobs/v1/"),

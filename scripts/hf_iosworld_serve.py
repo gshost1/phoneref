@@ -161,7 +161,7 @@ def container_script(p: Preset, *, expose_public: bool = False) -> str:
     check_served_name(p.served_name)
     auth_arg = ' --api-key "$SERVE_TOKEN"' if expose_public else ""
     auth_guard = '[ -n "${SERVE_TOKEN:-}" ] || { echo "FATAL missing SERVE_TOKEN"; exit 1; }\n' if expose_public else ""
-    ready_headers = '{"Authorization": "Bearer " + os.environ["SERVE_TOKEN"]}' if expose_public else "{}"
+    ready_headers = "{'Authorization': 'Bearer ' + os.environ['SERVE_TOKEN']}" if expose_public else "{}"
     if p.server == "vllm":
         serve = f"vllm serve {p.repo} --served-model-name {p.served_name} --host 0.0.0.0 --port 8000{auth_arg} {p.args}"
         ready = "http://127.0.0.1:8000/v1/models"
