@@ -90,6 +90,15 @@ Landed on main: #36–#49; this pass adds the numbers; numbers in `runs/benchmar
 - [ ] Wire `iphone_do` MCP server with **Grok Bot** (recommended; OpenClaw only if Grok can't auth) and record live end-to-end demo
 - [ ] Export quantized host-side GGUF (`2.6bpw` / `Q4_K_M`) and verify local speed + accuracy retention
 
+## Step 3 (Dec 7–8): 6-model iOSWorld sweeps (laptop, `feat/iosworld-6model-eval`)
+- [x] Public eval repo: shard timeout 90 -> 240 min (gshost1/phoneref-iosworld-eval#11, merged)
+- [x] $0 2-task mock smoke (`clock-001,notes-001`, run 47981023722): green, both exit 0, `after-task` reseed ok in 16.9 s
+- [x] Launcher `scripts/hf_iosworld_serve.py` (HF Job + quick tunnel + ephemeral token; 32k context/seq since the adapter resends full history; llama.cpp `--kv-unified`)
+- [x] George OK'd ~$13.40 HF GPU (range $10.50–$17.80, 3h cap per job)
+- [ ] **BLOCKED (Dec 8 ~04:40 UTC): HF account `cioran123` locked out for a Terms of Service violation** ~30 min into sweep #1 (`inkling-base`, job `6b17815bd4e4160c7620174f`, rtx-pro-6000). Every API call returns 403 (whoami, jobs inspect/logs). Likely cause, unconfirmed: the Cloudflare quick tunnel run inside the HF Job (HF's own `--expose` is the sanctioned way to reach a job). CI run 47984355207 cancelled, repo secrets cleared. All `cioran123/*` private model repos are unreachable until HF restores the account. Pre-dispatch check had passed (structured tool_calls x3)
+- [ ] Sweeps: inkling-base, inkling-v2-nvfp4, qwen35-4b-base, qwen35-4b-sft-bf16, inkling-v2-iq4-xs-gguf (tool_calls gate), qwen35-4b-sft-iq4-xs-gguf
+- [ ] Download 5 shard artifacts/model, verify 133/133 + PNGs; OpenAI judge cost estimate -> George; `runs/iosworld-results-2026-12-07.md`; clear repo secrets
+
 ## Day 8–13: Reproducibility Audit & Submission (Dec 8–13, 2:59 PM PT)
 - [ ] Clean-room test of one-command Linux eval runner (3 seeds + `--fresh-seed`) and fixed-seed Halo recipe
 - [ ] Publish LoRA adapter + quantized GGUF + **Model Card** on Hugging Face
