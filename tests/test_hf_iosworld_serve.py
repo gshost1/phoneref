@@ -55,6 +55,34 @@ class PresetTests(unittest.TestCase):
         self.assertNotIn("SERVE_TOKEN", cmd)
         self.assertFalse(any(a.startswith("HF_TOKEN=") for a in cmd))
 
+    def test_expose_public_uses_serve_token_and_repo_owner_override(self):
+        p = m.preset("inkling-v2-nvfp4", repo_owner="Sberm")
+        self.assertEqual(p.repo, "Sberm/phoneref-inkling-2-mini-v2-nvfp4")
+        pub = m.preset("inkling-base", repo_owner="Sberm")
+        self.assertEqual(pub.repo, "thinkingmachines/Inkling-2-Mini")
+        cmd = m.job_command(p, "3h", expose_public=True)
+        self.assertIn("--expose-public", cmd)
+        self.assertEqual(cmd[cmd.index("--expose-public") + 1], "8000")
+        self.assertNotIn("--expose", cmd)
+        self.assertIn("SERVE_TOKEN", cmd)
+        self.assertFalse(any(a.startswith("SERVE_TOKEN=") for a in cmd))
+        script = cmd[-1]
+        subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+        self.assertIn('--api-key "$SERVE_TOKEN"', script)
+        self.assertNotIn("cloudflared", script.lower())
+        self.assertEqual(
+            m.validate_hf_public_url("https://6b17815bd4e4160c7620174f--8000.hf.jobs/v1/"),
+            "https://6b17815bd4e4160c7620174f--8000.hf.jobs/v1",
+        )
+        for bad in (
+            "https://foo-bar.trycloudflare.com/v1",
+            "https://hf.jobs/v1",
+            "https://6b17815bd4e4160c7620174f--8000.hf.jobs/evil",
+            "http://6b17815bd4e4160c7620174f--8000.hf.jobs/v1",
+        ):
+            with self.assertRaises(SystemExit, msg=f"should reject {bad}"):
+                m.validate_hf_public_url(bad)
+
     def test_validate_public_relay_url(self):
         self.assertEqual(m.validate_public_relay_url("https://eval.etiage.dev/v1/"), "https://eval.etiage.dev/v1")
         for bad in (

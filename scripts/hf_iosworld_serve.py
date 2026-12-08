@@ -40,7 +40,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Sequence
@@ -143,16 +143,32 @@ def validate_public_relay_url(url: str) -> str:
     return clean
 
 
-def container_script(p: Preset) -> str:
-    """Bash run inside the HF Job. Serves on 0.0.0.0:8000 behind HF's private `--expose 8000` edge proxy."""
+def validate_hf_public_url(url: str) -> str:
+    clean = url.strip().rstrip("/")
+    parsed = urllib.parse.urlparse(clean)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host or not host.endswith(".hf.jobs") or host == "hf.jobs":
+        raise SystemExit(f"expected https://*.hf.jobs/v1 URL for --expose-public job, got {url!r}")
+    if parsed.query or parsed.fragment or parsed.username or parsed.password or parsed.port is not None:
+        raise SystemExit(f"unexpected query/fragment/auth/port in HF public URL {url!r}")
+    if parsed.path != "/v1":
+        raise SystemExit(f"expected /v1 path in HF public URL {url!r}")
+    return clean
+
+
+def container_script(p: Preset, *, expose_public: bool = False) -> str:
+    """Bash run inside the HF Job. Serves on 0.0.0.0:8000 behind HF's native `--expose` or `--expose-public` edge proxy."""
     check_served_name(p.served_name)
+    auth_arg = ' --api-key "$SERVE_TOKEN"' if expose_public else ""
+    auth_guard = '[ -n "${SERVE_TOKEN:-}" ] || { echo "FATAL missing SERVE_TOKEN"; exit 1; }\n' if expose_public else ""
+    ready_headers = '{"Authorization": "Bearer " + os.environ["SERVE_TOKEN"]}' if expose_public else "{}"
     if p.server == "vllm":
-        serve = f"vllm serve {p.repo} --served-model-name {p.served_name} --host 0.0.0.0 --port 8000 {p.args}"
+        serve = f"vllm serve {p.repo} --served-model-name {p.served_name} --host 0.0.0.0 --port 8000{auth_arg} {p.args}"
         ready = "http://127.0.0.1:8000/v1/models"
         fetch = ""
     else:
         serve = (f"$(command -v llama-server || echo /app/llama-server) -m /models/{p.gguf_file} --alias {p.served_name} "
-                 f"--host 0.0.0.0 --port 8000 {p.args}")
+                 f"--host 0.0.0.0 --port 8000{auth_arg} {p.args}")
         ready = "http://127.0.0.1:8000/health"
         fetch = (
             "mkdir -p /models\n"
@@ -163,14 +179,15 @@ def container_script(p: Preset) -> str:
         )
     return f"""set -u
 log() {{ echo "[$(date -u +%H:%M:%S)] $*"; }}
-{fetch}log "starting {p.server} server for {p.label}"
+{auth_guard}{fetch}log "starting {p.server} server for {p.label}"
 {serve} > /tmp/server.log 2>&1 &
 SPID=$!
 code=0
 for i in $(seq 1 360); do
   kill -0 $SPID 2>/dev/null || {{ tail -60 /tmp/server.log; echo "FATAL server died"; exit 1; }}
-  code=$(python3 -c "import urllib.request
-try: print(urllib.request.urlopen('{ready}',timeout=5).status)
+  code=$(python3 -c "import os, urllib.request
+req = urllib.request.Request('{ready}', headers={ready_headers})
+try: print(urllib.request.urlopen(req,timeout=5).status)
 except Exception as e: print(getattr(e,'code',0))" 2>/dev/null)
   [ "$code" = 200 ] && break
   sleep 5
@@ -185,10 +202,12 @@ tail -60 /tmp/server.log; echo "FATAL server exited"; exit 1
 """
 
 
-def job_command(p: Preset, timeout: str) -> list[str]:
-    return [*HF, "jobs", "run", "--detach", "--expose", "8000", "--flavor", p.flavor, "--timeout", timeout,
-            "--name", f"iosworld-{p.label}", "-s", "HF_TOKEN",
-            p.image, "bash", "-c", container_script(p)]
+def job_command(p: Preset, timeout: str, *, expose_public: bool = False) -> list[str]:
+    expose_flag = "--expose-public" if expose_public else "--expose"
+    secrets_args = ["-s", "HF_TOKEN", "-s", "SERVE_TOKEN"] if expose_public else ["-s", "HF_TOKEN"]
+    return [*HF, "jobs", "run", "--detach", expose_flag, "8000", "--flavor", p.flavor, "--timeout", timeout,
+            "--name", f"iosworld-{p.label}", *secrets_args,
+            p.image, "bash", "-c", container_script(p, expose_public=expose_public)]
 
 
 # ------------------------------------------------------------------ local state & tokens
@@ -214,10 +233,14 @@ def save_state(args: argparse.Namespace, label: str, st: dict[str, Any]) -> None
     write_private(state_dir(args) / f"{label}.json", json.dumps(st, indent=2))
 
 
-def preset(label: str) -> Preset:
+def preset(label: str, repo_owner: str = "") -> Preset:
     if label not in PRESETS:
         raise SystemExit(f"unknown model {label!r}; one of: {', '.join(PRESETS)}")
-    return PRESETS[label]
+    p = PRESETS[label]
+    owner = repo_owner.strip()
+    if owner and p.repo.startswith("cioran123/"):
+        p = replace(p, repo=f"{owner}/{p.repo.split('/', 1)[1]}")
+    return p
 
 
 def resolve_hf_token() -> str:
@@ -333,13 +356,14 @@ def cmd_presets(args: argparse.Namespace) -> int:
 
 
 def cmd_launch(args: argparse.Namespace) -> int:
-    p = preset(args.model)
-    cmd = job_command(p, args.timeout)
+    p = preset(args.model, getattr(args, "repo_owner", ""))
+    expose_public = bool(getattr(args, "expose_public", False))
+    cmd = job_command(p, args.timeout, expose_public=expose_public)
     cost = max_cost_usd(p.flavor, args.timeout)
     if args.dry_run:
         print(" ".join(cmd[:cmd.index("-c") + 1]) + " <container script below>")
         print(cmd[-1])
-        print(f"# worst-case ${cost:.2f} ({p.flavor} x {args.timeout}); dry-run, nothing submitted", file=sys.stderr)
+        print(f"# repo={p.repo} expose_public={expose_public} worst-case ${cost:.2f} ({p.flavor} x {args.timeout}); dry-run, nothing submitted", file=sys.stderr)
         return 0
     if cost > args.max_usd:
         raise SystemExit(f"worst-case ${cost:.2f} exceeds --max-usd {args.max_usd}")
@@ -347,23 +371,27 @@ def cmd_launch(args: argparse.Namespace) -> int:
     if st.get("job_id") and not st.get("cancelled"):
         raise SystemExit(f"{p.label} already has job {st['job_id']}; cancel it first")
     hf_tok = resolve_hf_token()
+    token = secrets.token_hex(24)  # ephemeral bearer token for GitHub Actions (relay or --expose-public --api-key)
     env = dict(os.environ, HF_TOKEN=hf_tok)
+    if expose_public:
+        env["SERVE_TOKEN"] = token
     out = subprocess.run(cmd, env=env, capture_output=True, text=True)
-    sys.stderr.write(redact(out.stderr, hf_tok))
+    sys.stderr.write(redact(out.stderr, hf_tok, token))
     m = re.search(r"\b([0-9a-f]{24})\b", out.stdout)
     if out.returncode != 0 or not m:
-        print(redact(out.stdout, hf_tok))
+        print(redact(out.stdout, hf_tok, token))
         raise SystemExit("hf jobs run failed")
     job_id = m.group(1)
-    token = secrets.token_hex(24)  # local ephemeral bearer token for `relay` / GitHub Actions only
     save_state(args, p.label, {
         "job_id": job_id,
+        "repo": p.repo,
         "hf_base_url": hf_expose_url(job_id),
+        "expose_public": expose_public,
         "token": token,
         "launched": time.time(),
         "flavor": p.flavor,
     })
-    print(f"launched {p.label}: job {job_id} ({p.flavor}, timeout {args.timeout}, worst-case ${cost:.2f})")
+    print(f"launched {p.label} ({p.repo}): job {job_id} ({p.flavor}, expose_public={expose_public}, timeout {args.timeout}, worst-case ${cost:.2f})")
     print(f"hf_base_url: {hf_expose_url(job_id)}")
     return 0
 
@@ -461,10 +489,15 @@ def evaluate_check(payload: Any) -> tuple[bool, str]:
 def cmd_check(args: argparse.Namespace) -> int:
     p = preset(args.model)
     st = load_state(args, p.label)
+    expose_public = bool(st.get("expose_public"))
     if args.direct:
         base = st.get("hf_base_url") or hf_expose_url(st["job_id"])
-        token = resolve_hf_token()
-        allowed_reject = {401, 403}
+        token = st["token"] if expose_public else resolve_hf_token()
+        allowed_reject = {401} if expose_public else {401, 403}
+    elif expose_public:
+        base = validate_hf_public_url(args.base_url or st.get("hf_base_url") or hf_expose_url(st["job_id"]))
+        token = st["token"]
+        allowed_reject = {401}
     else:
         base = (args.base_url or st.get("relay_url") or "").strip().rstrip("/")
         if not base:
@@ -476,8 +509,12 @@ def cmd_check(args: argparse.Namespace) -> int:
     print(f"/v1/models -> {code} {ids}")
     if code != 200 or p.served_name not in ids:
         return 1
-    code_noauth, _ = http(f"{base}/models", "wrong-token", timeout=30)
-    print(f"/v1/models with a wrong token -> {code_noauth} (must be in {sorted(allowed_reject)})")
+    if expose_public:
+        code_noauth, _ = http(f"{base}/chat/completions", "wrong-token", check_request(p), timeout=30)
+        print(f"/v1/chat/completions with a wrong token -> {code_noauth} (must be in {sorted(allowed_reject)})")
+    else:
+        code_noauth, _ = http(f"{base}/models", "wrong-token", timeout=30)
+        print(f"/v1/models with a wrong token -> {code_noauth} (must be in {sorted(allowed_reject)})")
     if code_noauth not in allowed_reject:
         return 1
     ok_all = True
@@ -498,12 +535,15 @@ def gh_secret(name: str, value: str) -> None:
 def cmd_secrets(args: argparse.Namespace) -> int:
     p = preset(args.model)
     st = load_state(args, p.label)
-    relay_url = validate_public_relay_url(args.base_url or st.get("relay_url", ""))
-    st["relay_url"] = relay_url
-    save_state(args, p.label, st)
-    gh_secret("IOSWORLD_BASE_URL", relay_url)
+    if st.get("expose_public") and not args.base_url:
+        target_url = validate_hf_public_url(st.get("hf_base_url") or hf_expose_url(st["job_id"]))
+    else:
+        target_url = validate_public_relay_url(args.base_url or st.get("relay_url", ""))
+        st["relay_url"] = target_url
+        save_state(args, p.label, st)
+    gh_secret("IOSWORLD_BASE_URL", target_url)
     gh_secret("IOSWORLD_API_KEY", st["token"])
-    print(f"set IOSWORLD_BASE_URL ({relay_url}) and ephemeral IOSWORLD_API_KEY on {EVAL_REPO} for {args.model}")
+    print(f"set IOSWORLD_BASE_URL ({target_url}) and ephemeral IOSWORLD_API_KEY on {EVAL_REPO} for {args.model}")
     return 0
 
 
@@ -551,7 +591,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("presets"); s.add_argument("--timeout", default=DEFAULT_TIMEOUT); s.set_defaults(fn=cmd_presets)
     s = sub.add_parser("launch"); s.add_argument("model"); s.add_argument("--timeout", default=DEFAULT_TIMEOUT)
-    s.add_argument("--max-usd", type=float, default=9.0); s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--max-usd", type=float, default=9.0); s.add_argument("--repo-owner", default="")
+    s.add_argument("--expose-public", action="store_true"); s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_launch)
     s = sub.add_parser("url"); s.add_argument("model"); s.add_argument("--wait", type=int, default=2400); s.set_defaults(fn=cmd_url)
     s = sub.add_parser("relay"); s.add_argument("model"); s.add_argument("--host", default="127.0.0.1")
