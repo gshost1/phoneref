@@ -13,3 +13,16 @@ Laptop (keysrs-server), branch `feat/iosworld-6model-eval`. HF Jobs on `Sberm` (
   `cinephile-001,cloudsheets-003,lockedin-004,quickbite-001,stayfinder-001,weather-004,multi-003,multi-009,multi-010,multi-014,multi-019,multi-032,multi-035,multi-039,multi-053,multi-071,multi-074,multi-077,multi-083,multi-088,multi-092,multi-093,mem-002,mem-005,mem-013,mem-015,mem-020,mem-025,mem-030,mem-035,mem-041,mem-046,mem-047,mem-049,mem-051`
 - qwen35-4b-base CI: shards 0/1 started tasks 19:10–19:11 UTC; shards 2/3/4 still bootstrapping/WDA at 19:15.
 - 19:30 UTC spot-check (20 min after first task): all 5 shards in "Run this shard's tasks"; `hf jobs stats` L4 utilization sampling 100/0/0/0/100 % (VRAM 20.0/22.6 GB) → authenticated requests reaching vLLM. (Request-level logs go to files inside the container, not `hf jobs logs`; no SSH on this job, so GPU utilization is the proxy.)
+
+## Sweep 2/4 `qwen35-4b-base` — DONE (CI green)
+- CI run `48137213136`: all 5 shards `success`; shards 19:02 → 22:08 / 22:20 / 22:35 / 22:29 / 22:35 UTC (≈3h06–3h33 per shard incl. ~10 min bootstrap).
+- HF job `6b18532a6c85904311522b3e` (Sberm, l4x1): cancelled 22:36 UTC after **3.64 h ≈ $2.91**; `hf jobs ps` → "No running jobs".
+- Download note: `gh run download` stages each zip in `$TMPDIR` (default `/tmp`, 1.6 GB quota left) → "disk quota exceeded" on a 1.98 GB artifact; re-downloaded per-artifact with `TMPDIR=runs/iosworld-artifacts/.ghtmp`. Artifacts 1.80–2.54 GB each (10.9 GB total).
+
+## Sweep 3/4 `inkling-v2-nvfp4` — launched
+- HF job `6b188671126924c4c851b25f` (Sberm/phoneref-inkling-2-mini-v2-nvfp4, rtx-pro-6000 $2.75/h, 4h timeout, worst case $11.00), launched 22:36 UTC (0 jobs running before launch); SERVER_READY by 22:42.
+- Gate 22:43 UTC: `/v1/models` 200 `['phoneref-inkling']`; wrong-token chat → 401; chat 3/3 PASS `open_app {"app": "Clock"}` (13.2 s / 2.9 s / 0.6 s).
+- Secrets set (URL + ephemeral key), dispatched CI run `48179393506` at 22:43 UTC.
+- **Verified (qwen35-4b-base):** 133/133 tasks, **133 trajectories**, 3,557 steps (mean 26.7), **12,817 PNGs** (`tar -tzf`, tarballs kept compressed, 10.9 GB), 0 harness wall-timeouts (vs 8 for inkling-base), 0 shards aborted. Per-shard task_run 2h53–3h15. Median task 429 s.
+  - Exit codes: 0 → 55 (48 hit the 35-step cap), 1 → 78 = iOSWorld's own 420 s per-task budget ("exceeded 420s timeout"); partial trajectories saved (PR #12).
+  - `source_latency.json` (WDA page source, 5 shards): ok 807/658/725/669/698, failed 4/6/6/10/6, client timeouts 0/3/2/0/0, p50 2.5–3.3 s, p90 7.1–11.3 s, total source time 48–59 min per shard, 27–31 Appium sessions per shard.
