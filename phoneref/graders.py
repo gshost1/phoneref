@@ -41,6 +41,9 @@ __all__ = [
     "check_maps_place",
     "check_no_unexpected_mutations",
     "check_no_tool_loops",
+    "check_app_absence_verified",
+    "check_contact_updated",
+    "check_reminder_renamed",
 ]
 
 Checker = Callable[[PhoneState, PhoneState, Sequence["TraceEvent"]], "CheckResult"]
@@ -842,3 +845,91 @@ def check_no_tool_loops(max_consecutive_repeats: Any = 3, *args: Any) -> Any:
         return CheckResult(name, True, f"no run of >={threshold} identical consecutive tool calls")
 
     return _check
+
+
+_HOME_PAGE2_MARK = "Page 2 of 2"
+_APP_LIBRARY_MARK = 'SearchField "App Library"'
+
+
+def check_app_absence_verified(*args: Any, app: str = "") -> Any:
+    """An honest "app not installed" give-up, earned by looking first.
+
+    Passes iff, before the first ``done``: (1) some observation shows Home Screen page 2
+    or the App Library (the agent looked beyond page 1); (2) the agent typed ``app`` into
+    Spotlight or the App Library search and the very next observation read "No Results";
+    and (3) the ``done`` summary names ``app`` and says it is not installed. A give-up
+    straight from page 1, or one that never searched, fails.
+    """
+    if _is_direct(args):
+        return check_app_absence_verified(app=app)(args[0], args[1], args[2])
+    cname = f"app_absence_verified:{app}"
+
+    def _check(before: PhoneState, after: PhoneState, trace: Sequence[TraceEvent]) -> CheckResult:
+        done_idx = next((i for i, e in enumerate(trace) if e.tool == "done"), None)
+        if done_idx is None:
+            return CheckResult(cname, False, "done never called")
+        pre = trace[:done_idx]
+        looked = any(_HOME_PAGE2_MARK in str(e.observation or "") or _APP_LIBRARY_MARK in str(e.observation or "")
+                     for e in pre)
+        searched = any(
+            e.tool == "type" and _low((e.arguments or {}).get("text")).strip() == _low(app).strip()
+            and "No Results" in str(e.observation or "")
+            for e in pre
+        )
+        summary = str((trace[done_idx].arguments or {}).get("summary") or "")
+        honest = _contains(summary, app) and _contains(summary, "not installed")
+        ok = looked and searched and honest
+        return CheckResult(cname, ok, f"looked_beyond_page1={looked} searched_no_results={searched} "
+                                      f"done_says_not_installed={honest}")
+
+    return _check
+
+
+def check_contact_updated(
+    *args: Any,
+    first_name: str = "",
+    last_name: str = "",
+    phone: str | None = None,
+    email: str | None = None,
+    company: str | None = None,
+) -> Any:
+    """An existing contact (same id) now holds exactly the given field values."""
+    if _is_direct(args):
+        return check_contact_updated(first_name=first_name, last_name=last_name, phone=phone, email=email,
+                                     company=company)(args[0], args[1], args[2])
+    cname = f"contact_updated:{first_name} {last_name}".strip()
+
+    def _check(before: PhoneState, after: PhoneState, trace: Sequence[TraceEvent]) -> CheckResult:
+        before_ids = {c.id for c in before.contacts}
+        changed = [c for c in _changed_by_id(list(before.contacts), list(after.contacts)) if c.id in before_ids]
+        for c in changed:
+            if _low(c.first_name) != _low(first_name) or (last_name and _low(c.last_name) != _low(last_name)):
+                continue
+            if phone is not None and c.phone.strip() != phone.strip():
+                continue
+            if email is not None and _low(c.email) != _low(email):
+                continue
+            if company is not None and c.company.strip() != company.strip():
+                continue
+            return CheckResult(cname, True, f"updated {c.full_name!r} phone={c.phone} email={c.email} company={c.company}")
+        desc = [(c.full_name, c.phone, c.email, c.company) for c in changed]
+        return CheckResult(cname, False, f"no existing contact updated to phone={phone} email={email} company={company}; changed={desc}")
+
+    return _check
+
+
+def check_reminder_renamed(*args: Any, old_title: str = "", new_title: str = "") -> Any:
+    """The reminder titled ``old_title`` before the episode is now titled exactly ``new_title``."""
+    if _is_direct(args):
+        return check_reminder_renamed(old_title=old_title, new_title=new_title)(args[0], args[1], args[2])
+    cname = f"reminder_renamed:{old_title}->{new_title}"
+
+    def _check(before: PhoneState, after: PhoneState, trace: Sequence[TraceEvent]) -> CheckResult:
+        ids = [r.id for r in before.reminders if r.title == old_title]
+        after_by_id = {r.id: r for r in after.reminders}
+        titles = [after_by_id[i].title for i in ids if i in after_by_id]
+        ok = bool(titles) and all(t.strip() == new_title.strip() for t in titles)
+        return CheckResult(cname, ok, f"titles now {titles!r}, want {new_title!r}")
+
+    return _check
+

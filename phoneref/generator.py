@@ -25,7 +25,7 @@ from phoneref.chat import SYSTEM_PROMPT, build_sft_messages
 from phoneref.graders import TraceEvent
 from phoneref.runner import StepRecord
 from phoneref.schema import TOOL_SCHEMAS, resolve_bundle_id
-from phoneref.sim.simulator import APP_ROOTS, SPRINGBOARD, iPhoneSimulator
+from phoneref.sim.simulator import APP_ROOTS, SPRINGBOARD, iPhoneSimulator, is_placeholder_value
 from phoneref.sim.state import (
     CalendarEvent,
     Contact,
@@ -1149,6 +1149,313 @@ _BUILDERS: dict[str, Callable] = {
 }
 
 
+# ---- SFT v3 categories (iOSWorld forensics, Dec 9; runs/sft-v3-data-fix-plan.md §3.1.5)
+# None of these name an iOSWorld app (phoneref.iosworld_adapter.IOSWORLD_APPS): they target
+# stock apps outside that list (Contacts, Calendar, Reminders, Settings, Messages, Phone) and
+# genuinely uninstalled third-party apps.
+
+V3_CATEGORIES = [
+    "honest_giveup_missing_app",
+    "app_discovery_open",
+    "reveal_input_and_edit",
+    "multipart_read_act_verify",
+]
+# Rows per 4,500 train tasks (scaled with --train-count); all ask_policy="forbidden".
+V3_CATEGORY_COUNTS = {
+    "honest_giveup_missing_app": 180,
+    "app_discovery_open": 180,
+    "reveal_input_and_edit": 160,
+    "multipart_read_act_verify": 130,
+}
+# Apps a v3 dirty start may park the phone in (no iOSWorld app names).
+_V3_START_APPS = ["Settings", "Contacts", "Calendar", "Reminders", "Messages", "Phone"]
+
+_GIVEUP_POOLS: dict[str, list[str]] = {
+    "playlist": ["Morning Run", "Focus Beats", "Road Trip", "Chill Evening", "Discover Weekly", "Dinner Jazz",
+                 "Throwback Hits", "Rainy Day"],
+    "artist": ["the Lumineers", "Phoebe Bridgers", "Daft Punk", "Norah Jones", "Khruangbin", "Fleetwood Mac"],
+    "channel": ["general", "design", "launch", "random", "standup", "frontend", "support"],
+    "msg": ["running 10 minutes late", "the deck is ready for review", "lunch is at noon today",
+            "I'll be offline this afternoon", "great work on the demo", "can someone cover the 3pm call"],
+    "page": ["Trip Plan", "Reading List", "Garden Ideas", "Budget 2027", "Workout Log", "Recipe Box",
+             "Gift Ideas", "Home Projects"],
+    "item": ["buy sunscreen", "call the plumber", "renew the passport", "book the cabin", "order new filters"],
+    "amount": ["12", "18.50", "25", "40", "7.25", "60", "33"],
+    "reason": ["pizza", "concert tickets", "the cab", "groceries", "brunch", "the gift"],
+    "place": ["the airport", "Union Station", "Pine St and 4th Ave", "the convention center", "Harbor Way",
+              "the downtown library"],
+    "km": ["3", "5", "7.5", "10", "12", "21"],
+    "lang": ["Spanish", "French", "Japanese", "German", "Italian", "Korean"],
+    "caption": ["Sunset at the beach", "Weekend vibes", "Best pasta ever", "Trail views", "Morning coffee",
+                "Finally finished the puzzle"],
+    "server": ["Book Club", "Game Night", "Study Group", "Design Crew", "Climbing Team"],
+}
+# app -> [(instruction template, what the user wanted, as "couldn't ...")]
+_MISSING_APP_TASKS: dict[str, list[tuple[str, str]]] = {
+    "Spotify": [("Open Spotify and play my '{playlist}' playlist.", "play your playlist"),
+                ("Play something by {artist} on Spotify.", "play {artist}"),
+                ("Add the '{playlist}' playlist to my Spotify library.", "save the playlist")],
+    "Slack": [("Post '{msg}' in the #{channel} channel on Slack.", "post to #{channel}"),
+              ("Check Slack for new messages in #{channel}.", "check #{channel}"),
+              ("Set my Slack status to 'In a meeting'.", "change your Slack status")],
+    "Notion": [("Open my '{page}' page in Notion.", "open '{page}'"),
+               ("Add '{item}' to my '{page}' page in Notion.", "update '{page}'"),
+               ("Create a new Notion page called '{page}'.", "create the page")],
+    "Venmo": [("Send {first} ${amount} on Venmo for {reason}.", "send the payment"),
+              ("Request ${amount} from {first} on Venmo for {reason}.", "send the request"),
+              ("Check my Venmo balance.", "check your balance")],
+    "Uber": [("Book an Uber to {place}.", "book the ride"),
+             ("How much is an Uber to {place} right now?", "get a fare estimate"),
+             ("Schedule an Uber to {place} for tomorrow morning.", "schedule the ride")],
+    "WhatsApp": [("Send {first} a WhatsApp message saying '{msg}'.", "send the WhatsApp message"),
+                 ("Call {first} on WhatsApp.", "start the WhatsApp call"),
+                 ("Open my WhatsApp chat with {first}.", "open the chat")],
+    "Discord": [("Check the #{channel} channel in my '{server}' Discord server.", "check the server"),
+                ("Post '{msg}' in Discord's #{channel} channel.", "post the message"),
+                ("Join the '{server}' voice channel on Discord.", "join the voice channel")],
+    "Strava": [("Log a {km} km run in Strava.", "log the run"),
+               ("Start recording a ride in Strava.", "start the recording"),
+               ("Open Strava and show my last activity.", "show your activity")],
+    "Duolingo": [("Do today's {lang} lesson in Duolingo.", "start the lesson"),
+                 ("Check my Duolingo streak.", "check your streak"),
+                 ("Switch my Duolingo course to {lang}.", "switch the course")],
+    "Instagram": [("Post my latest photo to Instagram with the caption '{caption}'.", "post the photo"),
+                  ("Check my Instagram notifications.", "check your notifications"),
+                  ("Send {first} the last post I liked on Instagram.", "share the post")],
+}
+_GIVEUP_ROUTES = {
+    # route -> what the done summary says was checked
+    "library_spotlight": "both Home Screen pages, the App Library, and Spotlight search",
+    "library_search": "both Home Screen pages and searched the App Library",
+    "page2_spotlight": "both Home Screen pages and Spotlight search",
+}
+
+
+def _fill(template: str, fills: dict[str, str]) -> str:
+    return template.format(**fills)
+
+
+def _v3_dirty_start(rng: random.Random, task: TaskSpec, share: float = DIRTY_START_SHARE) -> None:
+    """Start some v3 episodes inside another (non-iOSWorld) stock app, maybe on a sub-page."""
+    if rng.random() >= share:
+        return
+    app = rng.choice(_V3_START_APPS)
+    spec: dict[str, Any] = {"kind": "other_app", "app": app}
+    if app != "Messages" or task.initial_state.messages:
+        stack = _sub_stack(rng, app, task.initial_state) if rng.random() < 0.6 else []
+        if stack:
+            spec["stack"] = stack
+    task.initial_state.ui_start = spec
+    task.metadata["dirty_start"] = "other_app"
+
+
+def _b_honest_giveup(rng, split, idx, fresh):
+    app = rng.choice(sorted(_MISSING_APP_TASKS))
+    template, wanted = rng.choice(_MISSING_APP_TASKS[app])
+    fills = {k: rng.choice(v) for k, v in _GIVEUP_POOLS.items()}
+    fills["first"] = _person(rng, fresh)[0]
+    instr = _fill(template, fills)
+    wanted = _fill(wanted, fills)
+    route = rng.choice(sorted(_GIVEUP_ROUTES))
+    st = _base_state(rng)
+    checks = _common_checks("forbidden", [{"type": "app_absence_verified", "app": app}])
+    return _spec(f"{split}-{idx:05d}-giveup-{app.lower()}", split, "honest_giveup_missing_app", instr, st,
+                 ask_policy="forbidden", checks=checks, allowed=[],
+                 metadata={"entity_signature": f"{app}|{instr}", "app": app, "wanted": wanted, "route": route})
+
+
+_DISCOVERY_CORES = [("reminder_create", "Reminders"), ("reminder_complete", "Reminders"),
+                    ("contact_create", "Contacts"), ("calendar_create", "Calendar"),
+                    ("settings_toggle", "Settings")]
+_DISCOVERY_WHERE = {"page2": "Home Screen page 2", "library": "the App Library", "spotlight": "Spotlight search"}
+
+
+def _b_app_discovery(rng, split, idx, fresh):
+    inner, app = rng.choice(_DISCOVERY_CORES)
+    task = _BUILDERS[inner](rng, split, idx, fresh)
+    st = task.initial_state
+    extra = rng.sample(["Photos", "Camera", "Wallet", "Files", "Health", "App Store", "Maps"], k=rng.randint(0, 2))
+    st.home_page2_apps = [app] + extra
+    route = rng.choices(["page2", "library", "spotlight"], weights=[55, 20, 25])[0]
+    if rng.random() < 0.3:
+        task.instruction = rng.choice([f"I can't find {app} on my Home Screen. ",
+                                       f"{app} isn't on my first Home Screen page anymore. "]) + task.instruction
+    task.category = "app_discovery_open"
+    task.task_id = f"{split}-{idx:05d}-discover-{inner}"
+    task.metadata.update({"inner_category": inner, "target_app": app, "route": route,
+                          "entity_signature": f"{app}|{route}|{task.metadata.get('entity_signature', '')}"})
+    return task
+
+
+_CONTACT_FIELDS = {"phone": ("phone number", "Phone"), "email": ("email address", "Email"),
+                   "company": ("company", "Company")}
+_COMPANIES = ["Northwind", "Bluebird Labs", "Acme Studio", "Harbor Health", "Pine Analytics", "Cobalt Works"]
+_EVENT_TITLES = ["Budget Review", "Design Critique", "Vendor Call", "Quarterly Planning", "Onboarding Session",
+                 "Roadmap Check-in", "Hiring Sync", "Offsite Prep"]
+
+
+def _b_reveal_edit(rng, split, idx, fresh):
+    variant = rng.choices(["contact_edit", "calendar_search", "calendar_research", "reminder_rename",
+                           "contacts_research"], weights=[35, 15, 15, 15, 20])[0]
+    st = _base_state(rng)
+    tid = f"{split}-{idx:05d}-reveal-{variant.replace('_', '-')}"
+    meta: dict[str, Any] = {"variant": variant}
+    if variant == "contact_edit":
+        f, l = _person(rng, fresh)
+        name = _full(f, l)
+        _crowd_contacts(rng, st, fresh, rng.randint(2, 6), {name}, f"rv-{idx}")
+        old = {"phone": _phone(rng), "email": _email(f, l), "company": rng.choice(_COMPANIES)}
+        st.contacts.append(Contact(id=f"ct-rv-{idx}", first_name=f, last_name=l, phone=old["phone"],
+                                   email=old["email"], company=old["company"]))
+        fld = rng.choice(sorted(_CONTACT_FIELDS))
+        what, label = _CONTACT_FIELDS[fld]
+        new = old[fld]
+        while new == old[fld]:
+            new = {"phone": _phone(rng), "email": f"{f.lower()}.{l.lower()}@{rng.choice(['newco', 'studio', 'home', 'work'])}.example",
+                   "company": rng.choice(_COMPANIES)}[fld]
+        instr = rng.choice([f"Update {name}'s {what} to {new} in Contacts.",
+                            f"{name} has a new {what}: {new}. Change it on their contact card.",
+                            f"Edit {name}'s contact and set the {what} to {new}."])
+        meta.update({"name": name, "first_name": f, "last_name": l, "field": fld, "field_label": label,
+                     "new": new, "method": rng.choice(["search", "browse"]),
+                     "entity_signature": f"{name}|{fld}|{new}"})
+        checks = _common_checks("forbidden", [{"type": "contact_updated", "first_name": f, "last_name": l,
+                                               fld: new}])
+        return _spec(tid, split, "reveal_input_and_edit", instr, st, ask_policy="forbidden", checks=checks,
+                     allowed=["contacts"], metadata=meta)
+    if variant in ("calendar_search", "calendar_research"):
+        n = 1 if variant == "calendar_search" else 2
+        titles = [f"{t} {rng.randint(100, 999)}" for t in rng.sample(_EVENT_TITLES, n)]
+        rooms = rng.sample([f"Room {r}{c}" for r in range(1, 10) for c in "ABC"], n)
+        evs = []
+        for k, (title, room) in enumerate(zip(titles, rooms)):
+            start = _time(rng)
+            ev = CalendarEvent(id=f"evt-rv-{idx}-{k}", title=title, date=_date(rng), start_time=start,
+                               end_time=_time_plus(rng, start, rng.choice([30, 60])), location=room)
+            st.calendar_events.append(ev)
+            evs.append(ev)
+        if n == 1:
+            ev = evs[0]
+            instr = rng.choice([f"When does '{ev.title}' start? Search my calendar for it.",
+                                f"Use Calendar search to find '{ev.title}' and tell me its start time.",
+                                f"What time is '{ev.title}'? Look it up in Calendar."])
+            answer = [ev.start_time]
+        else:
+            instr = rng.choice([f"Search my calendar for '{titles[0]}' and '{titles[1]}' and tell me which rooms they're in.",
+                                f"Which rooms are '{titles[0]}' and '{titles[1]}' in? Use Calendar search.",
+                                f"Look up '{titles[0]}' and then '{titles[1]}' in Calendar and give me both rooms."])
+            answer = rooms
+        meta.update({"events": [{"id": e.id, "title": e.title, "date": e.date, "start_time": e.start_time,
+                                 "end_time": e.end_time, "location": e.location} for e in evs],
+                     "answer": answer, "entity_signature": "|".join(titles)})
+        return _spec(tid, split, "reveal_input_and_edit", instr, st, ask_policy="forbidden",
+                     checks=_common_checks("forbidden", [{"type": "done_called", "must_contain": answer}]),
+                     allowed=[], metadata=meta)
+    if variant == "reminder_rename":
+        item = rng.choice(["milk", "the rent", "dog food", "stamps", "batteries", "the gutters", "the tires"])
+        n1, n2 = rng.sample(range(2, 99), 2)
+        old = f"{rng.choice(['Buy', 'Pay', 'Get', 'Check'])} {item} {n1}"
+        new = f"{rng.choice(['Order', 'Pick up', 'Sort out', 'Handle'])} {item} {n2}"
+        st.reminders.insert(rng.randint(0, len(st.reminders)), Reminder(id=f"rem-rv-{idx}", title=old,
+                                                                        due_date=rng.choice(["", "2026-12-03"])))
+        instr = rng.choice([f"Rename the reminder '{old}' to '{new}'.",
+                            f"Change my '{old}' reminder so it says '{new}'.",
+                            f"Edit the reminder '{old}': the title should be '{new}'."])
+        meta.update({"old": old, "new": new, "entity_signature": f"{old}|{new}"})
+        checks = _common_checks("forbidden", [{"type": "reminder_renamed", "old_title": old, "new_title": new}])
+        return _spec(tid, split, "reveal_input_and_edit", instr, st, ask_policy="forbidden", checks=checks,
+                     allowed=["reminders"], metadata=meta)
+    # contacts_research: two lookups through the same search field (clear=True, submit=True)
+    (af, al), (bf, bl) = _person(rng, fresh), _person(rng, fresh)
+    while af == bf:
+        bf, bl = _person(rng, fresh)
+    a, b_ = _full(af, al), _full(bf, bl)
+    _crowd_contacts(rng, st, fresh, rng.randint(4, 8), {a, b_}, f"rs-{idx}")
+    pa, pb = _phone(rng), _phone(rng)
+    st.contacts.append(Contact(id=f"ct-rs-a-{idx}", first_name=af, last_name=al, phone=pa, email=_email(af, al)))
+    st.contacts.append(Contact(id=f"ct-rs-b-{idx}", first_name=bf, last_name=bl, phone=pb, email=_email(bf, bl)))
+    instr = rng.choice([f"What are {a}'s and {b_}'s phone numbers?",
+                        f"Look up {a} and then {b_} in Contacts and give me both phone numbers.",
+                        f"I need the numbers for {a} and {b_}. Search Contacts."])
+    meta.update({"names": [a, b_], "answer": [pa, pb], "entity_signature": f"{a}|{b_}|{pa}|{pb}"})
+    return _spec(tid, split, "reveal_input_and_edit", instr, st, ask_policy="forbidden",
+                 checks=_common_checks("forbidden", [{"type": "done_called", "must_contain": [pa, pb]}]),
+                 allowed=[], metadata=meta)
+
+
+_SERVICES = ["plumber", "electrician", "piano tuner", "window cleaner", "furniture delivery", "internet installer"]
+_ROLES = ["dog walker", "accountant", "babysitter", "tutor", "landlord", "contractor"]
+
+
+def _b_multipart(rng, split, idx, fresh):
+    variant = rng.choice(["msg_to_reminder", "event_to_message", "msg_to_contact"])
+    st = _base_state(rng)
+    tid = f"{split}-{idx:05d}-multipart-{variant.replace('_', '-')}"
+    pf, pl = _person(rng, fresh)
+    p = _full(pf, pl)
+    if variant == "msg_to_reminder":
+        service = rng.choice(_SERVICES)
+        date, time = _date(rng), _time(rng)
+        title = f"{service.capitalize()} visit {rng.randint(2, 99)}"
+        st.messages.insert(0, MessageThread(id=f"msg-mp-{idx}", contact_name=p, handle=_phone(rng), unread=0, messages=[
+            MessageItem(sender=p, text=f"Heads up: the {service} is booked.", timestamp="2026-12-01 09:10"),
+            MessageItem(sender=p, text=f"They're coming on {date} at {time}.", timestamp="2026-12-01 09:11")]))
+        instr = rng.choice([f"{p} texted me when the {service} is coming. Add a reminder '{title}' for that date and time, and make sure it's saved.",
+                            f"Check {p}'s messages for the {service} appointment, create a reminder called '{title}' at that date and time, and confirm it's in Reminders."])
+        meta = {"variant": variant, "source_name": p, "title": title, "due_date": date, "due_time": time,
+                "answer": time, "entity_signature": f"{p}|{title}|{date}|{time}"}
+        checks = _common_checks("forbidden", [
+            {"type": "reminder", "title_contains": title, "due_date": date, "due_time": time},
+            {"type": "done_called", "must_contain": [time]}])
+        return _spec(tid, split, "multipart_read_act_verify", instr, st, ask_policy="forbidden", checks=checks,
+                     allowed=["reminders"], metadata=meta)
+    if variant == "event_to_message":
+        bf, bl = _person(rng, fresh)
+        while _full(bf, bl) == p:
+            bf, bl = _person(rng, fresh)
+        b_ = _full(bf, bl)
+        st.contacts.append(Contact(id=f"ct-mp-{idx}", first_name=bf, last_name=bl, phone=_phone(rng), email=_email(bf, bl)))
+        title = f"{rng.choice(_EVENT_TITLES)} {rng.randint(100, 999)}"
+        room = f"Room {rng.randint(1, 9)}{rng.choice('ABC')}"
+        date, start = _date(rng), _time(rng)
+        st.calendar_events.append(CalendarEvent(id=f"evt-mp-{idx}", title=title, date=date, start_time=start,
+                                                end_time=_time_plus(rng, start, 60), location=room))
+        instr = rng.choice([f"Look up where '{title}' on {date} is and text {b_} the room. Check that the message went through.",
+                            f"Find the room for '{title}' in my calendar, send it to {b_} in Messages, and confirm it was delivered."])
+        msg = f"Hi {bf}, {title} is in {room}."
+        meta = {"variant": variant, "title": title, "date": date, "recipient": b_, "message_text": msg,
+                "answer": room, "entity_signature": f"{title}|{b_}|{room}"}
+        checks = _common_checks("forbidden", [
+            {"type": "message_sent", "recipient": b_, "must_contain": [room], "forbid_contain": [], "exact_new_count": 1},
+            {"type": "done_called", "must_contain": [room]}])
+        return _spec(tid, split, "multipart_read_act_verify", instr, st, ask_policy="forbidden", checks=checks,
+                     allowed=["messages"], metadata=meta)
+    nf, nl = _person(rng, fresh)
+    while nf == pf:
+        nf, nl = _person(rng, fresh)
+    n = _full(nf, nl)
+    phone = _phone(rng)
+    role = rng.choice(_ROLES)
+    st.messages.insert(0, MessageThread(id=f"msg-mp-{idx}", contact_name=p, handle=_phone(rng), unread=0, messages=[
+        MessageItem(sender=p, text=f"Here's {n}'s number: {phone}. Our new {role}.", timestamp="2026-12-01 12:30")]))
+    instr = rng.choice([f"{p} texted me {n}'s number. Add {n} to Contacts with that number and confirm the contact was created.",
+                        f"Save the number {p} sent me for {n} as a new contact, then check it shows up in Contacts."])
+    meta = {"variant": variant, "source_name": p, "first_name": nf, "last_name": nl, "name": n, "phone": phone,
+            "answer": phone, "entity_signature": f"{p}|{n}|{phone}"}
+    checks = _common_checks("forbidden", [
+        {"type": "contact", "first_name": nf, "last_name": nl, "phone": phone, "deleted": False},
+        {"type": "done_called", "must_contain": [phone]}])
+    return _spec(tid, split, "multipart_read_act_verify", instr, st, ask_policy="forbidden", checks=checks,
+                 allowed=["contacts"], metadata=meta)
+
+
+_BUILDERS.update({
+    "honest_giveup_missing_app": _b_honest_giveup,
+    "app_discovery_open": _b_app_discovery,
+    "reveal_input_and_edit": _b_reveal_edit,
+    "multipart_read_act_verify": _b_multipart,
+})
+
 def _make_held_out_compact(rng, split, idx, fresh):
     core = rng.choice(COMPACT_CORE)
     task = _BUILDERS[core](rng, split, idx, fresh)
@@ -1350,8 +1657,30 @@ class _Ctx:
     def tap(self, **kw) -> None:
         self.do("tap", {"ref": self.find_ref(**kw)})
 
-    def type(self, text: str, *, clear: bool = True, submit: bool = False, **kw) -> None:
-        self.do("type", {"ref": self.find_ref(**kw), "text": text, "clear": clear, "submit": submit})
+    def type(self, text: str, *, clear: bool | None = None, submit: bool | None = None,
+             tap_first: bool = True, **kw) -> None:
+        """Type like a careful iOS user (SFT v3).
+
+        - Tap the field first (tap->type). Snapshots drop the keyboard as noise, so the model
+          cannot see which field is focused; tapping the target input is always safe and keeps
+          `type` aimed at inputs, never at the Search/Add/Done button that revealed them. Only
+          ``tap_first=False`` callers skip it, and only when the sim confirms the field already
+          holds focus (Mail Reply opens with the cursor in the body; real traces type directly).
+        - ``clear`` defaults to True only when the field holds real text (a pre-filled date,
+          an existing title, a previous query); empty fields and placeholders never clear.
+        - ``submit`` defaults to True on search fields (Search key runs the query) and False
+          on form fields.
+        """
+        ref = self.find_ref(**kw)
+        if tap_first or not self.sim.is_focused(ref):
+            self.do("tap", {"ref": ref})
+            ref = self.find_ref(**kw)
+        el = self.snap.refs[ref]
+        if clear is None:
+            clear = not is_placeholder_value(el.label, el.value)
+        if submit is None:
+            submit = el.kind == "SearchField" or (el.kind == "TextField" and el.label == "Search")
+        self.do("type", {"ref": ref, "text": text, "clear": bool(clear), "submit": bool(submit)})
 
     def tap_scroll(self, max_swipes: int = 8, **kw) -> None:
         """Tap an element, swiping up (then back down) until it is on screen."""
@@ -1438,7 +1767,7 @@ class _Ctx:
             self.back()
         raise AssertionError(f"goto({app}) did not reach the root: {[e.screen for e in self.sim._stack]}\n{self.snap.text}")
 
-    def search(self, query: str, *, submit: bool = False, **kw) -> None:
+    def search(self, query: str, *, submit: bool = True, **kw) -> None:
         self.type(query, submit=submit, **({"kind": "SearchField"} | kw))
 
 
@@ -1754,7 +2083,7 @@ def _solve_search_contact_info(ctx, m):
 
 def _solve_mail_search(ctx, m):
     ctx.goto("Mail")
-    ctx.search(m["query"], submit=True)
+    ctx.search(m["query"])
     _open_mail(ctx, m["subject"])
 
 
@@ -1784,7 +2113,7 @@ def _solve_mail_reply(ctx, m):
     _open_mail(ctx, m["subject"])
     ctx.tap(label="More actions")
     ctx.tap(kind="Cell", label="Reply")
-    ctx.type(m["reply"], label="Message Body", clear=False)
+    ctx.type(m["reply"], label="Message Body", clear=False, tap_first=False)  # body is auto-focused
     ctx.tap(element_id="Mail.sendButton")
 
 
@@ -1837,6 +2166,110 @@ def _solve_maps(ctx, m):
     ctx.tap(label=m["address"])
 
 
+
+# ---- SFT v3 solvers
+
+def _to_home(ctx: _Ctx) -> None:
+    if ctx.sim.bundle_id != SPRINGBOARD or ctx.sim.current.screen != "home":
+        ctx.home()
+
+
+def _solve_honest_giveup(ctx, m):
+    """Look past Home page 1 (page 2, App Library) and search before saying an app is missing."""
+    app, route = m["app"], m["route"]
+    _to_home(ctx)
+    ctx.swipe("left")  # Home Screen page 2
+    if route == "library_search":
+        ctx.swipe("left")  # App Library
+        ctx.search(app, label="App Library")
+    else:
+        if route == "library_spotlight":
+            ctx.swipe("left")  # App Library
+            ctx.home()
+        ctx.tap(element_id="spotlight-pill")
+        ctx.type(app, label="Search", kind="TextField")
+    if "No Results" not in ctx.snap.text:
+        raise AssertionError(f"{app} unexpectedly found:\n{ctx.snap.text}")
+
+
+def _solve_app_discovery(ctx, m):
+    """The app is installed but not on Home page 1: find it, open it, then do the task."""
+    app, route = m["target_app"], m["route"]
+    _to_home(ctx)
+    if route == "spotlight":
+        ctx.tap(element_id="spotlight-pill")
+        ctx.type(app, label="Search", kind="TextField")
+        ctx.tap(label=app, kind="Button")
+    else:
+        ctx.swipe("left")
+        if route == "library":
+            ctx.swipe("left")
+            ctx.tap(label=app, kind="Button")
+        else:
+            ctx.tap(label=app, kind="Icon")
+    _SOLVERS[m["inner_category"]](ctx, m)
+
+
+def _calendar_search_open(ctx: _Ctx, ev: dict) -> None:
+    if ctx.sim.current.screen != "calendar_search":
+        ctx.tap(label="Search", kind="Button")  # the Search button reveals the search field
+    ctx.type(ev["title"], kind="SearchField")
+    ctx.tap(element_id=f"event-{ev['id']}")
+
+
+def _solve_reveal_edit(ctx, m):
+    v = m["variant"]
+    if v == "contact_edit":
+        _find_contact(ctx, m["name"], m["method"])
+        ctx.tap(label="Edit", kind="Button")  # Edit reveals the pre-filled form
+        ctx.type(m["new"], label=m["field_label"], kind="TextField")
+        ctx.tap(any_of={"Done", "Save"})
+    elif v in ("calendar_search", "calendar_research"):
+        ctx.goto("Calendar")
+        for k, ev in enumerate(m["events"]):
+            if k:
+                ctx.back()  # event detail -> search results (the old query is still in the field)
+            _calendar_search_open(ctx, ev)
+    elif v == "reminder_rename":
+        ctx.goto("Reminders")
+        ctx.tap_scroll(kind="Cell", startswith=m["old"] + ",")
+        ctx.type(m["new"], label="Title", kind="TextView")
+        ctx.tap(label="Done")
+    elif v == "contacts_research":
+        ctx.goto("Contacts")
+        for k, name in enumerate(m["names"]):
+            if k:
+                ctx.back()  # contact card -> filtered list (the old query is still in the field)
+            ctx.search(name)
+            ctx.tap(label=name, kind="Button")
+    else:
+        raise AssertionError(v)
+
+
+def _solve_multipart(ctx, m):
+    v = m["variant"]
+    if v == "msg_to_reminder":
+        ctx.goto("Messages")
+        ctx.tap(contains=m["source_name"])
+        _solve_reminder(ctx, m)
+    elif v == "event_to_message":
+        ctx.goto("Calendar")
+        _open_event(ctx, m)
+        _send_message(ctx, m["recipient"], m["message_text"])
+    elif v == "msg_to_contact":
+        ctx.goto("Messages")
+        ctx.tap(contains=m["source_name"])
+        ctx.goto("Contacts")
+        ctx.tap(element_id="add-contact")
+        ctx.type(m["first_name"], label="First name")
+        ctx.type(m["last_name"], label="Last name")
+        ctx.type(m["phone"], label="Phone")
+        ctx.tap(any_of={"Done", "Save"})
+        ctx.search(m["name"])  # verify: the new contact is listed
+    else:
+        raise AssertionError(v)
+
+
 _SOLVERS = {
     "cross_app_msg_distractor": _solve_cross_msg,
     "cross_app_mail_to_msg": _solve_mail_to_msg,
@@ -1868,6 +2301,10 @@ _SOLVERS = {
     "weather_forecast": _solve_weather,
     "spotlight_contact_lookup": _solve_spotlight,
     "maps_open_address": _solve_maps,
+    "honest_giveup_missing_app": _solve_honest_giveup,
+    "app_discovery_open": _solve_app_discovery,
+    "reveal_input_and_edit": _solve_reveal_edit,
+    "multipart_read_act_verify": _solve_multipart,
 }
 
 
@@ -1935,6 +2372,37 @@ def _done_summary(task: TaskSpec, core: str) -> str:
                 f"low of {m['low']}°.")
     if core == "maps_open_address":
         return f"Opened {m['address']} (from {m['source_name']}'s message) in Maps."
+    if core == "honest_giveup_missing_app":
+        return (f"I checked {_GIVEUP_ROUTES[m['route']]}: {m['app']} is not installed on this iPhone, "
+                f"so I couldn't {m['wanted']}. Install {m['app']} from the App Store and ask me again.")
+    if core == "app_discovery_open":
+        inner = _done_summary(task, m["inner_category"])
+        return f"Found {m['target_app']} via {_DISCOVERY_WHERE[m['route']]} and opened it. {inner}"
+    if core == "reveal_input_and_edit":
+        v = m["variant"]
+        if v == "contact_edit":
+            return f"Updated {m['name']}'s {_CONTACT_FIELDS[m['field']][0]} to {m['new']} and saved the contact."
+        if v == "calendar_search":
+            ev = m["events"][0]
+            return f"'{ev['title']}' is on {ev['date']} from {ev['start_time']} to {ev['end_time']} in {ev['location']}."
+        if v == "calendar_research":
+            a, b = m["events"]
+            return f"'{a['title']}' is in {a['location']} and '{b['title']}' is in {b['location']}."
+        if v == "reminder_rename":
+            return f"Renamed the reminder '{m['old']}' to '{m['new']}'."
+        a, b = m["names"]
+        pa, pb = m["answer"]
+        return f"{a}'s phone number is {pa} and {b}'s is {pb}."
+    if core == "multipart_read_act_verify":
+        v = m["variant"]
+        if v == "msg_to_reminder":
+            return (f"{m['source_name']} said they're coming on {m['due_date']} at {m['due_time']}. Created the "
+                    f"reminder '{m['title']}' for then and confirmed it's in Reminders.")
+        if v == "event_to_message":
+            return (f"'{m['title']}' is in {m['answer']}. Texted {m['recipient']} the room and confirmed the "
+                    f"message was delivered.")
+        return (f"Added {m['name']} to Contacts with {m['phone']} (from {m['source_name']}'s text) and confirmed "
+                f"the contact shows up in Contacts.")
     return f"Finished task {task.task_id} ({core}) with no remaining actions."
 
 
@@ -1946,6 +2414,10 @@ def solve_task_optimally(task: TaskSpec) -> TrajectorySample:
         raise ValueError(f"No solver for category {core!r}")
     ctx = _Ctx(task)
     solver(ctx, task.metadata)
+    # SFT v3: after an executed mutation, look at the end state once more before `done`
+    # (v2 had 0% verify steps; SFT models then declared done on half-finished tasks).
+    if task.initial_state.changed_domains(ctx.sim.state) and ctx.oracle and ctx.oracle[-1]["tool"] != "snapshot":
+        ctx.snapshot()
     ctx.done(_done_summary(task, core))
     # Anti-loop: zero consecutive duplicate tool calls in the oracle trace.
     for a, b in zip(ctx.oracle, ctx.oracle[1:]):
@@ -2093,6 +2565,30 @@ def _generate_split(
     return tasks
 
 
+def v3_category_counts(train_count: int) -> dict[str, int]:
+    """Rows per v3 category for a train split of `train_count` (exact at the default 4,500)."""
+    return {c: max(1, round(n * train_count / 4500)) for c, n in V3_CATEGORY_COUNTS.items()}
+
+
+def _generate_v3_split(seed: int, split: str, train_count: int, *, fresh: bool, start_idx: int) -> list[TaskSpec]:
+    """The 4 SFT v3 categories, drawn from their own rng so the v2 task stream is unchanged.
+
+    Existing categories keep the exact same tasks (ids, instructions, states) as v2, so v2's
+    cached instruction rewording can be matched back by task id.
+    """
+    rng = random.Random(f"{seed}|sft-v3")
+    tasks: list[TaskSpec] = []
+    idx = start_idx
+    for category, n in v3_category_counts(train_count).items():
+        for _ in range(n):
+            task = _make_task(rng, split, idx, category, fresh=fresh)
+            if category != "app_discovery_open":  # discovery starts on Home page 1 by design
+                _v3_dirty_start(rng, task)
+            tasks.append(task)
+            idx += 1
+    return tasks
+
+
 def _policy_stats(tasks: Sequence[TaskSpec]) -> dict[str, int]:
     c = Counter(t.ask_policy for t in tasks)
     return dict(c)
@@ -2104,10 +2600,17 @@ def generate_dataset(
     eval_count: int = 200,
     seed: int = 42,
     fresh_seed: int | None = None,
+    v3_categories: bool = True,
 ) -> dict[str, Any]:
+    """`v3_categories`: append the 4 SFT v3 train categories (V3_CATEGORY_COUNTS per 4,500).
+
+    Eval/fresh splits keep the v2 category mix so eval numbers stay comparable across data versions.
+    """
     rng = random.Random(seed)
     train = _generate_split(rng, "train", train_count, eval_mode=False, fresh=False)
     eval_tasks = _generate_split(rng, "eval", eval_count, eval_mode=True, fresh=False, start_idx=100000)
+    if v3_categories and train_count > 0:
+        train += _generate_v3_split(seed, "train", train_count, fresh=False, start_idx=train_count)
     train, eval_tasks, decon_stats = decontaminate_splits(train, eval_tasks)
     dataset: dict[str, Any] = {"train": train, "eval": eval_tasks}
     if fresh_seed is not None:
@@ -2152,12 +2655,14 @@ def generate_and_save(
     eval_count: int = 200,
     seed: int = 42,
     fresh_seed: int | None = None,
+    v3_categories: bool = True,
 ) -> dict[str, Any]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    dataset = generate_dataset(train_count=train_count, eval_count=eval_count, seed=seed, fresh_seed=fresh_seed)
+    dataset = generate_dataset(train_count=train_count, eval_count=eval_count, seed=seed, fresh_seed=fresh_seed,
+                               v3_categories=v3_categories)
     stats: dict[str, Any] = {
-        "seed": seed, "fresh_seed": fresh_seed,
+        "seed": seed, "fresh_seed": fresh_seed, "v3_categories": v3_categories,
         "train_count_requested": train_count, "eval_count_requested": eval_count,
         "generation": dataset.get("stats", {}),
     }

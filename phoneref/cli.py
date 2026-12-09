@@ -350,6 +350,7 @@ def _cmd_generate(args: argparse.Namespace) -> int:
         eval_count=args.eval_count,
         seed=args.seed,
         fresh_seed=args.fresh_seed,
+        v3_categories=not args.no_v3_categories,
     )
     print(json.dumps(stats, indent=2, ensure_ascii=False))
     return 0
@@ -454,6 +455,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument("--eval-count", type=int, default=200)
     p_gen.add_argument("--seed", type=int, default=42)
     p_gen.add_argument("--fresh-seed", type=int, default=None)
+    p_gen.add_argument("--no-v3-categories", action="store_true",
+                       help="skip the 4 SFT v3 train categories (give-up, app discovery, reveal/edit, multipart)")
     p_gen.set_defaults(func=_cmd_generate)
 
     p_eval = sub.add_parser("eval", help="Run 1-command 3-seed eval runner (forwards flags to eval_runner)")

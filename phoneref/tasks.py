@@ -106,6 +106,12 @@ def build_check(spec: dict[str, Any]) -> CheckerFn:
         return graders.check_note_folder(**params)
     if kind == "maps_place":
         return graders.check_maps_place(**params)
+    if kind == "app_absence_verified":
+        return graders.check_app_absence_verified(**params)
+    if kind == "contact_updated":
+        return graders.check_contact_updated(**params)
+    if kind == "reminder_renamed":
+        return graders.check_reminder_renamed(**params)
     raise ValueError(f"Unknown check type: {kind!r}")
 
 
