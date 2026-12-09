@@ -1189,6 +1189,8 @@ _GIVEUP_POOLS: dict[str, list[str]] = {
     "caption": ["Sunset at the beach", "Weekend vibes", "Best pasta ever", "Trail views", "Morning coffee",
                 "Finally finished the puzzle"],
     "server": ["Book Club", "Game Night", "Study Group", "Design Crew", "Climbing Team"],
+    "status": ["In a meeting", "Out sick", "Commuting", "Heads down", "On vacation", "Back at 3"],
+    "sport": ["run", "ride", "swim", "hike", "walk"],
 }
 # app -> [(instruction template, what the user wanted, as "couldn't ...")]
 _MISSING_APP_TASKS: dict[str, list[tuple[str, str]]] = {
@@ -1197,13 +1199,13 @@ _MISSING_APP_TASKS: dict[str, list[tuple[str, str]]] = {
                 ("Add the '{playlist}' playlist to my Spotify library.", "save the playlist")],
     "Slack": [("Post '{msg}' in the #{channel} channel on Slack.", "post to #{channel}"),
               ("Check Slack for new messages in #{channel}.", "check #{channel}"),
-              ("Set my Slack status to 'In a meeting'.", "change your Slack status")],
+              ("Set my Slack status to '{status}'.", "change your Slack status")],
     "Notion": [("Open my '{page}' page in Notion.", "open '{page}'"),
                ("Add '{item}' to my '{page}' page in Notion.", "update '{page}'"),
                ("Create a new Notion page called '{page}'.", "create the page")],
     "Venmo": [("Send {first} ${amount} on Venmo for {reason}.", "send the payment"),
               ("Request ${amount} from {first} on Venmo for {reason}.", "send the request"),
-              ("Check my Venmo balance.", "check your balance")],
+              ("Check my Venmo balance before I pay {first} back for {reason}.", "check your balance")],
     "Uber": [("Book an Uber to {place}.", "book the ride"),
              ("How much is an Uber to {place} right now?", "get a fare estimate"),
              ("Schedule an Uber to {place} for tomorrow morning.", "schedule the ride")],
@@ -1214,13 +1216,13 @@ _MISSING_APP_TASKS: dict[str, list[tuple[str, str]]] = {
                 ("Post '{msg}' in Discord's #{channel} channel.", "post the message"),
                 ("Join the '{server}' voice channel on Discord.", "join the voice channel")],
     "Strava": [("Log a {km} km run in Strava.", "log the run"),
-               ("Start recording a ride in Strava.", "start the recording"),
-               ("Open Strava and show my last activity.", "show your activity")],
+               ("Start recording a {sport} in Strava.", "start the recording"),
+               ("Open Strava and show my last {sport}.", "show your last {sport}")],
     "Duolingo": [("Do today's {lang} lesson in Duolingo.", "start the lesson"),
-                 ("Check my Duolingo streak.", "check your streak"),
+                 ("Check my {lang} streak on Duolingo.", "check your streak"),
                  ("Switch my Duolingo course to {lang}.", "switch the course")],
     "Instagram": [("Post my latest photo to Instagram with the caption '{caption}'.", "post the photo"),
-                  ("Check my Instagram notifications.", "check your notifications"),
+                  ("Check if {first} commented on my Instagram post '{caption}'.", "check the comments"),
                   ("Send {first} the last post I liked on Instagram.", "share the post")],
 }
 _GIVEUP_ROUTES = {

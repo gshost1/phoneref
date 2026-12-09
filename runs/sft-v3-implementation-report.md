@@ -7,7 +7,7 @@
 - [x] Step 1: simulator (Mail search placeholder, Home Page 2 / App Library, Spotlight app search, pre-filled edit / re-search states)
 - [x] Step 2: generator (`tap→type`, smart `clear`, `submit` on search, verify `snapshot` before `done`, 4 new categories)
 - [x] Step 3: unit tests + full pytest
-- [ ] Step 4: local v3 export, stats audit, render check
+- [x] Step 4: local v3 export, stats audit, render check
 - [ ] Step 5: training script prep (modal_halo.py, hf_halo_sft.py, v3 recipes)
 
 
@@ -46,3 +46,67 @@ Max steps **21** (train) / 20 (eval), < 25 cap. Decontamination dropped 32 train
 - Plus `tests/test_simulator_v3.py` (12, Step 1).
 - **Full suite:** `789 passed, 15 skipped in 57.34s` (baseline 764 passed, 15 skipped).
 - Housekeeping: running pytest rewrites the tracked `runs/mcp/tunnel-server.log` and tracked `__pycache__/*.pyc` (pre-existing). I restore them before each commit. One `.pyc` slipped into checkpoint 1 and is reverted in checkpoint 2.
+
+## Step 4 — Local v3 build, stats audit, render checks ($0)
+All artifacts are under the gitignored `data/v3_build_check/`. They are not committed and can be rebuilt with the commands below.
+
+**Build (seed 42):**
+- `phoneref generate --out data/v3_build_check/gen --seed 42`
+  - train 5,118 tasks (4,468 v2-stream + 650 v3), all grade-passed; eval 200/200.
+- `phoneref glaive-slice --n 800`
+  - glaive v2 rev e7f4b645, anonymous public download.
+  - 480 call / 200 no_call / 120 chat; sha256 `21b9d16c…1d71e`.
+- `scripts/apply_cached_rewording.py --v2 <v2 train-mix.jsonl> --sft gen/train_sft.jsonl --out gen/train_sft.reworded.jsonl`
+- `phoneref export-halo --train gen/train_sft.reworded.jsonl --eval gen/eval_sft.jsonl --out halo --extra-rows glaive/glaive-800.jsonl`
+  - **5,749 rows** (4,949 PhoneRef + 800 Glaive); train sha256 `e963fb9b…44c7`.
+- A 500-row subset is built with `export-halo --limit 500` into `halo-500/`.
+
+**Cached GLM-5.4 rewording reuse (no API call):**
+- The v3 generator draws the v2 task stream from the same RNG; the v3 categories use a separate `"{seed}|sft-v3"` RNG. So v2 rows can be matched exactly on (initial screen, done summary).
+- Results: **4,276 / 4,468** v2-stream rows matched (3,478 reworded, 798 kept their template text); 15 keys were ambiguous but semantically identical.
+- The 842 unmatched rows are the 650 new v3 rows plus 192 rows that v2 curation had dropped, mostly duplicate settings instructions. These keep their template text, which the instruction pool already diversifies.
+- **Recommendation: reuse it.** There is no new rewording spend. Optionally, a later paid pass could reword only the 650 v3 rows; cost not estimated here.
+
+**v2 vs v3 mix (`scripts/sft_data_stats.py`, exact):**
+
+| metric | v2 mix (fb3407a9 export) | v3 mix |
+|---|---|---|
+| rows (PhoneRef + general) | 4,652 (4,252 + 400) | **5,749 (4,949 + 800)** |
+| type calls | 6,339 | 7,699 |
+| `clear=True` | 98.45% | **13.48%** |
+| `submit=True` | 1.77% | 21.56% |
+| search-field types with submit | 9.39% (of 1,193) | **100% (of 1,660)** |
+| tap → type same ref | 0% | **98.73%** |
+| done right after a verify snapshot | 0% | **66.70%** (100% of executed mutations) |
+| honest give-ups | 0 | **163 (3.29%)** |
+| steps mean / p95 / max | 6.55 / 10 / 15 | 8.87 / 15 / 21 |
+| ask_policy=required (curated PhoneRef) | 33.51% | 28.83% |
+
+- The ask_policy=required share dropped because the 4 new categories are all `forbidden`. The v2-stream share itself is unchanged.
+- Type quadrants in v3:
+  - clear=F, submit=F: 5,063
+  - clear=F, submit=T: 1,598
+  - clear=T, submit=F: 976 (real pre-filled text only)
+  - clear=T, submit=T: 62
+- New curated categories: honest_giveup_missing_app 163, app_discovery_open 175, reveal_input_and_edit 160, multipart_read_act_verify 130.
+  - settings_toggle rises to 361 because discovery tasks reuse it as a core; this is under the 494 category cap.
+- Eval (200 rows, generator seed 42):
+  - clear 51.21%, because Clock fields are pre-filled.
+  - search submit 100%; tap→type 99.46%; verify 75.5%.
+  - steps 9.35 / 15 / 20.
+- Stats JSON: `data/v3_build_check/stats-{v2-mix,v3-mix,v3-eval,v2-eval,v3-gen}.json`.
+
+**Render checks (`scripts/check_sft_render.py --max-length 8192`, CPU, `uv run --with transformers>=4.56 --with jinja2`):**
+
+| data | tokenizer | rows | failures | p99 | max | total tokens |
+|---|---|---|---|---|---|---|
+| halo/train.jsonl (v3 mix) | Inkling-2-Mini | 5,749 | **0** | 6,949 | 7,201 | 15,140,857 |
+| halo/eval.jsonl | Inkling-2-Mini | 200 | **0** | 6,940 | 6,959 | 611,596 |
+| stage-qwen35/train-mix.jsonl (after `hf_halo_sft.py prep`) | Qwen3.5-4B | 5,749 | **0** (parity 50/50, 0 zero-trained) | 7,424 | 7,677 | 15,427,852 |
+| stage-qwen35/eval.jsonl | Qwen3.5-4B | 200 | **0** | 7,417 | 7,430 | 625,217 |
+
+- `hf_halo_sft.py prep` normalised 499 / 5,749 train-mix rows (multi-turn Glaive rows) and 0 rows of train-500 and eval.
+- None over 8,192 tokens. The longest row grew from 5,596 (v2) to 7,201 Inkling tokens, leaving a 991-token margin.
+- Token volume is 15.14M vs v2's 11.19M (+35%), so expect ~35% more train time per epoch.
+- Neither tokenizer was gated. Inkling's tokenizer files were fetched read-only from the hub.
+- There is no local Halo `jinja-templates/qwen3/qwen3.5-native.jinja`. The Qwen check therefore used the hub tokenizer's own template, which the Qwen recipe header documents as byte-identical to that file. The in-job render gate in `hf_halo_sft.py` re-checks it against the Halo file.
