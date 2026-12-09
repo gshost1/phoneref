@@ -101,7 +101,7 @@ Landed on main: #36–#49; this pass adds the numbers; numbers in `runs/benchmar
 - [ ] Sweeps 2–4 on `Sberm` HF GPUs (`--repo-owner Sberm --expose-public` + `SERVE_TOKEN`; **GGUF sweeps dropped by George Dec 8**; log `runs/iosworld-sweeps-log.md`):
   - [x] `qwen35-4b-base` (`l4x1`, run `48137213136`, HF `6b18532a…` cancelled after 3.64 h ≈ $2.91): **133/133 tasks, 133 trajectories, 12,817 PNGs**; 78/133 hit iOSWorld's 420 s task budget (partial trajectories kept)
   - [x] `inkling-v2-nvfp4` (`rtx-pro-6000`, run `48179393506` + shard-3 fill `48211991134` after GitHub never scheduled shard 3 [macOS capacity]; 4.72 GPU-h ≈ $12.97): **133/133 tasks, 133 trajectories, 12,891 PNGs**; 69/133 hit the 420 s task budget
-  - [ ] `qwen35-4b-sft-bf16` (`l4x1`, run `48220876668`, HF `6b18c8fd…`)
+  - [x] `qwen35-4b-sft-bf16` (`l4x1`, run `48220876668`, HF `6b18c8fd…` cancelled after 3.55 h ≈ $2.84): **133/133 tasks, 133 trajectories, 12,483 PNGs**; same `type(clear=True, submit=False)` regression as nvfp4 (100% clear, 0% submit); best done rate (26.3%)
   - [ ] `inkling-base` 35-task backfill (`rtx-pro-6000`, IDs in `runs/iosworld-meta/inkling-base-backfill-ids.txt`)
 - [ ] Download 5 shard artifacts/model, verify 133/133 + PNGs; OpenAI judge cost estimate -> George; `runs/iosworld-results-2026-12-07.md`; clear repo secrets
 

@@ -54,3 +54,9 @@ Laptop (keysrs-server), branch `feat/iosworld-6model-eval`. HF Jobs on `Sberm` (
 - HF job `6b18c8fd126924c4c8520f27` cancelled 06:56 UTC after **3.55 h running ≈ $2.84**; `hf jobs ps` → "No running jobs".
 - Sberm balance 06:47 UTC (`hf billing credits info`): **$43.72 prepaid** (granted coupon, expires 2027-12-08); not sure whether this job's spend was already deducted. Tracked Sberm GPU total: $2.91 + $12.97 + $2.84 = **$18.72**.
 - `cioran123` re-checked 06:50 UTC: still 403 "locked out" via its stored token.
+
+## Sweep 4/4 `qwen35-4b-sft-bf16` — DONE
+- **Verified:** 133/133 tasks, **133 trajectories**, 3,275 steps, **12,483 PNGs**, 7.5 GB compressed; 48 hit the 420 s task budget (36.1%); median task 367 s.
+- Triage (`.tools/triage.py`, report `runs/iosworld-artifacts/.triage-sft-bf16.md`), 133 tasks, sft / qwen-base / nvfp4: `done` 35 / 7 / 15 (real completions 26 / 6 / 11); 420 s timeouts 36.1% / 58.6% / 51.9%; ask_user calls 64 / 630 / 4; loop tasks 24% / 74% / 31%. vs inkling-base on its 106: 19 vs 13 real completions.
+- **Same `type(clear=True, submit=False)` regression as nvfp4, stronger:** 272 type calls, 100% clear=True, 0% submit=True, 114 type errors (100 "no keyboard is visible"); 79/114 right after tapping the field → the clear step drops focus. qwen-base: 33% clear / 63% submit.
+- 9/35 sft `done` answers are give-ups; ≥3 falsely claim MegaMart/CalTrack aren't installed.
