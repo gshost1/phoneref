@@ -62,10 +62,17 @@ class TestDataset(unittest.TestCase):
         self.assertTrue(all(_setting_target(t) in HELD_OUT_SETTINGS for t in held))
 
     def test_train_required_share_near_one_third(self) -> None:
-        train = self.ds["train"]
+        from phoneref.generator import V3_CATEGORIES
+
+        train = [t for t in self.ds["train"] if t.category not in V3_CATEGORIES]
         req = sum(t.ask_policy == "required" for t in train) / len(train)
         self.assertGreaterEqual(req, 0.28)
         self.assertLessEqual(req, 0.36)
+        # With the all-forbidden SFT v3 rows mixed in the share drops (plan: ~29%), never below 1/4.
+        full = self.ds["train"]
+        req_all = sum(t.ask_policy == "required" for t in full) / len(full)
+        self.assertGreaterEqual(req_all, 0.25)
+        self.assertLess(req_all, req)
 
     def test_dirty_start_share(self) -> None:
         for split in ("train", "eval"):

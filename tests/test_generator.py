@@ -18,6 +18,8 @@ from phoneref.generator import (
     generate_and_save,
     generate_dataset,
     solve_task_optimally,
+    V3_CATEGORIES,
+    v3_category_counts,
 )
 from phoneref.graders import TraceEvent
 from phoneref.runner import ScriptedPolicy, run_episode
@@ -163,11 +165,17 @@ class TestGenerator(unittest.TestCase):
 
     def test_ask_policy_balanced(self) -> None:
         for split in ("train", "eval"):
-            tasks = self.dataset[split]
+            # The v2 category mix keeps its ~1/3 must-ask quota; the SFT v3 rows are all
+            # ask_policy="forbidden" (give-up, discovery, edit, multipart) and checked separately.
+            tasks = [t for t in self.dataset[split] if t.category not in V3_CATEGORIES]
             req = sum(1 for t in tasks if t.ask_policy == "required")
             forb = sum(1 for t in tasks if t.ask_policy == "forbidden")
             self.assertGreaterEqual(req / len(tasks), 0.30, (split, req, len(tasks)))
             self.assertGreaterEqual(forb / len(tasks), 0.30, (split, forb, len(tasks)))
+        v3 = [t for t in self.dataset["train"] if t.category in V3_CATEGORIES]
+        self.assertEqual(len(v3), sum(v3_category_counts(60).values()))
+        self.assertTrue(all(t.ask_policy == "forbidden" for t in v3))
+        self.assertFalse(any(t.category in V3_CATEGORIES for t in self.dataset["eval"]))
 
     def test_decontamination_catches_injected_duplicate(self) -> None:
         eval_task = next(t for t in self.dataset["eval"] if not t.category.startswith("held_out_"))
@@ -224,7 +232,8 @@ class TestGenerator(unittest.TestCase):
                          "train_sft.jsonl", "eval_sft.jsonl", "fresh_sft.jsonl", "stats.json"):
                 self.assertTrue((out / name).is_file(), name)
             parsed_stats = json.loads((out / "stats.json").read_text(encoding="utf-8"))
-            self.assertLessEqual(parsed_stats["train"]["tasks"], 20)
+            self.assertLessEqual(parsed_stats["train"]["tasks"], 20 + sum(v3_category_counts(20).values()))
+            self.assertTrue(parsed_stats["v3_categories"])
             self.assertEqual(parsed_stats["eval"]["tasks"], 10)
             tasks = load_tasks_jsonl(out / "train_tasks.jsonl")
             self.assertEqual(len(tasks), parsed_stats["train"]["tasks"])
