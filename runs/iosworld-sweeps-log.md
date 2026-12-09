@@ -60,3 +60,9 @@ Laptop (keysrs-server), branch `feat/iosworld-6model-eval`. HF Jobs on `Sberm` (
 - Triage (`.tools/triage.py`, report `runs/iosworld-artifacts/.triage-sft-bf16.md`), 133 tasks, sft / qwen-base / nvfp4: `done` 35 / 7 / 15 (real completions 26 / 6 / 11); 420 s timeouts 36.1% / 58.6% / 51.9%; ask_user calls 64 / 630 / 4; loop tasks 24% / 74% / 31%. vs inkling-base on its 106: 19 vs 13 real completions.
 - **Same `type(clear=True, submit=False)` regression as nvfp4, stronger:** 272 type calls, 100% clear=True, 0% submit=True, 114 type errors (100 "no keyboard is visible"); 79/114 right after tapping the field → the clear step drops focus. qwen-base: 33% clear / 63% submit.
 - 9/35 sft `done` answers are give-ups; ≥3 falsely claim MegaMart/CalTrack aren't installed.
+
+## `inkling-base` 35-task backfill — DONE
+- HF job `6b18fd18126924c4c8525b2f` (rtx-pro-6000), launched 07:02:48, gate 07:09 (200 / 401 / 3/3 PASS), CI run `48249606868` (5 shards, all `success`, tasks 07:22 → 08:29 UTC), cancelled 08:30:40 UTC after **1.46 h ≈ $4.03**; `hf jobs ps` empty; IOSWORLD_* secrets cleared (`gh secret list` empty). Launcher state in `~/.cache/phoneref-iosworld-backfill` (default state file held a stale Dec 7 job).
+- **Verified union:** 133/133 unique tasks with trajectories, 0 missing; 8 duplicate rows (original no-trajectory + backfill trajectory: mem-002, mem-015, mem-047, mem-049, multi-010, multi-035, multi-074, multi-092) → use the backfill row. 12,929 PNGs.
+- **4-model triage** (`runs/iosworld-artifacts/.triage-4model.txt`), sft / qwen-base / ink-base / nvfp4: real completions 26 / 6 / 15 / 11; 420 s timeouts 36% / 59% / 41% / 52%; type clear=True 100% / 33% / 57% / 95%, submit=True 0% / 63% / 23% / 3.5%; type errors 114 / 178 / 13 / 142. ink-base runs the same NVFP4 weights → the type regression comes from our SFT data, not quantization; unmerged-LoRA sweep not needed.
+- Tracked Sberm GPU total: $2.91 + $12.97 + $2.84 + $4.03 = **$22.75**.
