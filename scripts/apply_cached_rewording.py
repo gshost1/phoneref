@@ -22,11 +22,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 TASK_PREFIX = "Task: "
+_ENTITY_NUM_RE = re.compile(r"\b\d{3,}\b")
+_QUOTED_RE = re.compile(r"'([^']{2,})'|\"([^\"]{2,})\"")
 
 
 def _done_summary(messages: list[dict[str, Any]]) -> str:
@@ -56,8 +59,8 @@ def _key(messages: list[dict[str, Any]]) -> tuple[str, str] | None:
     return screen, _done_summary(messages)
 
 
-def load_v2_wording(path: Path) -> dict[tuple[str, str], str]:
-    out: dict[tuple[str, str], str] = {}
+def load_v2_wording(path: Path) -> dict[tuple[str, str], list[str]]:
+    out: dict[tuple[str, str], list[str]] = {}
     with path.open(encoding="utf-8") as fh:
         for line in fh:
             if not line.strip():
@@ -65,22 +68,47 @@ def load_v2_wording(path: Path) -> dict[tuple[str, str], str]:
             row = json.loads(line)
             k = _key(row["messages"])
             if k is not None:
-                out.setdefault(k, _split_user(str(row["messages"][1]["content"]))[0])
+                text = _split_user(str(row["messages"][1]["content"]))[0]
+                bucket = out.setdefault(k, [])
+                if text not in bucket:
+                    bucket.append(text)
     return out
 
 
-def apply(rows: list[dict[str, Any]], wording: dict[tuple[str, str], str]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _pick_candidate(old: str, candidates: list[str]) -> str | None:
+    if len(candidates) == 1:
+        nums = _ENTITY_NUM_RE.findall(old)
+        cand = candidates[0]
+        if any(n not in cand for n in nums):
+            return None
+        return cand
+    nums = _ENTITY_NUM_RE.findall(old)
+    quoted = [a or b for a, b in _QUOTED_RE.findall(old)]
+    # Prefer exact entity-number + quoted match; never cross-match conflicting numbers.
+    valid = [c for c in candidates if all(n in c for n in nums)]
+    if not valid:
+        return None
+    for c in valid:
+        if quoted and all(q in c for q in quoted):
+            return c
+    return valid[0]
+
+
+def apply(
+    rows: list[dict[str, Any]], wording: dict[tuple[str, str], list[str]]
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     stats: Counter[str] = Counter()
     out = []
     for row in rows:
         k = _key(row["messages"])
-        new = wording.get(k) if k is not None else None
+        cands = wording.get(k) if k is not None else None
+        old, screen = _split_user(str(row["messages"][1]["content"])) if k is not None else ("", "")
+        new = _pick_candidate(old, cands) if cands else None
         if new is None:
             stats["unmatched"] += 1
             out.append(row)
             continue
         stats["matched"] += 1
-        old, screen = _split_user(str(row["messages"][1]["content"]))
         if new == old:
             stats["matched_same_text"] += 1
             out.append(row)

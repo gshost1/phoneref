@@ -208,3 +208,27 @@ def test_v3_recipes_change_only_the_output_dir(v2, v3):
     assert b["output_dir"] == f"checkpoints/{v3}" != a["output_dir"]
     assert b["dataset"] == "data/phoneref/train-mix.jsonl"
     assert {k: v for k, v in a.items() if k != "output_dir"} == {k: v for k, v in b.items() if k != "output_dir"}
+
+
+def test_cached_rewording_blocks_entity_number_collision(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("apply_cached_rewording", REPO / "scripts/apply_cached_rewording.py")
+    assert spec and spec.loader
+    acr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(acr)
+
+    def _msg(instr: str) -> list[dict]:
+        return [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": f"Task: {instr}\n\nHome Screen"},
+            {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "done", "arguments": {"summary": "The room is Room 3C."}}}]},
+        ]
+
+    v2 = tmp_path / "v2.jsonl"
+    v2.write_text(json.dumps({"messages": _msg("Find the room for 'Planning Session 199' on 2026-12-05.")}) + "\n")
+    wording = acr.load_v2_wording(v2)
+    sft_rows = [{"instruction": "Which room is 'Planning Session 838' on 2026-12-03 in?", "messages": _msg("Which room is 'Planning Session 838' on 2026-12-03 in?")}]
+    out, stats = acr.apply(sft_rows, wording)
+    assert stats["unmatched"] == 1
+    assert "Planning Session 838" in out[0]["instruction"]

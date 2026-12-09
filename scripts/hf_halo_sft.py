@@ -89,21 +89,41 @@ def last_query_index(messages: list[dict[str, Any]]) -> int:
     return len(messages) - 1
 
 
+def _user_query_indices(messages: list[dict[str, Any]], start: int) -> list[int]:
+    return [
+        i
+        for i in range(start, len(messages))
+        if messages[i].get("role") == "user" and not _is_tool_response(messages[i].get("content"))
+    ]
+
+
 def normalize_row(row: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-    """Keep the system message and everything from the last user query on.
+    """Keep the system message and one user-query segment so every assistant turn matches serve parity.
 
     The Qwen3.5 template renders `<think>\\n\\n</think>\\n\\n` only on assistant turns after the last user query, and
     the serve prompt (thinking off) always ends in that empty block. A multi-user-turn row (the Glaive chat slice) would
-    train its earlier assistant turns without the block, a format never served. Dropping the turns before the last query
+    train its earlier assistant turns without the block, a format never served. Keeping a single user-query segment
     makes every trained turn match the serve prompt; single-query rows (all phoneref rows) are untouched.
+
+    When a multi-turn Glaive dialogue has a tool call in an earlier turn followed by a closing pleasantry turn
+    ("Thanks!" -> "You're welcome!"), keep the last segment that contains a tool call rather than dropping the tool call.
     """
     msgs = row["messages"]
-    k = last_query_index(msgs)
     head = [msgs[0]] if msgs and msgs[0].get("role") == "system" else []
     first = len(head)
-    if k <= first:
+    q_idxs = _user_query_indices(msgs, first)
+    if len(q_idxs) <= 1:
         return row, False
-    return {**row, "messages": head + msgs[k:]}, True
+    segments = [
+        msgs[q_idxs[j] : (q_idxs[j + 1] if j + 1 < len(q_idxs) else len(msgs))]
+        for j in range(len(q_idxs))
+    ]
+    chosen = segments[-1]
+    for seg in reversed(segments):
+        if any(m.get("tool_calls") for m in seg):
+            chosen = seg
+            break
+    return {**row, "messages": head + chosen}, True
 
 
 def cmd_prep(args: argparse.Namespace) -> int:

@@ -183,6 +183,26 @@ def test_normalise_keeps_system_and_last_query_onward():
     assert row["messages"][1]["content"] == "do it"
 
 
+def test_normalise_preserves_tool_call_before_closing_pleasantry():
+    msgs = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "convert 100 USD to EUR"},
+        {"role": "assistant", "content": "", "tool_calls": [_call()]},
+        {"role": "tool", "tool_call_id": "1", "name": "tap", "content": '{"result": 92.5}'},
+        {"role": "assistant", "content": "92.5 EUR."},
+        {"role": "user", "content": "Thanks, that's all!"},
+        {"role": "assistant", "content": "You're welcome!"},
+    ]
+    row, changed = hfs.normalize_row({"messages": msgs, "tools": []})
+    assert changed
+    roles = [m["role"] for m in row["messages"]]
+    assert roles == ["system", "user", "assistant", "tool", "assistant"]
+    assert row["messages"][1]["content"] == "convert 100 USD to EUR"
+    assert row["messages"][2].get("tool_calls")
+    fails, _ = chk.qwen_check_row(FakeQwenTok(), row, None, parity=True)
+    assert fails == []
+
+
 def test_prep_writes_files_and_manifest(tmp_path):
     src, out = tmp_path / "src", tmp_path / "out"
     src.mkdir()
