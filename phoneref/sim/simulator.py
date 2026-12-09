@@ -54,6 +54,52 @@ APP_ROOTS: dict[str, list[tuple[str, dict[str, Any]]]] = {
 
 MAIL_FOLDERS = ("Inbox", "VIP", "Drafts", "Sent", "Junk", "Archive", "Trash")
 
+# Apps the simulator can open (an Icon tap launches them); every other icon is decoration.
+SUPPORTED_APPS: tuple[str, ...] = ("Messages", "Mail", "Calendar", "Contacts", "Notes", "Reminders", "Settings",
+                                   "Clock", "Weather", "Maps", "Phone")
+# Home Screen page 1 in on-screen order: (app, badge/value). Apps listed in
+# `PhoneState.home_page2_apps` move from here to page 2 (real iOS: dragged off page 1).
+HOME_PAGE1_APPS: tuple[str, ...] = ("Messages", "Mail", "Calendar", "Contacts", "Notes", "Reminders", "Settings",
+                                    "Clock", "Weather", "Maps", "Photos", "Camera", "App Store", "Wallet", "Health",
+                                    "Files")
+DOCK_APPS: tuple[str, ...] = ("Phone", "Safari", "Music")
+# Stock apps that always live on page 2 (the "Page 1 of 2" indicator on page 1).
+HOME_PAGE2_APPS: tuple[str, ...] = ("Books", "Podcasts", "Translate", "Shortcuts", "Find My", "Calculator",
+                                    "Freeform", "Journal", "Tips", "Stocks", "Voice Memos", "Measure", "Compass",
+                                    "Magnifier")
+# App Library folders (real iOS groups every installed app by category).
+APP_LIBRARY_FOLDERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Suggestions", ("Settings", "Messages", "Calendar", "Phone")),
+    ("Productivity & Finance", ("Mail", "Calendar", "Reminders", "Notes", "Files", "Wallet", "Stocks", "Shortcuts",
+                                "Freeform")),
+    ("Social", ("Messages", "Phone", "Contacts")),
+    ("Utilities", ("Settings", "Clock", "Calculator", "Find My", "Measure", "Compass", "Magnifier", "Voice Memos",
+                   "Translate")),
+    ("Information & Reading", ("Weather", "Maps", "Books", "Tips", "Journal")),
+    ("Creativity", ("Photos", "Camera")),
+    ("Entertainment", ("Music", "Podcasts", "App Store", "Safari", "Health")),
+)
+INSTALLED_APPS: tuple[str, ...] = tuple(dict.fromkeys(HOME_PAGE1_APPS + DOCK_APPS + HOME_PAGE2_APPS))
+
+# Grey placeholder text iOS reports as an empty field's AX value (Mail's search bar reads
+# value "Search" while it is empty). Typing into such a field never needs `clear`.
+PLACEHOLDER_VALUES = frozenset({"search", "search maps", "search for a city or airport", "add note", "app library"})
+
+
+def is_placeholder_value(label: str, value: str) -> bool:
+    """True when an input's AX value is empty or only its placeholder (not real typed text)."""
+    v = (value or "").strip()
+    return not v or v == (label or "").strip() or v.lower() in PLACEHOLDER_VALUES
+
+
+def _focus_key(kind: str, label: str, element_id: str = "") -> str:
+    return f"{kind}|{label}|{element_id}"
+
+
+def _unfocus(params: dict[str, Any]) -> None:
+    params.pop("_kb", None)
+    params.pop("_focus", None)
+
 # Keyboard rows as dumped by iphone-control (y = 602/656/710/764 on a 393x852 screen).
 _KEY_ROWS: list[tuple[int, list[tuple[str, int]]]] = [
     (602, [(k, 24 + i * 39) for i, k in enumerate("qwertyuiop")]),
@@ -316,10 +362,12 @@ class iPhoneSimulator(PhoneBackend):
         assert self._last_snapshot is not None
         if ref not in self._last_snapshot.refs:
             raise BackendError(f"Unknown ref {ref!r} on screen {self.current.screen!r}")
+        el = self._last_snapshot.refs[ref]
         if ref in self._input_refs:
             self.current.params["_kb"] = True  # tapping a field focuses it
+            self.current.params["_focus"] = _focus_key(el.kind, el.label, el.element_id)
         else:
-            self.current.params.pop("_kb", None)
+            _unfocus(self.current.params)
         handler = self._tap_handlers.get(ref)
         if handler is not None:
             handler()
@@ -344,25 +392,43 @@ class iPhoneSimulator(PhoneBackend):
             raise BackendError(f"Element {ref} ({el.kind} {el.label!r}) is not a text input")
         entry = self.current
         entry.params["_kb"] = True
+        entry.params["_focus"] = _focus_key(el.kind, el.label, el.element_id)
         handler(text, clear, submit)
         if submit:
-            entry.params.pop("_kb", None)
+            # Return/Search dismisses the keyboard (also on a screen the handler pushed).
+            _unfocus(entry.params)
+            _unfocus(self.current.params)
         return self.snapshot()
 
+    def is_focused(self, ref: str) -> bool:
+        """True when `ref` (on the last snapshot) is the text input holding keyboard focus."""
+        snap = self._last_snapshot
+        if snap is None or ref not in snap.refs or ref not in self._input_refs:
+            return False
+        params = self.current.params
+        el = snap.refs[ref]
+        return bool(params.get("_kb")) and params.get("_focus") == _focus_key(el.kind, el.label, el.element_id)
+
     def swipe(self, direction: str) -> Snapshot:
-        self.current.params.pop("_kb", None)
+        _unfocus(self.current.params)
         if direction == "up":
             self.current.scroll += max(1, self.current.step)
         elif direction == "down":
             self.current.scroll = max(0, self.current.scroll - max(1, self.current.step))
         elif direction == "right" and len(self._stack) > 1:
             self._pop()
+        elif direction == "left" and self.bundle_id == SPRINGBOARD:
+            # Home page 1 -> page 2 -> App Library (real iOS paging; swipe right goes back).
+            if self.current.screen == "home":
+                self._push("home_page2")
+            elif self.current.screen == "home_page2":
+                self._push("app_library", query="")
         return self.snapshot()
 
     def _park(self) -> None:
         if self.bundle_id != SPRINGBOARD:
             for e in self._stack:
-                e.params.pop("_kb", None)
+                _unfocus(e.params)
             self._resume[self.bundle_id] = self._stack
 
     def open_app(self, app: str) -> Snapshot:
@@ -381,7 +447,7 @@ class iPhoneSimulator(PhoneBackend):
         top = self.current
         if top.params.get("query") and top.screen in ("settings_main", "mail_list", "notes_list", "contacts_list"):
             top.params["query"] = ""  # Cancel search
-            top.params.pop("_kb", None)
+            _unfocus(top.params)
         elif len(self._stack) > 1:
             self._pop()
         return self.snapshot()
@@ -471,40 +537,66 @@ class iPhoneSimulator(PhoneBackend):
 
     # ==================== HOME + SPOTLIGHT ====================
 
-    def _s_home(self, b: _Builder, params: dict[str, Any]) -> None:
+    def _home_values(self) -> dict[str, str]:
         unread_msgs = sum(t.unread for t in self.state.messages)
         unread_mail = sum(1 for m in self.state.emails if m.folder == "Inbox" and m.unread)
-        apps = [
-            ("Messages", f"{unread_msgs} unread messages" if unread_msgs else ""),
-            ("Mail", f"{unread_mail} unread emails" if unread_mail else "No unread emails"),
-            ("Calendar", self.state.current_date),
-            ("Contacts", ""),
-            ("Notes", ""),
-            ("Reminders", ""),
-            ("Settings", ""),
-            ("Clock", self.state.current_time),
-            ("Weather", ""),
-            ("Maps", ""),
-            ("Photos", ""),
-            ("Camera", ""),
-            ("App Store", ""),
-            ("Wallet", ""),
-            ("Health", ""),
-            ("Files", ""),
-        ]
+        return {
+            "Messages": f"{unread_msgs} unread messages" if unread_msgs else "",
+            "Mail": f"{unread_mail} unread emails" if unread_mail else "No unread emails",
+            "Calendar": self.state.current_date,
+            "Clock": self.state.current_time,
+        }
+
+    def _app_tap(self, name: str) -> Callable[[], None] | None:
+        return (lambda n=name: self.open_app(n)) if name in SUPPORTED_APPS else None
+
+    def _page_pill(self, b: _Builder, page: int) -> None:
+        b.add("Slider", "Search", element_id="spotlight-pill", value=f"Page {page} of 2", x=197, y=698, w=78, h=30,
+              on_tap=lambda: self._push("spotlight", query="", _kb=True, _focus=_focus_key("TextField", "Search")))
+
+    def _dock(self, b: _Builder) -> None:
+        for i, name in enumerate(DOCK_APPS):
+            b.add("Icon", name, x=110 + i * 87, y=785, w=68, h=68, on_tap=self._app_tap(name))
+
+    def _s_home(self, b: _Builder, params: dict[str, Any]) -> None:
+        moved = set(self.state.home_page2_apps)
+        vals = self._home_values()
+        apps = [(name, vals.get(name, "")) for name in HOME_PAGE1_APPS if name not in moved]
         if self.layout == "compact_alt":
             apps = list(reversed(apps))
-        supported = {"Messages", "Mail", "Calendar", "Contacts", "Notes", "Reminders", "Settings", "Clock",
-                     "Weather", "Maps", "Phone"}
         for i, (name, val) in enumerate(apps):
             ax, ay = 60 + (i % 4) * 91, 124 + (i // 4) * 98
-            b.add("Icon", name, value=val, x=ax, y=ay, w=68, h=91,
-                  on_tap=(lambda n=name: self.open_app(n)) if name in supported else None)
-        b.add("Slider", "Search", element_id="spotlight-pill", value="Page 1 of 2", x=197, y=698, w=78, h=30,
-              on_tap=lambda: self._push("spotlight", query="", _kb=True))
-        for i, name in enumerate(("Phone", "Safari", "Music")):
-            b.add("Icon", name, x=110 + i * 87, y=785, w=68, h=68,
-                  on_tap=(lambda n=name: self.open_app(n)) if name in supported else None)
+            b.add("Icon", name, value=val, x=ax, y=ay, w=68, h=91, on_tap=self._app_tap(name))
+        self._page_pill(b, 1)
+        self._dock(b)
+
+    def _s_home_page2(self, b: _Builder, params: dict[str, Any]) -> None:
+        vals = self._home_values()
+        moved = [a for a in self.state.home_page2_apps if a in HOME_PAGE1_APPS]
+        for i, name in enumerate(moved + [a for a in HOME_PAGE2_APPS if a not in moved]):
+            ax, ay = 60 + (i % 4) * 91, 124 + (i // 4) * 98
+            b.add("Icon", name, value=vals.get(name, ""), x=ax, y=ay, w=68, h=91, on_tap=self._app_tap(name))
+        self._page_pill(b, 2)
+        self._dock(b)
+
+    def _s_app_library(self, b: _Builder, params: dict[str, Any]) -> None:
+        q = str(params.get("query", ""))
+        b.add("SearchField", "App Library", value=q or "App Library", x=196, y=70, w=361, h=40,
+              on_type=self._writer(params, "query"))
+        if q:
+            b.add("Button", "Clear text", x=356, y=70, w=24, h=24, on_tap=lambda: params.__setitem__("query", ""))
+            hits = sorted(a for a in INSTALLED_APPS if a.lower().startswith(q.lower().strip()))
+            b.y = 130
+            for name in hits:
+                b.add("Button", name, h=50, on_tap=self._app_tap(name))
+            if not hits:
+                b.add("StaticText", "No Results", y=281)
+            return
+        b.y = 130
+        for folder, members in APP_LIBRARY_FOLDERS:
+            b.add("StaticText", folder, h=20)
+            for name in members:
+                b.add("Button", name, h=30, on_tap=self._app_tap(name))
 
     def _spotlight_hits(self, q: str) -> tuple[list[Contact], list[CalendarEvent], list[str]]:
         ql = q.lower().strip()
@@ -512,8 +604,8 @@ class iPhoneSimulator(PhoneBackend):
             return [], [], []
         contacts = [c for c in self.state.contacts if ql in c.full_name.lower()]
         events = [e for e in self.state.calendar_events if ql in e.title.lower()]
-        apps = [a for a in ("Messages", "Mail", "Calendar", "Contacts", "Notes", "Reminders", "Settings",
-                            "Clock", "Weather", "Maps", "Phone") if a.lower().startswith(ql)]
+        # Every installed app is searchable (wherever it sits); uninstalled apps never match.
+        apps = [a for a in INSTALLED_APPS if a.lower().startswith(ql)]
         return contacts, events, apps
 
     def _s_spotlight(self, b: _Builder, params: dict[str, Any]) -> None:
@@ -529,7 +621,7 @@ class iPhoneSimulator(PhoneBackend):
             top = contacts[0] if contacts else None
             if apps:
                 b.add("StaticText", "Top Hit", x=42, y=80, w=70, h=20)
-                b.add("Button", apps[0], y=130, h=60, on_tap=lambda n=apps[0]: self.open_app(n))
+                b.add("Button", apps[0], y=130, h=60, on_tap=self._app_tap(apps[0]))
             elif top is not None:
                 b.add("StaticText", "Top Hit", x=42, y=80, w=70, h=20)
                 b.add("Button", top.full_name, y=159, h=60, on_tap=lambda c=top: self._push("spotlight_contact", contact_id=c.id))
@@ -746,7 +838,7 @@ class iPhoneSimulator(PhoneBackend):
         if q:
             b.add("Button", "Clear text", x=280, y=800, w=25, h=25, on_tap=lambda: params.__setitem__("query", ""))
             b.add("Button", "close", x=341, y=800, w=38, h=38,
-                  on_tap=lambda: (params.__setitem__("query", ""), params.pop("_kb", None)))
+                  on_tap=lambda: (params.__setitem__("query", ""), _unfocus(params)))
             params["_kb_search"] = True
         else:
             b.add("Button", "Dictate", x=279, y=800, w=22, h=26)
@@ -805,7 +897,9 @@ class iPhoneSimulator(PhoneBackend):
         b.add("Button", "close", x=348, y=440, w=35, h=35, on_tap=self._pop)
 
         def _reply(forward: bool = False) -> None:
-            self._replace("mail_compose", **self._reply_params(mail, forward=forward))
+            # Reply/Forward opens with the cursor in the body (keyboard up), as on a real phone.
+            self._replace("mail_compose", **self._reply_params(mail, forward=forward), _kb=True,
+                          _focus=_focus_key("TextField", "Message Body"))
 
         def _archive() -> None:
             mail.folder = "Archive"
@@ -887,7 +981,8 @@ class iPhoneSimulator(PhoneBackend):
     def _calendar_header(self, b: _Builder, back_label: str) -> None:
         b.add("Button", back_label, element_id="BackButton", x=50, y=81, w=90, h=44, on_tap=self._pop)
         b.add("Button", "Details", x=246, y=81, w=36, h=36, on_tap=lambda: self._push("calendar_list"))
-        b.add("Button", "Search", x=300, y=81, w=36, h=36, on_tap=lambda: self._push("calendar_search", query="", _kb=True))
+        b.add("Button", "Search", x=300, y=81, w=36, h=36, on_tap=lambda: self._push("calendar_search", query="", _kb=True,
+                                                         _focus=_focus_key("SearchField", "Search")))
         b.add("Button", self._lbl("Add", "New Event"), element_id="add-plus-button", x=354, y=81, w=37, h=36,
               on_tap=lambda: self._push("calendar_new", title="", date=self.state.current_date, start_time="09:00",
                                         end_time="10:00", all_day=False, location=""))
@@ -1191,6 +1286,7 @@ class iPhoneSimulator(PhoneBackend):
         b.add("Button", "Close", x=361, y=492, w=38, h=38, on_tap=lambda: self._replace("phone_calls"))
         if not params.get("_kb_seen"):
             params["_kb"] = True  # the Search tab opens with the field focused
+            params["_focus"] = _focus_key("SearchField", "Search")
             params["_kb_seen"] = True
         self._tab_bar(b, self._PHONE_TABS, "phone_search")
 
@@ -1209,7 +1305,7 @@ class iPhoneSimulator(PhoneBackend):
 
     def _s_notes_folders(self, b: _Builder, params: dict[str, Any]) -> None:
         b.add("Button", "New folder", x=281, y=81, w=44, h=36,
-              on_tap=lambda: self._push("notes_new_folder", name="", _kb=True))
+              on_tap=lambda: self._push("notes_new_folder", name="", _kb=True, _focus=_focus_key("TextField", "Name")))
         b.add("Button", "Edit", x=346, y=81, w=44, h=36)
         b.add("StaticText", "Folders", x=75, y=137, w=110, h=40)
         b.add("StaticText", "On My iPhone", y=187, h=20)
@@ -1221,7 +1317,8 @@ class iPhoneSimulator(PhoneBackend):
             n = sum(1 for x in self.state.notes if x.folder == f)
             b.add("Button", f"{f}, {n}", on_tap=lambda ff=f: self._push("notes_list", folder=ff))
         b.add("SearchField", "Search", value="Search", x=167, y=800, w=250, h=36,
-              on_type=lambda t, c, s: self._push("notes_list", folder="*", query=t, _kb=True))
+              on_type=lambda t, c, s: self._push("notes_list", folder="*", query=t, _kb=True,
+                                                         _focus=_focus_key("SearchField", "Search")))
         b.add("Button", "Dictate", x=282, y=800, w=22, h=26)
         b.add("Button", self._lbl("New note", "Compose Note"), element_id="new-note", x=341, y=800, w=38, h=38,
               on_tap=lambda: self._push("notes_editor", note_id=None, title="", body="", folder="Notes"))
@@ -1260,7 +1357,7 @@ class iPhoneSimulator(PhoneBackend):
             b.add("SearchField", "Search", value=q, x=167, y=490, w=250, h=36, on_type=self._writer(params, "query"))
             b.add("Button", "Clear text", x=302, y=490, w=24, h=24, on_tap=lambda: params.__setitem__("query", ""))
             b.add("Button", "close", x=361, y=490, w=38, h=38,
-                  on_tap=lambda: (params.__setitem__("query", ""), params.pop("_kb", None)))
+                  on_tap=lambda: (params.__setitem__("query", ""), _unfocus(params)))
             params["_kb_search"] = True
             return
         title = "All on My iPhone" if folder == "*" else folder
@@ -1276,7 +1373,8 @@ class iPhoneSimulator(PhoneBackend):
                   on_tap=lambda nt=n: self._push("notes_editor", note_id=nt.id, title=nt.title, body=nt.body,
                                                  folder=nt.folder))
         b.add("SearchField", "Search", value="Search", x=167, y=800, w=250, h=36,
-              on_type=lambda t, c, s: (params.__setitem__("query", t), params.__setitem__("_kb", True)))
+              on_type=lambda t, c, s: (params.__setitem__("query", t), params.__setitem__("_kb", True),
+                                         params.__setitem__("_focus", _focus_key("SearchField", "Search"))))
         b.add("Button", "Dictate", x=282, y=800, w=22, h=26)
         b.add("Button", self._lbl("New note", "Compose Note"), element_id="new-note", x=341, y=800, w=38, h=38,
               on_tap=lambda: self._push("notes_editor", note_id=None, title="", body="",
@@ -1382,7 +1480,8 @@ class iPhoneSimulator(PhoneBackend):
             urg = ", Urgent" if r.urgent else ""
             state = "Completed" if r.completed else "Incomplete"
             b.add("Cell", f"{r.title}{due}{urg}, {state}", element_id=f"reminder-{r.id}", w=393, h=49,
-                  on_tap=lambda rid=r.id: self._push("reminders_item", reminder_id=rid, _kb=True))
+                  on_tap=lambda rid=r.id: self._push("reminders_item", reminder_id=rid, _kb=True,
+                                                         _focus=_focus_key("TextView", "Title")))
         if not items:
             b.add("StaticText", "No Reminders", y=420)
         b.add("Button", self._lbl("New Reminder", "Add Reminder"), element_id="new-reminder", x=341, y=800, w=38,
@@ -1467,14 +1566,14 @@ class iPhoneSimulator(PhoneBackend):
             b.y = 120
             for lbl, crumb, page in hits[:8]:
                 b.add("Button", f"{lbl}, {crumb}" if crumb else lbl, h=60,
-                      on_tap=lambda p=page: (params.__setitem__("query", ""), params.pop("_kb", None),
+                      on_tap=lambda p=page: (params.__setitem__("query", ""), _unfocus(params),
                                              self._push_settings(p)))
             if not hits:
                 b.add("StaticText", "No Results", y=280)
             b.add("SearchField", "Search", value=q, x=167, y=490, w=300, h=36, on_type=self._writer(params, "query"))
             b.add("Button", "Clear text", x=302, y=490, w=24, h=24, on_tap=lambda: params.__setitem__("query", ""))
             b.add("Button", "close", x=361, y=490, w=38, h=38,
-                  on_tap=lambda: (params.__setitem__("query", ""), params.pop("_kb", None)))
+                  on_tap=lambda: (params.__setitem__("query", ""), _unfocus(params)))
             params["_kb_search"] = True
             return
         b.add("StaticText", "Settings", x=80, y=138, w=129, h=40)

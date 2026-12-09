@@ -185,6 +185,9 @@ class PhoneState:
     note_folders: list[str] = field(default_factory=lambda: ["Notes"])
     weather: list[WeatherCity] = field(default_factory=list)
     maps_recents: list[str] = field(default_factory=list)
+    # Home Screen layout (not graded): stock apps moved off page 1 onto page 2 (they stay in
+    # the App Library and Spotlight). Empty = every stock app on page 1, as before.
+    home_page2_apps: list[str] = field(default_factory=list)
     # Where the phone is when an episode starts (not graded): {"app": "Settings",
     # "stack": [{"screen": "settings_main", "params": {}}, ...], "resume": {app: stack}}.
     # Empty means the Home screen. Lives in the state so `iPhoneSimulator(task.initial_state)`

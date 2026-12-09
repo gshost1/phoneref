@@ -65,6 +65,7 @@ def phone_state_from_dict(data: dict[str, Any]) -> PhoneState:
         note_folders=list(data.get("note_folders", ["Notes"])),
         weather=[WeatherCity(**w) for w in data.get("weather", [])],
         maps_recents=list(data.get("maps_recents", [])),
+        home_page2_apps=list(data.get("home_page2_apps", [])),
         ui_start=dict(data.get("ui_start", {})),
     )
 
