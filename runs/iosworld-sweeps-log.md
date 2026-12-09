@@ -49,3 +49,8 @@ Laptop (keysrs-server), branch `feat/iosworld-6model-eval`. HF Jobs on `Sberm` (
 ## Sweep 4/4 `qwen35-4b-sft-bf16` — launched
 - HF job `6b18c8fd126924c4c8520f27` (Sberm/phoneref-qwen35-4b-sft-bf16, l4x1 $0.80/h, 4h, worst case $3.20), launched 03:20 UTC with 0 jobs running.
 - Gate 03:26 UTC: 200 `['phoneref-4b']`, wrong token → 401, 3/3 PASS `open_app {"app": "Clock"}` (1.5 / 1.3 / 1.2 s). Secrets set; dispatched run `48220876668` at 03:26 UTC.
+- 03:58 UTC spot-check (tasks started 03:38): all 5 shards in "Run this shard's tasks", L4 utilization 100/96/0/40/100 %.
+- Run `48220876668`: all 5 shards `success` (completed 06:13 / 06:25 / 06:33 / 06:23 UTC for shards 4/1/2/3; shard 0 last at 06:55 UTC).
+- HF job `6b18c8fd126924c4c8520f27` cancelled 06:56 UTC after **3.55 h running ≈ $2.84**; `hf jobs ps` → "No running jobs".
+- Sberm balance 06:47 UTC (`hf billing credits info`): **$43.72 prepaid** (granted coupon, expires 2027-12-08); not sure whether this job's spend was already deducted. Tracked Sberm GPU total: $2.91 + $12.97 + $2.84 = **$18.72**.
+- `cioran123` re-checked 06:50 UTC: still 403 "locked out" via its stored token.
