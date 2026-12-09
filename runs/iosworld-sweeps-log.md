@@ -30,3 +30,11 @@ Laptop (keysrs-server), branch `feat/iosworld-6model-eval`. HF Jobs on `Sberm` (
   - GPU utilization sampled 0% in 25/26 samples (1% once). Direct probe at 23:20: `check --repeat 3` → 200, 401, 3/3 PASS at 0.6 s each, so the server is healthy; short NVFP4 Inkling calls on RTX PRO 6000 likely fall between samples. Re-checking at ~23:42 that shards haven't burned through tasks (a request-failure loop would finish shards early).
   - Shard-3 IDs (26, `index % 5 == 3`) saved to `runs/iosworld-meta/inkling-v2-nvfp4-shard3-ids.txt` for a follow-up dispatch. The current GPU job's 4 h timeout (02:36 UTC) can't cover a serial 26-task run after the main run, so plan: after this run → cancel GPU → fresh nvfp4 job → gate → 26-task `task_ids` run on 5 shards (~1 h, ~$3).
 - 23:41 UTC: 45 min into tasks, shards 0/1/2/4 all still running (no early finish → no request-failure loop); GPU 0% in 15/15 samples again (fast NVFP4 calls; same bridge carried qwen traffic at 100%).
+- Main run `48179393506` finished 02:10 UTC as `failure` only because shard 3 was never scheduled; shards 0/1/2/4 `success` (completed 01:57 / 02:10 / 01:55 / 01:58).
+- HF job `6b188671126924c4c851b25f` cancelled 02:11 UTC after **3.58 h ≈ $9.84**; `hf jobs ps` → "No running jobs".
+- **`/tmp` user quota exhausted** at ~02:00 UTC by other sessions' files (`/tmp/claude-1000` 3.1 GB across 5 sessions, `/tmp/iosworld-ref` 1 GB, 5× `tabref-profile-*` 170 MB each); Claude Code can't capture command output. Not deleting other sessions' files; routing all output to `runs/iosworld-artifacts/.*.txt` and helper scripts copied to `runs/iosworld-artifacts/.tools/`.
+
+### inkling-v2-nvfp4 shard-3 fill
+- New HF job `6b18b8e4126924c4c851f869` (rtx-pro-6000, 2h timeout, worst case $5.50), launched 02:11 UTC with 0 jobs running.
+- Gate 02:17 UTC: 200 `['phoneref-inkling']`, wrong token → 401, 3/3 PASS `open_app {"app": "Clock"}` (13.0 / 3.0 / 0.6 s).
+- Secrets re-pointed to the new job; dispatched run `48211991134` (`model_label=inkling-v2-nvfp4-s3fill`, `shards=5`, `task_ids` = 26 shard-3 IDs) at 02:18 UTC.
