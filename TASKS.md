@@ -104,7 +104,7 @@ Landed on main: #36–#49; this pass adds the numbers; numbers in `runs/benchmar
   - [x] `qwen35-4b-sft-bf16` (`l4x1`, run `48220876668`, HF `6b18c8fd…` cancelled after 3.55 h ≈ $2.84): **133/133 tasks, 133 trajectories, 12,483 PNGs**; same `type(clear=True, submit=False)` regression as nvfp4 (100% clear, 0% submit); best done rate (26.3%)
   - [x] `inkling-base` 35-task backfill (`rtx-pro-6000`, run `48249606868`, HF `6b18fd18…` cancelled after 1.46 h ≈ $4.03): union **133/133 tasks with trajectories**; secrets cleared
 - [x] Download 5 shard artifacts/model, verify 133/133 + PNGs; `runs/iosworld-results-2026-12-07.md`; repo secrets cleared
-- [ ] OpenAI rubric judge (harness ready + dry-run passed: `scripts/judge_iosworld_all.py`; blocked on OpenAI key, declined Dec 9): default 282 calls ≈ $10 (gpt-5.4-mini); all 532 + `EVAL_MAX_SCREENSHOTS=10` ≈ $8.2; must rewrite `/Users/runner` screenshot paths first; count timeouts as fails out of 133
+- [x] OpenAI rubric judge (gpt-5.4-mini, 532/532, $7.30): pass/133 sft 5, qwen-base 5, nvfp4 9, inkling-base 14; results in `runs/iosworld-results-2026-12-07.md`
 
 ## Day 8–13: Reproducibility Audit & Submission (Dec 8–13, 2:59 PM PT)
 - [ ] Clean-room test of one-command Linux eval runner (3 seeds + `--fresh-seed`) and fixed-seed Halo recipe

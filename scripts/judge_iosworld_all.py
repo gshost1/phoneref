@@ -297,6 +297,7 @@ def main() -> int:
     models = [m for m in args.models.split(",") if m]
     todo_all = load_tasks(models, args.per_model, set(args.task) or None)
     todo = [(m, t) for m, t in todo_all if not (res_dir / m / f"{t}.json").exists()]
+    res_dir.mkdir(parents=True, exist_ok=True)
     prior = write_tally(res_dir)
     _state["spent"] = prior["total_cost_usd"]
     print(f"[judge] model={JUDGE_MODEL} EVAL_MAX_SCREENSHOTS=10 workers={args.workers} "

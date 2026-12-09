@@ -95,3 +95,26 @@ Low uses chars/4.5 and shorter output. High uses chars/3, about 1.7× the output
 - Per-model expected cost for E on gpt-5.4-mini: sft $0.71, qwen-base $0.10, nvfp4 $0.29, ink-base $0.33.
 - **Recommendation:** run A (default, ~$10 expected, $13 worst case) and count timeouts as fails over 133. Step-cap tasks without an answer can still meet some criteria, which affects the rubric score but rarely the pass rate. If the budget is tight, E (~$1.50) grades every task that could pass; a step-cap task without an answer can only pass if the judge accepts an action-only task.
 - Not confirmed: the default reasoning effort of gpt-5.4-mini in Chat Completions (if it is not `none`, `temperature=0` would be rejected, and the high column covers 1,500 reasoning tokens per call), and the exact text-token count (chars/4 approximation).
+
+## Judged results (gpt-5.4-mini, all 532, last 10 screenshots, 2026-12-09)
+
+Run cost **$7.30** (532/532 judged, 0 errors). Pass = every rubric criterion met; timeouts count as fails, denominator 133.
+
+| metric | qwen35-4b-sft-bf16 | qwen35-4b-base | inkling-v2-nvfp4 | inkling-base |
+|---|---|---|---|---|
+| tasks | 133 | 133 | 133 | 133 |
+| judged (result file) | 133/133 | 133/133 | 133/133 | 133/133 |
+| **pass** | **5/133 (3.8%)** | **5/133 (3.8%)** | **9/133 (6.8%)** | **14/133 (10.5%)** |
+| pass single_app | 3/27 (11.1%) | 4/27 (14.8%) | 7/27 (25.9%) | 9/27 (33.3%) |
+| pass memory | 1/46 (2.2%) | 0/46 (0.0%) | 2/46 (4.3%) | 2/46 (4.3%) |
+| pass multi_app | 1/60 (1.7%) | 1/60 (1.7%) | 0/60 (0.0%) | 3/60 (5.0%) |
+| mean rubric score (all tasks) | 0.238 | 0.103 | 0.242 | 0.307 |
+| rubric score single_app | 0.525 | 0.269 | 0.543 | 0.659 |
+| rubric score memory | 0.146 | 0.054 | 0.157 | 0.221 |
+| rubric score multi_app | 0.180 | 0.065 | 0.172 | 0.213 |
+| pass among 420s timeouts | 0/48 | 0/78 | 1/69 | 1/55 |
+| pass among non-timeouts | 5/85 | 5/55 | 8/64 | 13/78 |
+| judge success=true (bool) | 6/133 | 5/133 | 9/133 | 15/133 |
+| rubric-length mismatches | 0 | 0 | 0 | 0 |
+| image-count mismatches | 0 | 0 | 0 | 0 |
+| judge cost (USD) | $1.84 | $1.82 | $1.80 | $1.84 |
