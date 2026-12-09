@@ -11,7 +11,14 @@ No Modal, no secrets on disk: the job gets the token through `hf jobs run -s HF_
     python scripts/hf_halo_sft.py launch smoke
     python scripts/hf_halo_sft.py launch full-mix
 
-Everything the job needs is under hf://buckets/<bucket>/inputs/; everything it writes is under outputs/<run>/.
+SFT v3 (dataset from scripts/build_sft_v3.py) stages to its own inputs-v3/ prefix and trains as run v3-*, so it never
+overwrites the v2 inputs or outputs:
+    python scripts/hf_halo_sft.py prep --src data/sft-v3/halo --out data/sft-v3/halo-qwen35
+    python scripts/hf_halo_sft.py stage --data data/sft-v3/halo-qwen35 --data-version v3
+    python scripts/hf_halo_sft.py launch v3-smoke && python scripts/hf_halo_sft.py launch v3-full-mix
+
+The bucket is HF_SFT_BUCKET (default Sberm/phoneref-qwen35-sft); the locked cioran123 namespace is refused.
+Everything the job needs is under hf://buckets/<bucket>/inputs[-v3]/; everything it writes is under outputs/<run>/.
 The Halo image `hopper-1.3.0` predates the Hopper gated-delta backward fix (b88c7fa6, Dec 2), so the job overlays the
 pinned `competition` commit (HALO_SHA) onto /workspace before training.
 """
@@ -21,25 +28,45 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
-BUCKET = "cioran123/phoneref-qwen35-sft"
+LOCKED_NAMESPACES = {"cioran123"}  # account locked by HF: never stage or launch there
+
+
+def resolve_bucket(env: dict[str, str]) -> str:
+    bucket = env.get("HF_SFT_BUCKET", "Sberm/phoneref-qwen35-sft")
+    ns, _, name = bucket.partition("/")
+    if not ns or not name:
+        raise SystemExit(f"HF_SFT_BUCKET must be <namespace>/<bucket>, got {bucket!r}")
+    if ns in LOCKED_NAMESPACES:
+        raise SystemExit(f"HF_SFT_BUCKET {bucket!r} is in the locked {ns} namespace; pick another bucket")
+    return bucket
+
+
+BUCKET = resolve_bucket(dict(os.environ))
 IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 FLAVOR = "h200"
 HALO_SHA = "71fadc48426797d70e9f69a90944587dd86d839a"  # whitecircle/halo `competition`, 2026-12-05
 HF = ["uvx", "--from", "huggingface_hub", "hf"]
 REPO = Path(__file__).resolve().parent.parent
 
+SMOKE_ARGS = ["--max_steps=5", "--save_steps=5", "--eval_steps=5"]
 RUNS = {
-    # name: (recipe file, extra sft.py args, job timeout)
-    "smoke": ("phoneref-qwen35-4b-sft-500.yaml", ["--max_steps=5", "--save_steps=5", "--eval_steps=5"], "20m"),
-    "full-mix": ("phoneref-qwen35-4b-sft-full-mix.yaml", [], "150m"),
+    # name: (recipe file, extra sft.py args, job timeout, data version)
+    "smoke": ("phoneref-qwen35-4b-sft-500.yaml", SMOKE_ARGS, "20m", "v2"),
+    "full-mix": ("phoneref-qwen35-4b-sft-full-mix.yaml", [], "150m", "v2"),
+    # v3 mix: +35% tokens over v2 (Inkling 15.14M vs 11.19M; Qwen 15.43M), so the timeout grows with it
+    "v3-smoke": ("phoneref-qwen35-4b-sft-500.yaml", SMOKE_ARGS, "20m", "v3"),
+    "v3-full-mix": ("phoneref-qwen35-4b-sft-v3-mix.yaml", [], "210m", "v3"),
 }
 DATA_FILES = ["train-mix.jsonl", "train-500.jsonl", "eval.jsonl"]
+INPUTS = {"v2": "inputs", "v3": "inputs-v3"}  # bucket prefix per data version
+V3_MARKER = "manifest-v3.json"  # written by scripts/build_sft_v3.py; carried through prep
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -99,8 +126,9 @@ def cmd_prep(args: argparse.Namespace) -> int:
             "source_sha256": hashlib.sha256((src / name).read_bytes()).hexdigest(),
         }
         print(f"{name}: {len(new)} rows, {changed} normalised")
-    if (src / "manifest-mix.json").exists():
-        shutil.copy(src / "manifest-mix.json", out / "manifest-mix.json")
+    for extra in ("manifest-mix.json", V3_MARKER):
+        if (src / extra).exists():
+            shutil.copy(src / extra, out / extra)
     (out / "manifest-qwen35.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return 0
 
@@ -111,10 +139,10 @@ def cmd_prep(args: argparse.Namespace) -> int:
 
 RUN_SFT_SH = r"""#!/usr/bin/env bash
 # Runs inside the Halo image on HF Jobs. The private bucket is mounted read+write at /bucket.
-#   env: RUN (smoke|full-mix), RECIPE, SFT_ARGS (extra sft.py args), HALO_SHA
+#   env: RUN (smoke|full-mix|v3-smoke|v3-full-mix), RECIPE, SFT_ARGS (extra sft.py args), HALO_SHA, IN (inputs dir)
 set -uo pipefail
 RUN="${RUN:?}"; RECIPE="${RECIPE:-}"; HALO_SHA="${HALO_SHA:-}"; SFT_ARGS="${SFT_ARGS:-}"
-IN=/bucket/inputs; OUT=/bucket/outputs/$RUN; W=/workspace
+IN="${IN:-/bucket/inputs}"; OUT=/bucket/outputs/$RUN; W=/workspace
 OUTDIR=$W/checkpoints/run-$RUN; LOG=/tmp/train-$RUN.log   # Halo refuses a non-empty output_dir, so the log lives outside it
 mkdir -p "$OUT"
 if [ -n "${SANITY_ADAPTER:-}" ]; then  # re-check an adapter already in the bucket, no training
@@ -162,7 +190,7 @@ PY
 
 # 2. data + gate: rows render with train == serve parity, non-zero supervised labels, before any training step
 mkdir -p data/phoneref && cp -f "$IN"/data/* data/phoneref/ && mkdir -p recipes && cp -f "$IN"/recipes/*.yaml recipes/
-CHECK_ROWS=$([ "$RUN" = smoke ] && echo 500 || echo 150)
+CHECK_ROWS=$(case "$RUN" in *smoke) echo 500;; *) echo 150;; esac)
 head -n "$CHECK_ROWS" data/phoneref/$(grep -m1 '^dataset:' "$RECIPE" | sed 's#.*/##') > /tmp/check_rows.jsonl
 python "$IN/check_sft_render.py" --data /tmp/check_rows.jsonl --tokenizer Qwen/Qwen3.5-4B \
   --chat-template jinja-templates/qwen3/qwen3.5-native.jinja --max-length 8192 --parity-rows -1 || { echo "RENDER GATE FAILED"; exit 3; }
@@ -246,9 +274,27 @@ def hf(*args: str, check: bool = True, capture: bool = False) -> subprocess.Comp
     return subprocess.run([*HF, *args], check=check, text=True, capture_output=capture)
 
 
+def check_data_version(data: Path, version: str) -> None:
+    """v3 data only goes to inputs-v3 and v2 data only to inputs, decided by the build's manifest-v3.json."""
+    is_v3 = (data / V3_MARKER).exists()
+    if version == "v3" and not is_v3:
+        raise SystemExit(f"{data} has no {V3_MARKER}: not a scripts/build_sft_v3.py build (run prep on its halo/ dir)")
+    if version == "v2" and is_v3:
+        raise SystemExit(f"{data} is a v3 build; stage it with --data-version v3")
+    if is_v3:
+        man = json.loads((data / V3_MARKER).read_text())
+        if man.get("data_version") != "v3":
+            raise SystemExit(f"{data / V3_MARKER}: data_version {man.get('data_version')!r}")
+        src_sha = json.loads((data / "manifest-qwen35.json").read_text())["files"]
+        for name in DATA_FILES:
+            if src_sha[name]["source_sha256"] != man["files"][name]["sha256"]:
+                raise SystemExit(f"{name} was prepped from a different file than the v3 build lists")
+
+
 def cmd_stage(args: argparse.Namespace) -> int:
     data = Path(args.data)
-    stage = Path(args.stage_dir)
+    stage = Path(args.stage_dir or f"/tmp/phoneref_qwen35_stage/bucket-{INPUTS[args.data_version]}")
+    check_data_version(data, args.data_version)
     if stage.exists():
         if any(stage.iterdir()) and not (stage / ".phoneref-stage").exists():
             raise SystemExit(f"refusing to delete non-empty {stage}: not a previous stage dir (no .phoneref-stage marker)")
@@ -256,17 +302,18 @@ def cmd_stage(args: argparse.Namespace) -> int:
     (stage / "data").mkdir(parents=True)
     (stage / ".phoneref-stage").write_text("")
     (stage / "recipes").mkdir()
-    for name in [*DATA_FILES, "manifest-mix.json", "manifest-qwen35.json"]:
-        if name == "manifest-mix.json" and not (data / name).exists():
-            continue  # prep copies it only when the source has one
+    for name in [*DATA_FILES, "manifest-mix.json", V3_MARKER, "manifest-qwen35.json"]:
+        if name in ("manifest-mix.json", V3_MARKER) and not (data / name).exists():
+            continue  # prep copies them only when the source has them
         shutil.copy(data / name, stage / "data" / name)
     for r in RUNS.values():
-        shutil.copy(REPO / "recipes" / r[0], stage / "recipes" / r[0])
+        if r[3] == args.data_version:
+            shutil.copy(REPO / "recipes" / r[0], stage / "recipes" / r[0])
     shutil.copy(REPO / "scripts/check_sft_render.py", stage / "check_sft_render.py")
     (stage / "run_sft.sh").write_text(RUN_SFT_SH)
     (stage / "sanity_generate.py").write_text(SANITY_PY)
     hf("buckets", "create", BUCKET, "--private", "--exist-ok")
-    hf("buckets", "sync", str(stage), f"hf://buckets/{BUCKET}/inputs")
+    hf("buckets", "sync", str(stage), f"hf://buckets/{BUCKET}/{INPUTS[args.data_version]}")
     hf("buckets", "ls", BUCKET, "-R")
     return 0
 
@@ -279,14 +326,15 @@ def launch_cmd(run: str) -> list[str]:
             "-e", "SANITY_ADAPTER=/bucket/outputs/full-mix/final_adapter",
             "-v", f"hf://buckets/{BUCKET}:/bucket", IMAGE, "bash", "/bucket/inputs/run_sft.sh",
         ]
-    recipe, sft_args, timeout = RUNS[run]
+    recipe, sft_args, timeout, version = RUNS[run]
     return [
         *HF, "jobs", "run", "--flavor", FLAVOR, "--timeout", timeout, "--detach", "-s", "HF_TOKEN",
         "--name", f"phoneref-qwen35-4b-{run}",
         "-e", f"RUN={run}", "-e", f"RECIPE=recipes/{recipe}", "-e", f"HALO_SHA={HALO_SHA}",
+        "-e", f"IN=/bucket/{INPUTS[version]}",
         "-e", f"SFT_ARGS={' '.join(sft_args)}",
         "-v", f"hf://buckets/{BUCKET}:/bucket",
-        IMAGE, "bash", "/bucket/inputs/run_sft.sh",
+        IMAGE, "bash", f"/bucket/{INPUTS[version]}/run_sft.sh",
     ]
 
 
@@ -304,7 +352,8 @@ def main() -> int:
     p = sub.add_parser("prep"); p.add_argument("--src", required=True); p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_prep)
     p = sub.add_parser("stage"); p.add_argument("--data", required=True)
-    p.add_argument("--stage-dir", default="/tmp/phoneref_qwen35_stage/bucket-inputs")
+    p.add_argument("--data-version", choices=sorted(INPUTS), default="v2")
+    p.add_argument("--stage-dir", default=None, help="default /tmp/phoneref_qwen35_stage/bucket-<inputs prefix>")
     p.set_defaults(fn=cmd_stage)
     p = sub.add_parser("launch"); p.add_argument("run", choices=[*sorted(RUNS), "sanity"]); p.add_argument("--dry-run", action="store_true")
     p.set_defaults(fn=cmd_launch)

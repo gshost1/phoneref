@@ -1,0 +1,56 @@
+# phoneref SFT v3 + general slice (Inkling-2-Mini LoRA, 1x H200). Same hyperparameters as phoneref-sft-full-mix (v2);
+# only the data changes, so v2 vs v3 is a clean comparison.
+# Data: scripts/build_sft_v3.py (seed 42) -> train-mix.jsonl, 5,749 rows = 4,949 phoneref (v2 GLM-5.4 wording reused
+# where the task matches, 4 new categories) + 800 Glaive v2 general tool-use rows (decontaminated vs BFCL/IFEval).
+# sha256 e963fb9bf3d7f047abd8a324622174a8dafa75de466e043cf433b00e548044c7; 15.14M tokens, p99 6,949, longest 7,201
+# (scripts/check_sft_render.py, 0 failures). Fixes vs v2: tap before type, clear only real text, submit searches,
+# snapshot before done, honest "not installed" give-ups, Home page 2 / App Library discovery.
+# ~231 optimizer steps of ~65k tokens on 1x H200 (v2: ~167), roughly 55-95 minutes.
+# Launch (Modal; v3 data only, never the v2 HF commit):
+#   PHONEREF_DATA_VERSION=v3 PHONEREF_DATA_DIR=data/sft-v3/halo modal run scripts/modal_halo.py::train --recipe phoneref-sft-v3-mix
+
+# --- Model ---
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+pad_token: "<|endoftext|>"
+moe_balancing: none
+
+# --- LoRA (attention of the text tower, as the Halo example) ---
+use_peft: true
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+# --- Dataset ---
+dataset: data/phoneref/train-mix.jsonl
+conversation_field: messages
+tools_field: tools
+reasoning_effort_field: reasoning_effort   # every row is "none": the served model must get the same level
+assistant_message_template: "<|message_model|>"
+train_on_completions_only: true
+test_size: 0.02
+dataset_num_proc: 8
+
+# --- Sequence ---
+packing: true
+max_length: 8192
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Optimizer & LR ---
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 8
+num_train_epochs: 1.0
+seed: 42
+data_seed: 42
+
+# --- Checkpointing & eval ---
+output_dir: checkpoints/phoneref-sft-v3-mix
+save_strategy: steps
+save_steps: 50
+save_total_limit: 3
+eval_strategy: steps
+eval_steps: 25
+logging_steps: 1

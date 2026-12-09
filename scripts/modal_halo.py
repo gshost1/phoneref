@@ -10,6 +10,16 @@ Launch-time overrides (read on the launching machine, like PHONEREF_ADAPTER):
     PHONEREF_DATA_REV=<sha>      another dataset commit (full 40-char commit SHA only, so the cache key is exact)
     PHONEREF_HF_SECRET=          attach no secret (once the dataset is public)
     PHONEREF_ALLOW_DRIFT=1       train even if our export differs from the uploaded halo/train.jsonl
+    PHONEREF_GLAIVE_N=400        size of the Glaive general tool-use slice in the v2 mix (v3 ships its own 800)
+
+SFT v3 (tap-before-type, real clears, submitted searches, verify-before-done, 4 new categories) trains only on a
+dataset built locally by scripts/build_sft_v3.py and baked into the image, never on the v2 HF commit:
+    python scripts/build_sft_v3.py --v2-wording <v2 train-mix.jsonl> --out data/sft-v3
+    PHONEREF_DATA_VERSION=v3 PHONEREF_DATA_DIR=data/sft-v3/halo modal run scripts/modal_halo.py::prep
+    PHONEREF_DATA_VERSION=v3 PHONEREF_DATA_DIR=data/sft-v3/halo modal run scripts/modal_halo.py::smoke
+    PHONEREF_DATA_VERSION=v3 PHONEREF_DATA_DIR=data/sft-v3/halo modal run scripts/modal_halo.py::train --recipe phoneref-sft-v3-mix
+v3 recipes refuse v2 data, v2 recipes refuse v3 data (except the 500-row smoke), and the image is checked against the
+build's manifest-v3.json (sha256 per file), so a v3 run can never silently train on gshost1/phoneref-ios-sft@fb3407a9.
 
     modal run scripts/modal_halo.py::prep             # CPU: generate + export + render-check, prints manifest
     modal run scripts/modal_halo.py::smoke            # H200: 5 steps of the 500-row recipe, checks the adapter saved
@@ -44,13 +54,74 @@ REPO = Path(__file__).resolve().parents[1]
 SRC = "/phoneref_src"
 
 # Training data source, read at launch and baked into the image env (Modal re-imports this module in the container).
-DATA_REPO = os.environ.get("PHONEREF_DATA_REPO", "gshost1/phoneref-ios-sft")
-DATA_REV = os.environ.get("PHONEREF_DATA_REV", "fb3407a93ee3a65457795a8504a6f7a796840ac8")
+V2_DATA_REPO, V2_DATA_REV = "gshost1/phoneref-ios-sft", "fb3407a93ee3a65457795a8504a6f7a796840ac8"
+DATA_VERSION = os.environ.get("PHONEREF_DATA_VERSION", "v2")
 DATA_FILE = "enriched_sft.jsonl"
 HF_SECRET = os.environ.get("PHONEREF_HF_SECRET", "hf-token")
 ALLOW_DRIFT = os.environ.get("PHONEREF_ALLOW_DRIFT", "")
-if DATA_REPO and not re.fullmatch(r"[0-9a-f]{40}", DATA_REV):
-    raise SystemExit(f"PHONEREF_DATA_REV must be a full commit SHA, got {DATA_REV!r}")
+GLAIVE_N = int(os.environ.get("PHONEREF_GLAIVE_N", "400"))
+V3_DATA = "/phoneref_data_v3"  # the local v3 build, inside the image
+V3_FILES = ["train.jsonl", "train-mix.jsonl", "train-500.jsonl", "eval.jsonl", "manifest-full.json",
+            "manifest-500.json", "manifest-mix.json", "glaive-slice.manifest.json", "manifest-v3.json"]
+# Recipes a v3 run may use: the v3 ones plus the 500-row smoke (its train-500.jsonl comes from the v3 build).
+V3_SHARED_RECIPES = {"phoneref-sft-500"}
+
+
+def _resolve_data_source(env: dict[str, str]) -> tuple[str, str, str]:
+    """(data repo, data rev, local v3 dir) for a launch environment; raises SystemExit on an unsafe combination."""
+    version = env.get("PHONEREF_DATA_VERSION", "v2")
+    if version == "v2":
+        if env.get("PHONEREF_DATA_DIR"):
+            raise SystemExit("PHONEREF_DATA_DIR is only for PHONEREF_DATA_VERSION=v3")
+        repo = env.get("PHONEREF_DATA_REPO", V2_DATA_REPO)
+        rev = env.get("PHONEREF_DATA_REV", V2_DATA_REV)
+        if repo and not re.fullmatch(r"[0-9a-f]{40}", rev):
+            raise SystemExit(f"PHONEREF_DATA_REV must be a full commit SHA, got {rev!r}")
+        return repo, rev, ""
+    if version != "v3":
+        raise SystemExit(f"PHONEREF_DATA_VERSION must be v2 or v3, got {version!r}")
+    for k in ("PHONEREF_DATA_REPO", "PHONEREF_DATA_REV", "PHONEREF_GLAIVE_N"):
+        if k in env:
+            raise SystemExit(f"{k} does not apply to v3: v3 trains only on the local build in PHONEREF_DATA_DIR")
+    local = env.get("PHONEREF_DATA_DIR", "")
+    if not local:
+        raise SystemExit("PHONEREF_DATA_VERSION=v3 needs PHONEREF_DATA_DIR=<scripts/build_sft_v3.py out>/halo")
+    return "", "", local
+
+
+def _verify_v3_dir(halo: Path) -> dict:
+    """Check a v3 build dir against its manifest-v3.json (data_version + sha256 of every data file)."""
+    import json
+
+    marker = halo / "manifest-v3.json"
+    if not marker.is_file():
+        raise SystemExit(f"{halo} has no manifest-v3.json: build it with scripts/build_sft_v3.py")
+    man = json.loads(marker.read_text())
+    if man.get("data_version") != "v3":
+        raise SystemExit(f"{marker}: data_version {man.get('data_version')!r}, want 'v3'")
+    for name in V3_FILES:
+        if not (halo / name).is_file():
+            raise SystemExit(f"{halo / name} missing")
+    for name, info in man["files"].items():
+        if hashlib.sha256((halo / name).read_bytes()).hexdigest() != info["sha256"]:
+            raise SystemExit(f"{halo / name} does not match manifest-v3.json (edited after the build?)")
+    return man
+
+
+def _check_recipe(recipe: str, version: str) -> None:
+    if "-v3" in recipe and version != "v3":
+        raise RuntimeError(f"{recipe} is a v3 recipe; launch with PHONEREF_DATA_VERSION=v3 PHONEREF_DATA_DIR=...")
+    if version == "v3" and "-v3" not in recipe and recipe not in V3_SHARED_RECIPES:
+        raise RuntimeError(f"{recipe} is a v2 recipe and the data is v3; use a -v3 recipe")
+
+
+if modal.is_local():
+    DATA_REPO, DATA_REV, LOCAL_DATA = _resolve_data_source(dict(os.environ))
+    if LOCAL_DATA:
+        _verify_v3_dir(Path(LOCAL_DATA))
+else:  # inside the container: the launch-time values were baked into the image env
+    DATA_REPO, DATA_REV, LOCAL_DATA = (os.environ.get("PHONEREF_DATA_REPO", ""), os.environ.get("PHONEREF_DATA_REV", ""),
+                                       os.environ.get("PHONEREF_DATA_DIR", ""))
 DATA_SECRETS = [modal.Secret.from_name(HF_SECRET)] if DATA_REPO and HF_SECRET else []
 
 app = modal.App("phoneref-halo")
@@ -78,8 +149,13 @@ def _with_src(img: modal.Image) -> modal.Image:
 
 
 # Data-source settings go only on the training image, so changing them does not rebuild the serve image.
-image = _with_src(base_image.env({"PHONEREF_DATA_REPO": DATA_REPO, "PHONEREF_DATA_REV": DATA_REV,
-                                  "PHONEREF_HF_SECRET": HF_SECRET, "PHONEREF_ALLOW_DRIFT": ALLOW_DRIFT}))
+image = base_image.env({"PHONEREF_DATA_VERSION": DATA_VERSION, "PHONEREF_DATA_REPO": DATA_REPO,
+                        "PHONEREF_DATA_REV": DATA_REV, "PHONEREF_DATA_DIR": LOCAL_DATA,
+                        "PHONEREF_HF_SECRET": HF_SECRET, "PHONEREF_ALLOW_DRIFT": ALLOW_DRIFT,
+                        "PHONEREF_GLAIVE_N": str(GLAIVE_N)})
+if LOCAL_DATA and modal.is_local():
+    image = image.add_local_dir(LOCAL_DATA, V3_DATA)
+image = _with_src(image)
 
 
 def _sh(cmd: list[str] | str, log: Path | None = None, cwd: str | None = None) -> None:
@@ -116,7 +192,11 @@ def _halo_root() -> str:
 def _source_hash() -> str:
     """Hash of the generator/export code and data source, so the cached dataset is rebuilt when either changes."""
     h = hashlib.sha256()
+    if DATA_VERSION == "v3":  # the build's own manifest pins every file; prefix keeps v2 and v3 caches apart
+        return "v3-" + hashlib.sha256(Path(V3_DATA, "manifest-v3.json").read_bytes()).hexdigest()[:16]
     h.update(f"{DATA_REPO}@{DATA_REV}".encode())
+    if GLAIVE_N != 400:  # 400 keeps the v2 cache key unchanged
+        h.update(f"glaive={GLAIVE_N}".encode())
     for p in sorted(Path(SRC, "phoneref").rglob("*.py")):
         h.update(str(p.relative_to(SRC)).encode())
         h.update(p.read_bytes())
@@ -175,8 +255,16 @@ def _prepare_data(halo_root: str) -> Path:
     """
     out = Path("/runs/data") / _source_hash()
     raw, halo = out / "raw", out / "halo"
-    print(f"dataset dir {halo}", flush=True)
-    if not (halo / "manifest-mix.json").exists():  # written last
+    print(f"dataset dir {halo} (data {DATA_VERSION})", flush=True)
+    if DATA_VERSION == "v3" and not (halo / "manifest-v3.json").exists():
+        man = _verify_v3_dir(Path(V3_DATA))
+        halo.mkdir(parents=True, exist_ok=True)
+        for name in V3_FILES:  # manifest-v3.json is last in V3_FILES: the cache sentinel
+            (halo / name).write_bytes(Path(V3_DATA, name).read_bytes())
+        print(f"train source: local v3 build {man['generator_commit']} (glaive {man['glaive_n']}), "
+              f"train-mix {man['files']['train-mix.jsonl']['sha256'][:12]}", flush=True)
+        runs.commit()
+    elif DATA_VERSION == "v2" and not (halo / "manifest-mix.json").exists():  # written last
         _sh(["python", "-m", "phoneref.cli", "generate", "--out", str(raw), "--seed", "42"])
         train_src = raw / "train_sft.jsonl"
         if DATA_REPO:
@@ -196,7 +284,7 @@ def _prepare_data(halo_root: str) -> Path:
         # General tool-use slice (Glaive v2, decontaminated vs BFCL/IFEval) mixed into the full set, for the
         # full vs full+general comparison against forgetting.
         _sh(["python", "-m", "phoneref.cli", "glaive-slice", "--out", str(raw / "glaive_slice.jsonl"),
-             "--n", "400", "--cache", "/runs/bench-cache"])
+             "--n", str(GLAIVE_N), "--cache", "/runs/bench-cache"])
         _sh(["python", "-m", "phoneref.cli", "export-halo", "--train", str(train_src),
              "--out", str(halo / "mix"), "--extra-rows", str(raw / "glaive_slice.jsonl")])
         (halo / "train-mix.jsonl").write_bytes((halo / "mix/train.jsonl").read_bytes())
@@ -231,6 +319,9 @@ def prep() -> str:
 
 @app.function(image=image, volumes=VOLUMES, gpu="H200", cpu=16, memory=131072, timeout=6 * 3600, secrets=DATA_SECRETS)
 def train(recipe: str = "phoneref-sft-500", max_steps: int = 0, tag: str = "") -> str:
+    _check_recipe(recipe, DATA_VERSION)
+    if DATA_VERSION == "v3" and "-v3" not in recipe:
+        tag = f"{tag}-v3data" if tag else "v3data"  # e.g. the 500-row smoke on v3 rows: keep the run name honest
     halo_root = _halo_root()
     _prepare_data(halo_root)
     name = f"{recipe}-{time.strftime('%Y%m%d-%H%M%S')}{'-' + tag if tag else ''}"
@@ -245,7 +336,8 @@ def train(recipe: str = "phoneref-sft-500", max_steps: int = 0, tag: str = "") -
     env_line = "CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True"
     log.parent.mkdir(parents=True, exist_ok=True)
     data_dir = Path(halo_root, "data/phoneref").resolve()
-    log.write_text(f"# image {HALO_IMAGE}\n# halo root {halo_root}\n# data {data_dir}\n# {env_line} {' '.join(cmd)}\n")
+    log.write_text(f"# image {HALO_IMAGE}\n# halo root {halo_root}\n# data {DATA_VERSION} {data_dir}\n"
+                   f"# {env_line} {' '.join(cmd)}\n")
     try:
         _sh(cmd, log=log, cwd=halo_root)
     finally:

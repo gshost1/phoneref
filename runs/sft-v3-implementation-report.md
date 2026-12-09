@@ -8,7 +8,7 @@
 - [x] Step 2: generator (`tap→type`, smart `clear`, `submit` on search, verify `snapshot` before `done`, 4 new categories)
 - [x] Step 3: unit tests + full pytest
 - [x] Step 4: local v3 export, stats audit, render check
-- [ ] Step 5: training script prep (modal_halo.py, hf_halo_sft.py, v3 recipes)
+- [x] Step 5: training script prep (modal_halo.py, hf_halo_sft.py, v3 recipes)
 
 
 ## Step 1 — Simulator (`phoneref/sim/simulator.py`, `phoneref/sim/state.py`, `phoneref/tasks.py`)
@@ -110,3 +110,56 @@ All artifacts are under the gitignored `data/v3_build_check/`. They are not comm
 - Token volume is 15.14M vs v2's 11.19M (+35%), so expect ~35% more train time per epoch.
 - Neither tokenizer was gated. Inkling's tokenizer files were fetched read-only from the hub.
 - There is no local Halo `jinja-templates/qwen3/qwen3.5-native.jinja`. The Qwen check therefore used the hub tokenizer's own template, which the Qwen recipe header documents as byte-identical to that file. The in-job render gate in `hf_halo_sft.py` re-checks it against the Halo file.
+
+## Step 5 — Training-script prep (no launches, $0)
+
+**`scripts/build_sft_v3.py` (new): one reproducible v3 dataset directory that both launchers train on.**
+- Runs generate → cached rewording → `glaive-slice --n 800` → export (full / 500 / mix).
+- Writes `manifest-v3.json` (`data_version: v3`, sha256 + row count for every file, generator commit, rewording stats).
+- Refuses to overwrite a directory it did not build.
+- `--out data/sft-v3` (gitignored) reproduced the Step 4 files byte for byte, in 34 s:
+  - train-mix `e963fb9b…`, train-500 `1d2b2d73…`, eval `ded3a43d…`
+  - train (PhoneRef only, 4,949 rows) `4ccc1551…`
+- The v2 wording source is the v2 `train-mix.jsonl` (local copy in the Antigravity session scratch). The HF `fb3407a9` `halo/train.jsonl` / `enriched_sft.jsonl` should work the same way, but this is not checked here because the repo is private and no download was made.
+
+**`scripts/modal_halo.py`:**
+- Default (v2) behaviour is unchanged: `gshost1/phoneref-ios-sft@fb3407a9`, Glaive 400.
+- `PHONEREF_GLAIVE_N` makes the slice size configurable. It enters the cache key only when it is not 400.
+- `PHONEREF_DATA_VERSION=v3 PHONEREF_DATA_DIR=data/sft-v3/halo`:
+  - bakes the local build into the image at `/phoneref_data_v3` and checks it against `manifest-v3.json` both at launch and in the container;
+  - caches it under `/runs/data/v3-<manifest hash>`;
+  - attaches no HF secret and makes no HF download.
+- v3 refuses `PHONEREF_DATA_REPO`, `PHONEREF_DATA_REV` and `PHONEREF_GLAIVE_N`, and refuses to run without `PHONEREF_DATA_DIR`. So a v3 run cannot silently fall back to fb3407a9.
+- Recipe guard:
+  - `*-v3*` recipes need v3 data;
+  - v2 recipes refuse v3 data, except the 500-row smoke, whose run name gets a `-v3data` tag.
+- Checked with the real Modal SDK (import only, no `modal run`):
+  - v3 env imports with `DATA_REPO=''` and no secrets;
+  - v3 plus `PHONEREF_DATA_REV=fb3407a9…` exits with "does not apply to v3";
+  - the default stays on fb3407a9 with Glaive 400.
+
+**`scripts/hf_halo_sft.py`:**
+- `BUCKET` comes from `HF_SFT_BUCKET` (default `Sberm/phoneref-qwen35-sft`, the account `hf auth whoami` reports here). The `cioran123` namespace is refused.
+- New runs `v3-smoke` (500-row recipe, 20m) and `v3-full-mix` (`phoneref-qwen35-4b-sft-v3-mix.yaml`, 210m vs 150m for +35% tokens).
+- v3 runs stage and read `inputs-v3/` (`stage --data-version v3`) and write `outputs/v3-*`, so the v2 `inputs/` and `outputs/full-mix` are never overwritten.
+- `stage` checks data against version: v3 needs `manifest-v3.json` carried through `prep`, with prepped source sha256s equal to the build's; v2 refuses a v3 dir.
+- `prep --src data/sft-v3/halo` output is byte-identical to the Step 4 render-checked Qwen file.
+- Not run: `stage` (creates and syncs an HF bucket) and `launch`.
+
+**Recipes:**
+- `recipes/phoneref-sft-v3-mix.yaml` (Inkling) and `recipes/phoneref-qwen35-4b-sft-v3-mix.yaml` (Qwen3.5-4B) are identical to the v2 full-mix recipes except `output_dir` (`checkpoints/phoneref-sft-v3-mix`, `checkpoints/phoneref-qwen35-4b-sft-v3-mix`). This keeps v2 vs v3 a pure data comparison.
+- Estimated steps at ~65k tokens per step: ~231 for Inkling and ~237 for Qwen (v2: ~167 / ~172).
+
+**Tests:** new `tests/test_sft_v3_launchers.py` (24 tests) covers data-source guards, sha verification, the recipe ↔ data-version guard, the bucket guard, per-version inputs prefixes and recipe parity.
+
+**Readiness (read-only):**
+- `hf auth whoami` → `user=Sberm`: logged in, and the bucket default points there.
+- `modal profile current` → `gshost1`; `modal volume ls phoneref-runs` lists `bench-cache data logs ckpt models`.
+- The Modal secret `hf-token` is not needed for v3. The `phoneref-serve` secret is still needed for `modal serve`; not checked, since that would mean listing secrets.
+
+**Blockers before training (need George):**
+1. Choose the launcher, then approve the spend.
+   - Modal H200: Inkling, ~55–95 min. This is an extrapolation of v2's 40–70 min × 1.35.
+   - HF Jobs h200: Qwen, 210m cap.
+2. For HF: run `stage --data-version v3`. This creates the private bucket `Sberm/phoneref-qwen35-sft` (outward-facing, $0 storage).
+3. Optional: a paid GLM rewording pass for the 650 new v3 rows. Not needed to train.
