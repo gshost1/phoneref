@@ -38,3 +38,14 @@ Laptop (keysrs-server), branch `feat/iosworld-6model-eval`. HF Jobs on `Sberm` (
 - New HF job `6b18b8e4126924c4c851f869` (rtx-pro-6000, 2h timeout, worst case $5.50), launched 02:11 UTC with 0 jobs running.
 - Gate 02:17 UTC: 200 `['phoneref-inkling']`, wrong token → 401, 3/3 PASS `open_app {"app": "Clock"}` (13.0 / 3.0 / 0.6 s).
 - Secrets re-pointed to the new job; dispatched run `48211991134` (`model_label=inkling-v2-nvfp4-s3fill`, `shards=5`, `task_ids` = 26 shard-3 IDs) at 02:18 UTC.
+- Fill run `48211991134`: all 5 shards `success` (tasks 02:28 → 03:13–03:19 UTC). Spot-check 15 min in: all 5 shards running tasks, GPU 0/0/0/0/100 %.
+- HF job `6b18b8e4126924c4c851f869` cancelled 03:20 UTC after **1.14 h ≈ $3.13**; `hf jobs ps` → "No running jobs".
+
+## Sweep 3/4 `inkling-v2-nvfp4` — DONE
+- **Verified (main 4 shards + 5 fill shards):** 133/133 tasks, **133 trajectories**, 3,295 steps (mean 24.8), **12,891 PNGs**, 7.6 GB compressed; 0 harness wall-timeouts; 64 `ok`, 69 hit iOSWorld's 420 s task budget (partial trajectories kept). Median task 428 s.
+- `source_latency.json` main shards: ok 745/685/656/625, failed 15/14/10/10, client timeouts 10/9/4/3, p50 2.6–3.4 s, p90 9.9–13.7 s, 32–38 Appium sessions per shard. Fill shards: p50 2.8–6.1 s, p90 9.2–26.7 s.
+- **GPU total: 3.58 h + 1.14 h = 4.72 h ≈ $12.97** (rtx-pro-6000).
+
+## Sweep 4/4 `qwen35-4b-sft-bf16` — launched
+- HF job `6b18c8fd126924c4c8520f27` (Sberm/phoneref-qwen35-4b-sft-bf16, l4x1 $0.80/h, 4h, worst case $3.20), launched 03:20 UTC with 0 jobs running.
+- Gate 03:26 UTC: 200 `['phoneref-4b']`, wrong token → 401, 3/3 PASS `open_app {"app": "Clock"}` (1.5 / 1.3 / 1.2 s). Secrets set; dispatched run `48220876668` at 03:26 UTC.

@@ -100,8 +100,8 @@ Landed on main: #36–#49; this pass adds the numbers; numbers in `runs/benchmar
 - [ ] Sweep 1/6 `inkling-base` (Modal `RTX-PRO-6000`, run `48003915937`, Modal stopped & verified 0 active tasks, eval secrets cleared): **4/5 shards downloaded** (`6.3 GB` in `runs/iosworld-artifacts/inkling-base/`): **106/133 tasks, 98 trajectories, 10,350 PNGs** (`shard 0`: 27/26, `shard 2`: 27/24, `shard 3`: 26/23 [cancelled at 4h after running all 26], `shard 4`: 26/25; `shard 1` hit 4h cap mid-upload -> 27 tasks missing, plus 8 tasks with `trajectory=false` from 900s wall-timeouts). **Root cause of 4h slowdown:** 40 WDA `getPageSource` 60s timeouts + Appium reconnects (~100 s/step waste, ~67 min burned across 4 shards) on heavy SwiftUI screens (`multi-092`, `lockedin-002`, etc.). Next: fix WDA quiescence/timeout bottleneck in `phoneref-iosworld-eval`, backfill missing ~35 `inkling-base` tasks on `Sberm` HF if desired
 - [ ] Sweeps 2–4 on `Sberm` HF GPUs (`--repo-owner Sberm --expose-public` + `SERVE_TOKEN`; **GGUF sweeps dropped by George Dec 8**; log `runs/iosworld-sweeps-log.md`):
   - [x] `qwen35-4b-base` (`l4x1`, run `48137213136`, HF `6b18532a…` cancelled after 3.64 h ≈ $2.91): **133/133 tasks, 133 trajectories, 12,817 PNGs**; 78/133 hit iOSWorld's 420 s task budget (partial trajectories kept)
-  - [ ] `inkling-v2-nvfp4` (`rtx-pro-6000`, run `48179393506`, HF `6b188671…`)
-  - [ ] `qwen35-4b-sft-bf16` (`l4x1`)
+  - [x] `inkling-v2-nvfp4` (`rtx-pro-6000`, run `48179393506` + shard-3 fill `48211991134` after GitHub never scheduled shard 3 [macOS capacity]; 4.72 GPU-h ≈ $12.97): **133/133 tasks, 133 trajectories, 12,891 PNGs**; 69/133 hit the 420 s task budget
+  - [ ] `qwen35-4b-sft-bf16` (`l4x1`, run `48220876668`, HF `6b18c8fd…`)
   - [ ] `inkling-base` 35-task backfill (`rtx-pro-6000`, IDs in `runs/iosworld-meta/inkling-base-backfill-ids.txt`)
 - [ ] Download 5 shard artifacts/model, verify 133/133 + PNGs; OpenAI judge cost estimate -> George; `runs/iosworld-results-2026-12-07.md`; clear repo secrets
 
