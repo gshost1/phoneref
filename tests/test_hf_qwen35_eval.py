@@ -261,3 +261,21 @@ def test_shell_missing_source_exits_2(tmp_path):
     assert r.returncode == 2 and "hf_qwen35_eval.py stage" in r.stdout
     # the EXIT trap still copied the log to the bucket
     assert (tmp_path / "bk" / "outputs" / "eval-2026-12-06" / "base" / "job.log").exists()
+
+
+def test_v3_overrides_and_defaults_unchanged():
+    cmd = mod.build_job_command(variant="sft-v3", bucket="Sberm/phoneref-qwen35-sft", src_prefix="inputs/src-eval-v3",
+                                out_prefix="outputs/eval-2026-12-10-v3")
+    assert "MODEL_REPO=Sberm/phoneref-qwen35-4b-sft-v3-bf16" in cmd and "RUN_TAG=sft-v3" in cmd
+    assert "BUCKET_OUT_PREFIX=outputs/eval-2026-12-10-v3" in cmd and "SRC=/bucket/inputs/src-eval-v3" in cmd
+    assert "hf://buckets/Sberm/phoneref-qwen35-sft:/bucket" in cmd
+    assert cmd[-1] == "/bucket/inputs/src-eval-v3/scripts/hf_qwen35_eval.sh"
+    assert "MODEL_REPO=x/y" in mod.build_job_command(variant="sft", model_repo="x/y")
+    assert "SRC=/bucket/inputs/src-eval" in mod.build_job_command(variant="sft")  # default untouched
+
+
+def test_launch_cli_dry_run_overrides(capsys):
+    rc = mod.main(["launch", "--variant", "sft-v3", "--dry-run", "--bucket", "Sberm/b", "--src-prefix", "inputs/s",
+                   "--out-prefix", "outputs/o"])
+    out = capsys.readouterr().out
+    assert rc == 0 and "hf://buckets/Sberm/b:/bucket" in out and "SRC=/bucket/inputs/s" in out
