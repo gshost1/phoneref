@@ -60,7 +60,7 @@ Exit code 0 = Gate 2 PASS, 1 = FAIL. Stop there on FAIL; only a PASS earns the 1
 Checked: `recipes/phoneref-offline-grpo-whitecircle.yaml`, `phoneref/whitecircle_offline.py` (990 lines), `scripts/run_whitecircle_prep.sh`, `tests/test_whitecircle_offline.py`, against a local Halo checkout of `whitecircle/halo@competition` (`/tmp/halo-competition`, local head 71fadc48 = Dec 5; fetched `origin/competition` = f46dfdbb, Dec 9; the offline-GRPO diff between them is image-group support only, no text-path change).
 
 ## Status
-- `pytest tests/test_inkling_canary.py tests/test_whitecircle_offline.py`: **95 passed, 6 skipped** (skips are live/halo/env-gated tests).
+- `pytest tests/test_inkling_canary.py tests/test_whitecircle_offline.py`: **101 passed** with PyYAML (`uv run --no-project --with pyyaml --with pytest python -m pytest ...`). In the repo venv, which lacks `yaml`, 95 pass and the 6 recipe/patch tests skip.
 - `scripts/run_whitecircle_prep.sh --dry-run` runs clean at $0 (validates the 4 policies, builds the 8-row/32-completion smoke sample, prints the commands; touches no API).
 - White Circle live smoke (Dec 7, `runs/whitecircle-smoke-results-2026-12-07.md`) covered the API half only (REST mirror; `halo run ...` entrypoints never executed). **No Halo offline-GRPO run has ever been executed on Inkling-2-Mini** — the recipe itself says "NOT VERIFIED on a live Halo run".
 
