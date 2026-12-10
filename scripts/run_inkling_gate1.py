@@ -35,6 +35,10 @@ TIMEOUT = "30m"
 VARIANTS = {
     "v3-100": "Sberm/phoneref-inkling-2-mini-v3-nvfp4",
     "v3-030": "Sberm/phoneref-inkling-2-mini-v3-scale03-nvfp4",
+    "v4-ckpt72": "Sberm/phoneref-inkling-2-mini-v4-ckpt72-nvfp4",
+    "v4-ckpt40": "Sberm/phoneref-inkling-2-mini-v4-ckpt40-nvfp4",
+    "v4-ckpt60": "Sberm/phoneref-inkling-2-mini-v4-ckpt60-nvfp4",
+    "v4-ckpt72-070": "Sberm/phoneref-inkling-2-mini-v4-ckpt72-scale07-nvfp4",
 }
 TOKEN_FILE = Path.home() / ".cache" / "huggingface" / "token"
 HF = ["uvx", "--from", "huggingface_hub", "hf"]

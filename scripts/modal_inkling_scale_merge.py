@@ -34,7 +34,7 @@ image = (
 
 @app.function(image=image, volumes={"/hf": hf_cache, "/runs": runs}, secrets=[modal.Secret.from_name("tmp-sberm-hf")],
               cpu=4, memory=16384, timeout=3000)
-def merge_and_upload(scale_mult: float, repo: str, out_name: str) -> str:
+def merge_and_upload(scale_mult: float, repo: str, out_name: str, adapter: str = ADAPTER) -> str:
     from huggingface_hub import HfApi, snapshot_download
 
     token = os.environ["HF_TOKEN"]
@@ -46,7 +46,7 @@ def merge_and_upload(scale_mult: float, repo: str, out_name: str) -> str:
     base_dir = snapshot_download(BASE_REPO, token=False)  # public repo: no token, never 403 on a locked one
     print(f"base snapshot: {base_dir}", flush=True)
     for dry in (["--dry-run"], []):
-        subprocess.run([sys.executable, f"{SRC}/merge_inkling_nvfp4.py", "--base", base_dir, "--adapter", ADAPTER,
+        subprocess.run([sys.executable, f"{SRC}/merge_inkling_nvfp4.py", "--base", base_dir, "--adapter", adapter,
                         "--out", str(tmp), "--scale-mult", str(scale_mult), *dry], check=True)
     if out.exists():
         shutil.rmtree(out)
@@ -64,5 +64,5 @@ def merge_and_upload(scale_mult: float, repo: str, out_name: str) -> str:
 
 @app.local_entrypoint()
 def main(scale_mult: float = 0.3, repo: str = "Sberm/phoneref-inkling-2-mini-v3-scale03-nvfp4",
-         out_name: str = "inkling-v3-scale03-nvfp4"):
-    print(merge_and_upload.remote(scale_mult, repo, out_name))
+         out_name: str = "inkling-v3-scale03-nvfp4", adapter: str = ADAPTER):
+    print(merge_and_upload.remote(scale_mult, repo, out_name, adapter))
