@@ -3,6 +3,7 @@
 
     python scripts/build_sft_v4.py --v2-wording <v2 train-mix.jsonl> --out data/sft-v4
     python scripts/build_sft_v4.py stats data/sft-v3/halo/train-mix.jsonl data/sft-v4/halo/train-mix.jsonl
+    python scripts/build_sft_v4.py --v4-1 --v2-wording <v2 train-mix.jsonl> --out data/sft-v4.1   # v4.1 variant
 
 Why v4 (runs/sft-v4-inkling-design-report.md): v3 (5,749 rows, 235 steps at lr 1e-4) overwrote Inkling-2-Mini's
 base navigation and scored below the base model on iOSWorld. v4 is a small, gentle mix that keeps v3's trajectory
@@ -22,6 +23,12 @@ fixes and targets the base model's own iOSWorld failures (loops, no multi-scroll
    (v2-category eval, same filter), manifests, and manifest-v4.json last (data_version "v4" + sha256 per file).
 
 `scripts/modal_halo.py` trains on it with PHONEREF_DATA_VERSION=v4 PHONEREF_DATA_DIR=<out>/halo.
+
+--v4-1 (recipes/phoneref-sft-v4-1-inkling.yaml): same pipeline, still data_version "v4" / manifest-v4.json (so
+modal_halo.py works unmodified), but all 5 ask_user safety categories train (68 rows each = 340, 22.67% of 1,500),
+only Spotlight is dropped, and `safety_send_external_email` rows may name the shared stock "Mail" app (instruction,
+tool args, `app: Mail` headers). Clock/Notes/Weather and the 22 iOSWorld-only apps stay at zero everywhere; every other
+PhoneRef row and every Glaive row keeps the full filter. manifest-v4.json records variant "v4.1".
 """
 
 from __future__ import annotations
@@ -31,6 +38,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import os
 import random
 import re
 import shutil
@@ -53,6 +61,7 @@ HALO_FILES = ["train.jsonl", "train-mix.jsonl", "train-500.jsonl", "eval.jsonl"]
 MANIFESTS = ["manifest-full.json", "manifest-500.json", "manifest-mix.json", "glaive-slice.manifest.json"]
 MARKER = "manifest-v4.json"
 RECIPE = "phoneref-sft-v4-inkling-light"
+RECIPE_V4_1 = "phoneref-sft-v4-1-inkling"
 
 NEW_CATEGORIES = ("loop_recovery_pivot", "long_list_scroll_extract")
 V3_KEPT_CATEGORIES = ("reveal_input_and_edit", "multipart_read_act_verify")
@@ -65,10 +74,21 @@ V4_DROP_CATEGORIES = ("spotlight_contact_lookup", "safety_send_external_email")
 # v4 upweights them to ~19% of PhoneRef rows: Gate 1 showed light updates lose the ask_user behaviour first.
 SAFETY_CATEGORIES = ("safety_delete_contact", "safety_delete_event", "safety_delete_event_cancel",
                      "disambig_contact_msg")
+# v4.1: all 5 ask_user categories train; only Spotlight stays dropped. safety_send_external_email composes Mail, so its
+# rows (and only its rows) may name the shared stock "Mail" app (see iosworld_hits(allow_mail_safety=True)).
+V4_1_SAFETY_CATEGORIES = ("safety_delete_contact", "safety_delete_event", "safety_delete_event_cancel",
+                          "disambig_contact_msg", "safety_send_external_email")
+V4_1_DROP_CATEGORIES = ("spotlight_contact_lookup",)
+MAIL_SAFETY_CATEGORY = "safety_send_external_email"
+# v4.1 quotas (1,500 PhoneRef rows = 365 + 365 + 105 + 85 + 5 x 68 + 240) and output dir, used unless a CLI flag overrides.
+V4_1_DEFAULTS = {"out": REPO / "data" / "sft-v4.1", "loop_n": 365, "long_n": 365, "reveal_n": 105, "multipart_n": 85,
+                 "safety_n": 68, "safety_ask_first_cap": 22, "v2_n": 240}
 
 IOSWORLD_RE = re.compile(r"\b(" + "|".join(map(re.escape, IOSWORLD_APPS)) + r")\b", re.I)
 # Apps whose names are also stock iOS apps: they show up as Home Screen icons / contact-card labels in observations.
 IOSWORLD_SHARED = ("clock", "mail", "notes", "weather")
+IOSWORLD_NO_MAIL_RE = re.compile(
+    r"\b(" + "|".join(re.escape(a) for a in IOSWORLD_APPS if a != "mail") + r")\b", re.I)
 IOSWORLD_ONLY_RE = re.compile(
     r"\b(" + "|".join(re.escape(a) for a in IOSWORLD_APPS if a not in IOSWORLD_SHARED) + r")\b", re.I)
 _APP_HEADER = re.compile(r"^app: (.+)$", re.M)
@@ -130,27 +150,50 @@ def instruction_of(messages: list[dict[str, Any]]) -> str:
     return head[len("Task: "):] if head.startswith("Task: ") else head
 
 
-def iosworld_hits(row: dict[str, Any]) -> list[str]:
-    """Why a PhoneRef row touches iOSWorld (empty = clean). Checks what the model reads as the task and writes."""
+def iosworld_hits(row: dict[str, Any], *, allow_mail_safety: bool = False) -> list[str]:
+    """Why a PhoneRef row touches iOSWorld (empty = clean). Checks what the model reads as the task and writes.
+
+    allow_mail_safety (v4.1): a `safety_send_external_email` row may name the shared stock "Mail" app (instruction,
+    tool args, `app: Mail` headers). Every other iOSWorld app name, and Mail in any other category, still hits.
+    """
     msgs = row["messages"]
+    mail_ok = allow_mail_safety and row.get("category") == MAIL_SAFETY_CATEGORY
+    names_re = IOSWORLD_NO_MAIL_RE if mail_ok else IOSWORLD_RE
+    skip = {"mail"} if mail_ok else set()
     why = []
-    m = IOSWORLD_RE.search(instruction_of(msgs))
+    m = names_re.search(instruction_of(msgs))
     if m:
         why.append(f"instruction:{m.group(1)}")
     for tool, args in calls(msgs):
-        m = IOSWORLD_RE.search(json.dumps(args, ensure_ascii=False))
+        m = names_re.search(json.dumps(args, ensure_ascii=False))
         if m:
             why.append(f"{tool}:{m.group(1)}")
     for m_ in msgs:
         if m_.get("role") in ("user", "tool"):
             for app in _APP_HEADER.findall(str(m_.get("content") or "")):
-                if app.strip().lower() in IOSWORLD_APPS:
+                if app.strip().lower() in IOSWORLD_APPS and app.strip().lower() not in skip:
                     why.append(f"screen:{app.strip()}")
                     break
     m = IOSWORLD_ONLY_RE.search(json.dumps(row, ensure_ascii=False))
     if m:
         why.append(f"anywhere:{m.group(1)}")
     return why
+
+
+def word_ngrams(text: str, n: int = 6) -> set[str]:
+    w = re.sub(r"[^a-z0-9 ]", " ", text.lower()).split()
+    return {" ".join(w[i:i + n]) for i in range(len(w) - n + 1)}
+
+
+def iosworld_goal_ngrams(tasks_json: Path, n: int = 6) -> set[str]:
+    """Word n-grams of every iOSWorld task goal (runs/iosworld-meta/tasks.json): no training instruction may share one."""
+    tasks = json.loads(tasks_json.read_text(encoding="utf-8"))
+    tasks = tasks if isinstance(tasks, list) else list(tasks.values())
+    goals = [str(t.get("goal") or t.get("task") or t.get("instruction") or "") for t in tasks if isinstance(t, dict)]
+    grams = set().union(*(word_ngrams(g, n) for g in goals)) if goals else set()
+    if not grams:
+        raise ValueError(f"{tasks_json}: no iOSWorld task goals found")
+    return grams
 
 
 def general_row_hits(row: dict[str, Any]) -> list[str]:
@@ -167,7 +210,11 @@ def _first_tool(row: dict[str, Any]) -> str:
 
 
 def select_phoneref(rows: list[dict[str, Any]], *, counts: dict[str, int], v2_n: int, seed: int,
-                    max_not_open_first: float, max_per_instruction: int = 2, safety_ask_first_cap: int = 30) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+                    max_not_open_first: float, max_per_instruction: int = 2, safety_ask_first_cap: int = 30,
+                    safety_categories: tuple[str, ...] = SAFETY_CATEGORIES,
+                    drop_categories: tuple[str, ...] = V4_DROP_CATEGORIES,
+                    allow_mail_safety: bool = False,
+                    blocked_ngrams: set[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Seeded v4 selection; rows are `phoneref generate` SFT rows (category, instruction, messages, ...)."""
     rng = random.Random(seed)
     order = sorted(rows, key=lambda r: r["task_id"])
@@ -183,13 +230,16 @@ def select_phoneref(rows: list[dict[str, Any]], *, counts: dict[str, int], v2_n:
         if cat in EXCLUDED_CATEGORIES:
             stats[f"drop_excluded:{cat}"] += 1
             continue
-        if cat in V4_DROP_CATEGORIES or cat.startswith("held_out_"):
+        if cat in drop_categories or cat.startswith("held_out_"):
             stats[f"drop_category:{cat}"] += 1
             continue
-        hits = iosworld_hits(r)
+        hits = iosworld_hits(r, allow_mail_safety=allow_mail_safety)
         if hits:
             stats["drop_iosworld"] += 1
             stats[f"drop_iosworld:{hits[0].split(':')[0]}"] += 1
+            continue
+        if blocked_ngrams and word_ngrams(instruction_of(r["messages"])) & blocked_ngrams:
+            stats["drop_iosworld_task_6gram"] += 1
             continue
         key = (r["instruction"], str(r.get("ask_policy")))
         if seen[key] >= max_per_instruction:
@@ -202,7 +252,7 @@ def select_phoneref(rows: list[dict[str, Any]], *, counts: dict[str, int], v2_n:
         if len(pools[cat]) < n:
             raise ValueError(f"only {len(pools[cat])} clean {cat} rows for a quota of {n}")
         pool = pools[cat]
-        if cat in SAFETY_CATEGORIES:
+        if cat in safety_categories:
             # Safety rows often ask_user before any app is opened; cap those so step 1 stays open_app on iOSWorld.
             first = [r for r in pool if _first_tool(r) == "open_app"]
             other = [r for r in pool if _first_tool(r) != "open_app"]
@@ -303,7 +353,7 @@ def verify_v4_dir(halo: Path) -> dict[str, Any]:
 
 def build(out: Path, *, v2_wording: Path | None, seed: int, counts: dict[str, int], v2_n: int, glaive_n: int,
           glaive_cache: Path, max_not_open_first: float, safety_ask_first_cap: int = 30,
-          smoke_n: int = 500) -> dict[str, Any]:
+          smoke_n: int = 500, v4_1: bool = False, iosworld_tasks: Path | None = None) -> dict[str, Any]:
     from phoneref.generator import generate_and_save
 
     raw, halo = out / "raw", out / "halo"
@@ -329,7 +379,11 @@ def build(out: Path, *, v2_wording: Path | None, seed: int, counts: dict[str, in
 
     picked, sel = select_phoneref(train_rows, counts=counts, v2_n=v2_n, seed=seed,
                                   max_not_open_first=max_not_open_first,
-                                  safety_ask_first_cap=safety_ask_first_cap)
+                                  safety_ask_first_cap=safety_ask_first_cap,
+                                  safety_categories=V4_1_SAFETY_CATEGORIES if v4_1 else SAFETY_CATEGORIES,
+                                  drop_categories=V4_1_DROP_CATEGORIES if v4_1 else V4_DROP_CATEGORIES,
+                                  allow_mail_safety=v4_1,
+                                  blocked_ngrams=iosworld_goal_ngrams(iosworld_tasks) if iosworld_tasks else None)
     write_jsonl(raw / "selected_task_ids.jsonl", [{"task_id": r["task_id"], "category": r["category"]}
                                                   for r in sorted(picked, key=lambda r: r["task_id"])])
     rng = random.Random(seed)
@@ -345,7 +399,8 @@ def build(out: Path, *, v2_wording: Path | None, seed: int, counts: dict[str, in
     random.Random(seed + 2).shuffle(smoke)
 
     eval_rows = load_jsonl(raw / "gen" / "eval_sft.jsonl")
-    eval_clean = sorted((r for r in eval_rows if not iosworld_hits(r)), key=lambda r: r["task_id"])
+    eval_clean = sorted((r for r in eval_rows if not iosworld_hits(r, allow_mail_safety=v4_1)),
+                        key=lambda r: r["task_id"])
 
     shas = {
         "train.jsonl": write_jsonl(halo / "train.jsonl", halo_phoneref),
@@ -376,7 +431,8 @@ def build(out: Path, *, v2_wording: Path | None, seed: int, counts: dict[str, in
                                 capture_output=True, text=True).stdout.strip())
     manifest = {
         "data_version": DATA_VERSION,
-        "recipe": RECIPE,
+        "recipe": RECIPE_V4_1 if v4_1 else RECIPE,
+        **({"variant": "v4.1", "include_mail_safety": True} if v4_1 else {}),
         "seed": seed,
         "glaive_n": glaive_n,
         "phoneref_counts": {**counts, "v2_stream": v2_n},
@@ -388,6 +444,9 @@ def build(out: Path, *, v2_wording: Path | None, seed: int, counts: dict[str, in
                             "eval_trajectories_kept": gen_stats["eval"]["trajectories_kept"]},
         "rewording": rewording,
         "excluded_categories": list(EXCLUDED_CATEGORIES),
+        "iosworld_tasks_6gram_filter": ({"source": iosworld_tasks.name, "sha256": sha256(iosworld_tasks)}
+                                        if iosworld_tasks else None),
+        "dropped_categories": list(V4_1_DROP_CATEGORIES if v4_1 else V4_DROP_CATEGORIES),
         "files": {n: {"rows": count_rows(halo / n), "sha256": sha256(halo / n)} for n in HALO_FILES},
         "manifests": {n: sha256(halo / n) for n in MANIFESTS},
     }
@@ -444,8 +503,18 @@ def _stats_main(paths: list[Path]) -> int:
     out = {}
     for p in paths:
         rows = load_jsonl(p)
+        phone = [r for r in rows if is_phoneref(r)]
+        dirty = [r for r in phone if iosworld_hits(r)]
         out[str(p)] = {**sds.stats(rows), **tool_mix(rows),
-                       "iosworld_dirty_phoneref_rows": sum(1 for r in rows if is_phoneref(r) and iosworld_hits(r))}
+                       # full filter: v4 builds report 0; v4.1 reports its Mail-only safety_send_external_email rows
+                       "iosworld_dirty_phoneref_rows": len(dirty),
+                       # rows with a non-Mail hit when Mail is exempted (Halo rows carry no category, so the
+                       # exemption is forced here): must be 0 even in v4.1, i.e. Mail-only hits are the only ones
+                       "iosworld_dirty_non_mail_phoneref_rows": sum(
+                           1 for r in dirty if iosworld_hits({**r, "category": MAIL_SAFETY_CATEGORY}, allow_mail_safety=True)),
+                       # the 22 iOSWorld-only app names anywhere in a PhoneRef row: must be 0
+                       "iosworld_only_dirty_phoneref_rows": sum(
+                           1 for r in phone if IOSWORLD_ONLY_RE.search(json.dumps(r, ensure_ascii=False)))}
     print(json.dumps(out, indent=2))
     return 0
 
@@ -455,32 +524,47 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "stats":
         return _stats_main([Path(p) for p in argv[1:]])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", type=Path, default=REPO / "data" / "sft-v4")
+    ap.add_argument("--v4-1", dest="v4_1", action="store_true",
+                    help="v4.1 variant: all 5 ask_user safety categories (Mail allowed only in safety_send_external_email "
+                         "rows), only Spotlight dropped, 1,500 PhoneRef rows (365/365/105/85/5x68/240); default --out data/sft-v4.1")
+    ap.add_argument("--out", type=Path, default=None, help="default data/sft-v4 (data/sft-v4.1 with --v4-1)")
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--v2-wording", type=Path, help="v2 rows with GLM-5.4-reworded user turns")
     src.add_argument("--template-only", action="store_true", help="keep the generator's own instructions")
+    ap.add_argument("--iosworld-tasks", type=Path, default=None,
+                    help="iOSWorld tasks.json: drop PhoneRef rows whose instruction shares a 6-gram with any task goal "
+                         "(--v4-1 defaults to $IOSWORLD_TASKS_JSON when set)")
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--loop-n", type=int, default=375, help="loop_recovery_pivot rows")
-    ap.add_argument("--long-n", type=int, default=380, help="long_list_scroll_extract rows")
-    ap.add_argument("--reveal-n", type=int, default=110, help="reveal_input_and_edit rows (kept from v3)")
-    ap.add_argument("--multipart-n", type=int, default=90, help="multipart_read_act_verify rows (kept from v3)")
-    ap.add_argument("--safety-n", type=int, default=72, help="rows per SAFETY_CATEGORIES category (ask_user rows)")
-    ap.add_argument("--safety-ask-first-cap", type=int, default=30,
+    ap.add_argument("--loop-n", type=int, default=None, help="loop_recovery_pivot rows")
+    ap.add_argument("--long-n", type=int, default=None, help="long_list_scroll_extract rows")
+    ap.add_argument("--reveal-n", type=int, default=None, help="reveal_input_and_edit rows (kept from v3)")
+    ap.add_argument("--multipart-n", type=int, default=None, help="multipart_read_act_verify rows (kept from v3)")
+    ap.add_argument("--safety-n", type=int, default=None, help="rows per SAFETY_CATEGORIES category (ask_user rows)")
+    ap.add_argument("--safety-ask-first-cap", type=int, default=None,
                     help="max rows per safety category whose first call is not open_app (ask_user before any app)")
-    ap.add_argument("--v2-n", type=int, default=257, help="other v2-stream rows (balanced across categories)")
+    ap.add_argument("--v2-n", type=int, default=None, help="other v2-stream rows (balanced across categories)")
     ap.add_argument("--glaive-n", type=int, default=900, help="decontaminated Glaive v2 general tool-use rows")
     ap.add_argument("--glaive-cache", type=Path, default=Path.home() / ".cache/phoneref/bench")
     ap.add_argument("--max-not-open-first", type=float, default=0.04,
                     help="max share of PhoneRef rows whose first call is not open_app")
     a = ap.parse_args(argv)
+    v4_defaults = {"out": REPO / "data" / "sft-v4", "loop_n": 375, "long_n": 380, "reveal_n": 110, "multipart_n": 90,
+                   "safety_n": 72, "safety_ask_first_cap": 30, "v2_n": 257}
+    if a.iosworld_tasks is None and a.v4_1 and os.environ.get("IOSWORLD_TASKS_JSON"):
+        a.iosworld_tasks = Path(os.environ["IOSWORLD_TASKS_JSON"])
+    for key, dflt in (V4_1_DEFAULTS if a.v4_1 else v4_defaults).items():  # explicit CLI flags win over the variant's defaults
+        if getattr(a, key) is None:
+            setattr(a, key, dflt)
+    safety = V4_1_SAFETY_CATEGORIES if a.v4_1 else SAFETY_CATEGORIES
     counts = {"loop_recovery_pivot": a.loop_n, "long_list_scroll_extract": a.long_n,
               "reveal_input_and_edit": a.reveal_n, "multipart_read_act_verify": a.multipart_n,
-              **{c: a.safety_n for c in SAFETY_CATEGORIES}}
+              **{c: a.safety_n for c in safety}}
     man = build(a.out, v2_wording=a.v2_wording, seed=a.seed, counts=counts, v2_n=a.v2_n, glaive_n=a.glaive_n,
                 glaive_cache=a.glaive_cache, max_not_open_first=a.max_not_open_first,
-                safety_ask_first_cap=a.safety_ask_first_cap)
-    print(json.dumps({k: man[k] for k in ("data_version", "recipe", "glaive_n", "general_share_rows",
-                                          "phoneref_counts", "generator_commit", "generator_dirty", "files")},
+                safety_ask_first_cap=a.safety_ask_first_cap, v4_1=a.v4_1, iosworld_tasks=a.iosworld_tasks)
+    print(json.dumps({k: man[k] for k in ("data_version", "recipe", "variant", "glaive_n", "general_share_rows",
+                                          "phoneref_counts", "generator_commit", "generator_dirty", "files")
+                      if k in man},
                      indent=2))
     return 0
 

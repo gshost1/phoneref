@@ -1,0 +1,62 @@
+# phoneref SFT v4.1 "Inkling" (Inkling-2-Mini LoRA, 1x H200): v4 data with all 5 ask_user safety categories (Mail restored)
+# and a stronger update, so one Modal run brackets the Gate 1 eval_loss target (~0.10-0.20).
+# Why: v4 (lr 2e-5 x ~80 steps, 1 epoch) is deliberately gentle; v4.1 keeps its gentle data discipline but trains harder
+# (runs/sft-v4-1-prep-report.md):
+# - Data: scripts/build_sft_v4.py --v4-1 (seed 42) -> data/sft-v4.1/halo/train-mix.jsonl, 2,400 rows = 1,500 PhoneRef
+#   (365 loop_recovery_pivot, 365 long_list_scroll_extract, 105 reveal_input_and_edit, 85 multipart_read_act_verify,
+#   340 ask_user rows = 68 x 5 safety categories incl. safety_send_external_email (22.67%), 240 v2-stream rows;
+#   Spotlight dropped, no app_discovery_open / honest_giveup_missing_app) + 900 Glaive v2 general tool-use rows (37.5%).
+#   Zero iOSWorld-only app names anywhere; the shared stock "Mail" app name is allowed ONLY in
+#   safety_send_external_email rows (Clock/Notes/Weather and the 22 iOSWorld-only apps stay at zero everywhere).
+# - Update size: lr 5e-5 (v4: 2e-5; v3: 1e-4) x 1.5 epochs (~108-110 optimizer steps of ~64k packed tokens on
+#   ~4.7M tokens/epoch). Checkpoints every 20 steps and ALL six kept (20, 40, 60, 80, 100, final): 40/60 are pure
+#   1-epoch checkpoints, 80/100/final are the stronger ones, so Gate 1 can pick the sweet spot in a single run.
+# Launch (Modal; local v4.1 build only, built with --v4-1; never the v2 HF commit or the v3 build):
+#   python3 scripts/build_sft_v4.py --v4-1 --v2-wording <v2 train-mix.jsonl> --out data/sft-v4.1
+#   PHONEREF_DATA_VERSION=v4 PHONEREF_DATA_DIR=data/sft-v4.1/halo modal run scripts/modal_halo.py::train --recipe phoneref-sft-v4-1-inkling
+
+# --- Model ---
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+pad_token: "<|endoftext|>"
+moe_balancing: none
+
+# --- LoRA (attention of the text tower, same targets as v2/v3) ---
+use_peft: true
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+# --- Dataset ---
+dataset: data/phoneref/train-mix.jsonl
+conversation_field: messages
+tools_field: tools
+reasoning_effort_field: reasoning_effort   # every row is "none": the served model must get the same level
+assistant_message_template: "<|message_model|>"
+train_on_completions_only: true
+test_size: 0.02
+dataset_num_proc: 8
+
+# --- Sequence ---
+packing: true
+max_length: 8192
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Optimizer & LR (v4.1: 1/2 of v3's peak LR, ~0.46x its steps; 2.5x v4's LR) ---
+learning_rate: 5.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 5
+num_train_epochs: 1.5
+seed: 42
+data_seed: 42
+
+# --- Checkpointing & eval (every 20 steps; keep all six: 20/40/60/80/100/final) ---
+output_dir: checkpoints/phoneref-sft-v4-1-inkling
+save_strategy: steps
+save_steps: 20
+save_total_limit: 6
+eval_strategy: steps
+eval_steps: 20
+logging_steps: 1
