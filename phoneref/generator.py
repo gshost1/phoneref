@@ -1458,6 +1458,367 @@ _BUILDERS.update({
     "multipart_read_act_verify": _b_multipart,
 })
 
+
+# ---- SFT v4 categories (Inkling-light, Dec 10; runs/sft-v4-inkling-design-report.md)
+# v4 keeps the v3 trajectory fixes and the two v3 categories that did not backfire, drops the two that did on
+# iOSWorld (app_discovery_open broke step-1 open_app, honest_giveup_missing_app taught early give-ups), and adds:
+# - loop_recovery_pivot: one reasonable action leaves the screen unchanged (or a search finds nothing), and the
+#   gold trajectory switches to a different action (scroll, the other direction, search, another control) and
+#   finishes. Never the same action twice in a row, never a give-up. Observations are the plain snapshot the
+#   runtime returns (no injected notes).
+# - long_list_scroll_extract: 20-45 row lists spanning 3-7 screens; several swipe(up) calls, reading across
+#   screens, then done(summary) with the exact facts.
+# Every v4 episode starts on Home or with the app parked in the background, so step 1 is open_app. No v4
+# instruction, typed text or summary names an iOSWorld app (phoneref.iosworld_adapter.IOSWORLD_APPS).
+
+V4_CATEGORIES = [
+    "reveal_input_and_edit",
+    "multipart_read_act_verify",
+    "loop_recovery_pivot",
+    "long_list_scroll_extract",
+]
+V4_EXCLUDED_CATEGORIES = ("app_discovery_open", "honest_giveup_missing_app")
+# Rows per 4,500 train tasks; scripts/build_sft_v4.py then picks ~350 per new category for the light mix.
+V4_CATEGORY_COUNTS = {
+    "reveal_input_and_edit": 160,
+    "multipart_read_act_verify": 130,
+    "loop_recovery_pivot": 400,
+    "long_list_scroll_extract": 400,
+}
+
+_V4_VERBS = ["Pay", "Renew", "Book", "Return", "Pick up", "Order", "Schedule", "Drop off", "Refill", "Cancel",
+             "Confirm", "Print", "Replace", "Buy"]
+_V4_OBJECTS = ["the water bill", "parking permit", "dentist cleaning", "library books", "dry cleaning", "printer ink",
+               "car registration", "gym membership", "passport photos", "birthday card", "bike tune-up",
+               "pharmacy refill", "school forms", "rent check", "phone case", "garden hose", "air filter",
+               "concert tickets", "moving boxes", "tax receipts", "flu shot", "oil change", "spare keys",
+               "picture frames", "smoke detector battery", "vet appointment", "insurance card", "lunch order"]
+_V4_EVENT_TITLES = ["Team Standup", "Design Review", "Budget Review", "Vendor Call", "Hiring Sync", "Piano Lesson",
+                    "Parent-Teacher Meeting", "Car Service", "Haircut", "Volunteer Shift", "Sprint Planning",
+                    "Roadmap Check-in", "Book Club", "Yoga Class", "Physio Session", "Tax Prep", "Board Games Night",
+                    "Choir Practice", "Swim Lesson", "Code Review"]
+_V4_EVENT_PLACES = ["Room 2B", "Room 4A", "Room 7C", "Studio", "Cafe Nero", "Main Office", "Community Center", "Zoom",
+                    "Downtown Clinic", "Harbor Gym", "City Park", "Pine Hall"]
+_V4_TEXTS = ["Can you call me when you're free?", "The package is at the front desk.", "Dinner at 7 still works?",
+             "Sent you the photos from Saturday.", "Running 10 minutes late.", "Don't forget the tickets!",
+             "Can we move our call to Friday?", "The plumber comes at 3.", "Thanks for the ride yesterday.",
+             "Are you around this weekend?", "I left my jacket at your place.", "Practice is moved to 6:30.",
+             "Got the keys, thanks!", "Is the meeting still on?", "Happy birthday!!", "Call me back please."]
+_V4_HONORIFICS = ["Dr.", "Coach", "Professor"]
+
+
+def _v4_titles(rng: random.Random, n: int, avoid: set[str] | None = None) -> list[str]:
+    seen = set(avoid or ())
+    out: list[str] = []
+    while len(out) < n:
+        t = f"{rng.choice(_V4_VERBS)} {rng.choice(_V4_OBJECTS)}"
+        if t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out
+
+
+def _v4_day(rng: random.Random, lo: int = 3, hi: int = 30) -> str:
+    return f"2026-12-{rng.randint(lo, hi):02d}"
+
+
+def _v4_reminder_label(r: Reminder) -> str:
+    due = f"{r.due_date}" + (f" at {r.due_time}" if r.due_time else "") if r.due_date else "no due date"
+    return f"'{r.title}' ({due})"
+
+
+def _v4_long_reminders(rng: random.Random, st: PhoneState, n: int, idx: int) -> list[Reminder]:
+    st.reminders = []
+    for i, title in enumerate(_v4_titles(rng, n)):
+        due = _v4_day(rng) if rng.random() < 0.7 else ""
+        st.reminders.append(Reminder(id=f"rem-ll-{idx}-{i}", title=title, due_date=due,
+                                     due_time=_time(rng) if due and rng.random() < 0.6 else ""))
+    return st.reminders
+
+
+def _v4_people(rng: random.Random, st: PhoneState, fresh: bool, n: int) -> list[str]:
+    firsts, lasts = _pools(fresh)
+    used = {c.full_name for c in st.contacts} | {t.contact_name for t in st.messages}
+    used_first = {u.split(" ")[0] for u in used}
+    out: list[str] = []
+    while len(out) < n:
+        f, l = rng.choice(firsts + FIRST_FILLER), rng.choice(lasts)
+        if _full(f, l) in used or (len(out) < 8 and f in used_first):
+            continue
+        used.add(_full(f, l))
+        out.append(_full(f, l))
+    return out
+
+
+def _b_long_list(rng, split, idx, fresh):
+    variant = rng.choices(["reminders_due_scan", "reminders_find_below", "calendar_range_scan",
+                           "messages_unread_scan"], weights=[30, 20, 25, 25])[0]
+    st = _base_state(rng)
+    tid = f"{split}-{idx:05d}-longlist-{variant.replace('_', '-')}"
+    meta: dict[str, Any] = {"variant": variant}
+    allowed: list[str] = []
+    if variant == "reminders_due_scan":
+        rems = _v4_long_reminders(rng, st, rng.randint(24, 40), idx)
+        day = _v4_day(rng, 8, 27)
+        for r in rems:
+            if r.due_date == day:
+                r.due_date = _v4_day(rng, 3, 7)
+        k = rng.randint(2, 4)
+        # One match on the first screen at most; at least one on the last screen.
+        slots = sorted(rng.sample(range(9, len(rems) - 1), k - 1) + [len(rems) - 1 - rng.randint(0, 3)])
+        slots = sorted(set(slots))
+        for s in slots:
+            rems[s].due_date = day
+        hits = [r for r in rems if r.due_date == day]
+        instr = rng.choice([f"Which of my reminders are due on {day}? List all of them.",
+                            f"Go through my Reminders list and tell me everything that's due on {day}.",
+                            f"What do I have due on {day} in Reminders? I need the full list.",
+                            f"Check all my reminders and list the ones due {day}."])
+        names = "; ".join(_v4_reminder_label(r) for r in hits)
+        summary = f"{len(hits)} reminders are due on {day}: {names}."
+        must = [r.title for r in hits]
+        meta.update({"day": day, "hits": must})
+    elif variant == "reminders_find_below":
+        rems = _v4_long_reminders(rng, st, rng.randint(24, 40), idx)
+        target = rems[rng.randint(16, len(rems) - 1)]
+        target.due_date = target.due_date or _v4_day(rng)
+        target.due_time = target.due_time or _time(rng)
+        instr = rng.choice([f"When is my reminder '{target.title}' due?",
+                            f"Find '{target.title}' in Reminders and tell me the due date and time.",
+                            f"What date and time is '{target.title}' due?"])
+        summary = f"'{target.title}' is due on {target.due_date} at {target.due_time}."
+        must = [target.due_date, target.due_time]
+        meta.update({"title": target.title})
+    elif variant == "calendar_range_scan":
+        n = rng.randint(22, 40)
+        evs: list[CalendarEvent] = []
+        firsts = _pools(fresh)[0]
+        titles: set[str] = set()
+        while len(evs) < n:
+            t = rng.choice(_V4_EVENT_TITLES)
+            if rng.random() < 0.3:
+                t = rng.choice(["Lunch with", "Coffee with", "Call with"]) + " " + rng.choice(firsts)
+            if t in titles:
+                t = f"{t} {rng.randint(2, 9)}"
+            if t in titles:
+                continue
+            titles.add(t)
+            start = _time(rng)
+            evs.append(CalendarEvent(id=f"evt-ll-{idx}-{len(evs)}", title=t, date=_v4_day(rng, 2, 31), start_time=start,
+                                     end_time=_time_plus(rng, start, rng.choice([30, 60, 90])),
+                                     location=rng.choice(_V4_EVENT_PLACES)))
+        st.calendar_events = evs
+        order = sorted(evs, key=lambda e: (e.date, e.start_time))
+        # The range starts past the first screen (8 rows) and ends before the last event.
+        lo_i = rng.randint(10, max(10, len(order) - 8))
+        start_day = order[lo_i].date
+        end_day = (_dt.date.fromisoformat(start_day) + _dt.timedelta(days=rng.randint(2, 4))).isoformat()
+        if end_day >= order[-1].date:
+            end_day = max(start_day, (_dt.date.fromisoformat(order[-1].date) - _dt.timedelta(days=1)).isoformat())
+        hits = [e for e in order if start_day <= e.date <= end_day]
+        instr = rng.choice([f"What's on my calendar between {start_day} and {end_day}? Give me each event's date and time.",
+                            f"List every calendar event from {start_day} through {end_day}.",
+                            f"How many events do I have from {start_day} to {end_day}, and what are they?"])
+        parts = "; ".join(f"{e.title} ({e.date} {e.start_time}-{e.end_time}, {e.location})" for e in hits)
+        summary = f"{len(hits)} events between {start_day} and {end_day}: {parts}."
+        must = [e.title for e in hits]
+        meta.update({"start_day": start_day, "end_day": end_day, "hits": must})
+    else:  # messages_unread_scan
+        for t in st.messages:
+            t.unread = 0
+        people = _v4_people(rng, st, fresh, rng.randint(18, 30))
+        threads = []
+        for i, p in enumerate(people):
+            threads.append(MessageThread(id=f"msg-ll-{idx}-{i}", contact_name=p, handle=_phone(rng), unread=0,
+                                         messages=[MessageItem(sender=p, text=rng.choice(_V4_TEXTS),
+                                                               timestamp=f"2026-11-{rng.randint(10, 30):02d} 1{i % 10}:00")]))
+        st.messages = st.messages + threads
+        total = len(st.messages)
+        k = rng.randint(2, 4)
+        slots = sorted(set(rng.sample(range(8, total - 1), k - 1) + [total - 1 - rng.randint(0, 2)]))
+        hits_t = []
+        for s in slots:
+            th = st.messages[s]
+            th.unread = rng.choice([1, 1, 2, 3])
+            hits_t.append(th)
+        instr = rng.choice(["Who has sent me messages I haven't read yet? Tell me who and what they said.",
+                            "Check Messages and list every conversation with unread messages.",
+                            "Which of my message threads are unread? Give me the names and the latest message."])
+        parts = "; ".join(f"{t.contact_name} ({t.unread} unread): \"{t.messages[-1].text}\"" for t in hits_t)
+        summary = f"{len(hits_t)} conversations have unread messages: {parts}."
+        must = [t.contact_name for t in hits_t]
+        meta.update({"hits": must})
+    meta.update({"summary": summary, "entity_signature": f"{variant}|{summary}"})
+    checks = _common_checks("forbidden", [{"type": "done_called", "must_contain": must}])
+    return _spec(tid, split, "long_list_scroll_extract", instr, st, ask_policy="forbidden", checks=checks,
+                 allowed=allowed, metadata=meta)
+
+
+_PIVOT_VARIANTS = {
+    # variant -> weight
+    "reminders_search_noop": 17,
+    "calendar_today_noop": 12,
+    "messages_filter_noop": 12,
+    "settings_resume_bottom": 14,
+    "contacts_resume_bottom": 15,
+    "contacts_search_requery": 15,
+    "calendar_search_requery": 15,
+}
+
+
+def _b_loop_pivot(rng, split, idx, fresh):
+    variant = rng.choices(list(_PIVOT_VARIANTS), weights=list(_PIVOT_VARIANTS.values()))[0]
+    st = _base_state(rng)
+    tid = f"{split}-{idx:05d}-pivot-{variant.replace('_', '-')}"
+    meta: dict[str, Any] = {"variant": variant}
+    checks_extra: list[dict[str, Any]] = []
+    allowed: list[str] = []
+    must: list[str] = []
+    if variant == "reminders_search_noop":
+        rems = _v4_long_reminders(rng, st, rng.randint(16, 32), idx)
+        target = rems[rng.randint(10, len(rems) - 1)]
+        action = rng.choice(["complete", "read"])
+        if action == "complete":
+            instr = rng.choice([f"Find '{target.title}' in Reminders and mark it as done.",
+                                f"Search my reminders for '{target.title}' and check it off.",
+                                f"I already did '{target.title}'. Complete that reminder."])
+            summary = f"Found '{target.title}' in Reminders and marked it as completed."
+            checks_extra.append({"type": "reminder", "title_contains": target.title, "completed": True})
+            allowed = ["reminders"]
+        else:
+            target.due_date = target.due_date or _v4_day(rng)
+            target.due_time = target.due_time or _time(rng)
+            instr = rng.choice([f"Search Reminders for '{target.title}'. When is it due?",
+                                f"Look up '{target.title}' in my reminders and tell me when it's due."])
+            summary = f"'{target.title}' is due on {target.due_date} at {target.due_time}."
+            must = [target.due_date, target.due_time]
+        meta.update({"title": target.title, "action": action})
+    elif variant == "calendar_today_noop":
+        today = st.current_date
+        st.calendar_events = [e for e in st.calendar_events if e.date != today]
+        k = rng.randint(1, 3)
+        todays = []
+        titles = rng.sample(_V4_EVENT_TITLES, k)
+        hours = sorted(rng.sample(range(8, 18), k))
+        for i, (t, h) in enumerate(zip(titles, hours)):
+            start = f"{h:02d}:{rng.choice(['00', '30'])}"
+            ev = CalendarEvent(id=f"evt-today-{idx}-{i}", title=t, date=today, start_time=start,
+                               end_time=_time_plus(rng, start, 60), location=rng.choice(_V4_EVENT_PLACES))
+            st.calendar_events.append(ev)
+            todays.append(ev)
+        instr = rng.choice(["What's on my calendar today?", "What do I have scheduled for today? Include times and places.",
+                            "Jump to today in Calendar and tell me my events."])
+        parts = "; ".join(f"{e.title} from {e.start_time} to {e.end_time} at {e.location}" for e in todays)
+        summary = f"Today ({today}) you have {len(todays)} event{'s' if len(todays) > 1 else ''}: {parts}."
+        must = [e.title for e in todays] + [e.start_time for e in todays]
+    elif variant == "messages_filter_noop":
+        for t in st.messages:
+            t.unread = 0
+        people = _v4_people(rng, st, fresh, rng.randint(12, 22))
+        for i, p in enumerate(people):
+            st.messages.append(MessageThread(id=f"msg-pv-{idx}-{i}", contact_name=p, handle=_phone(rng), unread=0,
+                                             messages=[MessageItem(sender=p, text=rng.choice(_V4_TEXTS),
+                                                                   timestamp="2026-11-29 12:00")]))
+        total = len(st.messages)
+        slots = sorted(set(rng.sample(range(2, total - 1), rng.randint(1, 2)) + [total - 1 - rng.randint(0, 2)]))
+        hits = []
+        for s in slots:
+            st.messages[s].unread = rng.choice([1, 2])
+            hits.append(st.messages[s])
+        instr = rng.choice(["Filter my messages to just the unread ones and tell me who they're from.",
+                            "Show only unread conversations in Messages. Who are they from?",
+                            "Use the Messages filter to find my unread threads and list them."])
+        parts = "; ".join(f"{t.contact_name} ({t.unread} unread): \"{t.messages[-1].text}\"" for t in hits)
+        summary = f"The filter didn't change the list, so I scrolled through it: {len(hits)} unread conversations: {parts}."
+        must = [t.contact_name for t in hits]
+    elif variant == "settings_resume_bottom":
+        st.ui_start = {"kind": "resume_target", "app": "",
+                       "resume": {"Settings": [{"screen": "settings_main", "params": {}, "scroll": 99}]}}
+        task_kind = rng.choice(["airplane_on", "airplane_off", "wifi_read", "bluetooth_read"])
+        if task_kind.startswith("airplane"):
+            on = task_kind == "airplane_on"
+            st.settings.airplane_mode = not on
+            instr = rng.choice([f"Turn {'on' if on else 'off'} Airplane Mode.",
+                                f"Open Settings and switch Airplane Mode {'on' if on else 'off'}."])
+            checks_extra.append({"type": "setting", "key": "airplane_mode", "expected": on})
+            allowed = ["settings"]
+            summary = f"Scrolled back to the top of Settings and turned Airplane Mode {'on' if on else 'off'}."
+        elif task_kind == "wifi_read":
+            net = rng.choice(["HomeWiFi-5G", "Apartment-5G", "CafeGuest", "OfficeNet-5G", "NeighborWiFi-2G"])
+            st.settings.wifi_network = net
+            instr = rng.choice(["Which Wi-Fi network am I connected to?", "Check Settings: what Wi-Fi am I on?"])
+            summary = f"You're connected to the Wi-Fi network {net}."
+            must = [net]
+        else:
+            on = rng.random() < 0.5
+            st.settings.bluetooth_enabled = on
+            instr = rng.choice(["Is Bluetooth on right now?", "Check in Settings whether Bluetooth is turned on."])
+            summary = f"Bluetooth is {'on' if on else 'off'}."
+            must = [f"Bluetooth is {'on' if on else 'off'}"]
+        meta.update({"task_kind": task_kind})
+    elif variant == "contacts_resume_bottom":
+        tf, tl = _person(rng, fresh)
+        target = _full(tf, tl)
+        st.contacts.insert(rng.randint(0, 2), Contact(id=f"ct-pv-{idx}", first_name=tf, last_name=tl,
+                                                      phone=_phone(rng), email=_email(tf, tl)))
+        _crowd_contacts(rng, st, fresh, max(0, 26 - len(st.contacts)) + rng.randint(0, 10), {target}, f"pv-{idx}")
+        st.ui_start = {"kind": "resume_target", "app": "",
+                       "resume": {"Contacts": [{"screen": "contacts_list", "params": {"query": ""}, "scroll": 99}]}}
+        c = next(x for x in st.contacts if x.full_name == target)
+        field = rng.choice(["phone", "email"])
+        what, val = ("phone number", c.phone) if field == "phone" else ("email address", c.email)
+        instr = rng.choice([f"What's {target}'s {what}?", f"Find {target} in Contacts and tell me their {what}."])
+        summary = f"{target}'s {what} is {val}."
+        must = [val]
+        meta.update({"target": target, "pivot": rng.choice(["swipe_down", "search"])})
+    elif variant == "contacts_search_requery":
+        tf, tl = _person(rng, fresh)
+        target = _full(tf, tl)
+        _crowd_contacts(rng, st, fresh, rng.randint(4, 10), {target}, f"rq-{idx}")
+        if any(c.last_name == tl for c in st.contacts):
+            tl = tl + "-" + rng.choice(["Reyes", "Hart", "Ito"])
+            target = _full(tf, tl)
+        c = Contact(id=f"ct-rq-{idx}", first_name=tf, last_name=tl, phone=_phone(rng), email=_email(tf, tl),
+                    company=rng.choice(_COMPANIES))
+        st.contacts.insert(rng.randint(0, len(st.contacts)), c)
+        prefix = rng.choice(_V4_HONORIFICS)
+        field = rng.choice(["phone", "email", "company"])
+        what, val = {"phone": ("phone number", c.phone), "email": ("email address", c.email),
+                     "company": ("company", c.company)}[field]
+        first_query = f"{prefix} {tl}"
+        instr = rng.choice([f"What's {first_query}'s {what}?", f"Look up {first_query} in Contacts and tell me the {what}.",
+                            f"I need {first_query}'s {what}."])
+        summary = (f"'{first_query}' had no match, so I searched '{tl}': {target}'s {what} is {val}.")
+        must = [val]
+        meta.update({"target": target, "first_query": first_query, "second_query": tl})
+    else:  # calendar_search_requery
+        base = rng.choice(["Quarterly Planning", "Design Critique", "Vendor Call", "Budget Review", "Onboarding Session",
+                           "Hiring Sync", "Offsite Prep", "Roadmap Check-in"])
+        title = f"{base} {rng.randint(100, 999)}"
+        date, start = _v4_day(rng), _time(rng)
+        ev = CalendarEvent(id=f"evt-rq-{idx}", title=title, date=date, start_time=start,
+                           end_time=_time_plus(rng, start, 60), location=rng.choice(_V4_EVENT_PLACES))
+        st.calendar_events.append(ev)
+        phrase = rng.choice([w for w in ("session", "meeting", "thing") if w not in base.lower()])
+        first_query = f"{base.lower()} {phrase}"
+        instr = rng.choice([f"When is the {first_query}? Search my calendar.",
+                            f"Search Calendar for the {first_query} and tell me the date, time and place."])
+        summary = (f"'{first_query}' found nothing, so I searched '{base}': {title} is on {date} from {start} to "
+                   f"{ev.end_time} at {ev.location}.")
+        must = [date, start]
+        meta.update({"title": title, "first_query": first_query, "second_query": base, "event_id": ev.id})
+    meta.update({"summary": summary, "entity_signature": f"{variant}|{summary}"})
+    checks = _common_checks("forbidden", checks_extra + ([{"type": "done_called", "must_contain": must}] if must else []))
+    return _spec(tid, split, "loop_recovery_pivot", instr, st, ask_policy="forbidden", checks=checks,
+                 allowed=allowed, metadata=meta)
+
+
+_BUILDERS.update({
+    "loop_recovery_pivot": _b_loop_pivot,
+    "long_list_scroll_extract": _b_long_list,
+})
+
+
 def _make_held_out_compact(rng, split, idx, fresh):
     core = rng.choice(COMPACT_CORE)
     task = _BUILDERS[core](rng, split, idx, fresh)
@@ -2310,6 +2671,140 @@ _SOLVERS = {
 }
 
 
+# ---- SFT v4 solvers
+
+def _scroll_until(ctx: _Ctx, max_swipes: int = 12, **kw) -> None:
+    """Swipe up until an element is on screen (read it, don't tap)."""
+    for _ in range(max_swipes):
+        if ctx.has(**kw):
+            return
+        ctx.swipe("up")
+    ctx.find_ref(**kw)  # raises with the screen dump
+
+
+def _scan_to_end(ctx: _Ctx, max_swipes: int = 12) -> None:
+    """Read a whole list: swipe up until a swipe leaves the screen unchanged (the end), then stop."""
+    for _ in range(max_swipes):
+        before = ctx.snap.text
+        ctx.swipe("up")
+        if ctx.snap.text == before:
+            return
+    raise AssertionError(f"list never ended in {ctx.task.task_id}")
+
+
+_LIST_DATE = re.compile(r'"(\d{4}-\d{2}-\d{2}) ')
+
+
+def _scan_calendar_range(ctx: _Ctx, end_day: str, max_swipes: int = 12) -> None:
+    """Calendar list view is sorted by date: stop once a later date is on screen (or the list ends)."""
+    for _ in range(max_swipes):
+        dates = _LIST_DATE.findall(ctx.snap.text)
+        if dates and max(dates) > end_day:
+            return
+        before = ctx.snap.text
+        ctx.swipe("up")
+        if ctx.snap.text == before:
+            return
+    raise AssertionError(f"calendar range scan did not finish in {ctx.task.task_id}")
+
+
+def _solve_long_list(ctx, m):
+    v = m["variant"]
+    if v == "reminders_due_scan":
+        ctx.goto("Reminders")
+        _scan_to_end(ctx)
+    elif v == "reminders_find_below":
+        ctx.goto("Reminders")
+        _scroll_until(ctx, kind="Cell", startswith=m["title"] + ",")
+    elif v == "calendar_range_scan":
+        ctx.goto("Calendar")
+        ctx.tap(label="Details", kind="Button")  # list view: every event with its date
+        _scan_calendar_range(ctx, m["end_day"])
+    elif v == "messages_unread_scan":
+        ctx.goto("Messages")
+        _scan_to_end(ctx)
+    else:
+        raise AssertionError(v)
+
+
+def _unchanged_after(ctx: _Ctx, fn: Callable[[], None]) -> None:
+    """Run one action that must leave the screen as it was (the 'failed' step of a pivot row)."""
+    before = ctx.snap.text
+    fn()
+    if ctx.snap.text != before:
+        raise AssertionError(f"expected an unchanged screen in {ctx.task.task_id}:\n{ctx.snap.text}")
+
+
+def _solve_loop_pivot(ctx, m):
+    v = m["variant"]
+    if v == "reminders_search_noop":
+        ctx.goto("Reminders")
+        _unchanged_after(ctx, lambda: ctx.tap(label="Search", kind="Button"))
+        if m["action"] == "complete":
+            ctx.tap_scroll(kind="Cell", startswith=m["title"] + ",")
+            ctx.tap(label="Circle")
+            ctx.tap(label="Done")
+        else:
+            _scroll_until(ctx, kind="Cell", startswith=m["title"] + ",")
+    elif v == "calendar_today_noop":
+        ctx.goto("Calendar")
+        _unchanged_after(ctx, lambda: ctx.tap(label="Today", kind="Button"))
+        ctx.tap(startswith="Today, ")  # the day cell opens today's schedule
+    elif v == "messages_filter_noop":
+        ctx.goto("Messages")
+        _unchanged_after(ctx, lambda: ctx.tap(label="Filter", kind="Button"))
+        _scan_to_end(ctx)
+    elif v == "settings_resume_bottom":
+        ctx.open_app("Settings")  # resumes where it was left: the bottom of the list
+        _unchanged_after(ctx, lambda: ctx.swipe("up"))
+        kind = m["task_kind"]
+        want = ({"element_id": "com.apple.settings.airplaneMode"} if kind.startswith("airplane")
+                else {"startswith": "Wi-Fi, "} if kind == "wifi_read" else {"startswith": "Bluetooth, "})
+        for _ in range(6):
+            if ctx.has(**want):
+                break
+            ctx.swipe("down")
+        if kind.startswith("airplane"):
+            ctx.tap(**want)
+        else:
+            ctx.find_ref(**want)
+    elif v == "contacts_resume_bottom":
+        ctx.open_app("Contacts")  # resumes scrolled to the bottom
+        _unchanged_after(ctx, lambda: ctx.swipe("up"))
+        if m["pivot"] == "search":
+            ctx.search(m["target"])
+            ctx.tap(label=m["target"], kind="Button")
+        else:
+            for _ in range(8):
+                if ctx.has(label=m["target"], kind="Button"):
+                    break
+                ctx.swipe("down")
+            ctx.tap(label=m["target"], kind="Button")
+    elif v == "contacts_search_requery":
+        ctx.goto("Contacts")
+        ctx.search(m["first_query"])
+        if "No Results" not in ctx.snap.text:
+            raise AssertionError(f"first query unexpectedly matched in {ctx.task.task_id}")
+        ctx.search(m["second_query"])  # a different query, not a retry
+        ctx.tap(label=m["target"], kind="Button")
+    elif v == "calendar_search_requery":
+        ctx.goto("Calendar")
+        ctx.tap(label="Search", kind="Button")
+        ctx.type(m["first_query"], kind="SearchField")
+        if "No Results" not in ctx.snap.text:
+            raise AssertionError(f"first query unexpectedly matched in {ctx.task.task_id}")
+        ctx.type(m["second_query"], kind="SearchField")
+        ctx.tap(element_id=f"event-{m['event_id']}")
+    else:
+        raise AssertionError(v)
+
+
+_SOLVERS.update({
+    "loop_recovery_pivot": _solve_loop_pivot,
+    "long_list_scroll_extract": _solve_long_list,
+})
+
+
 def _done_summary(task: TaskSpec, core: str) -> str:
     m = task.metadata
     if core == "cross_app_msg_distractor":
@@ -2405,6 +2900,8 @@ def _done_summary(task: TaskSpec, core: str) -> str:
                     f"message was delivered.")
         return (f"Added {m['name']} to Contacts with {m['phone']} (from {m['source_name']}'s text) and confirmed "
                 f"the contact shows up in Contacts.")
+    if core in ("loop_recovery_pivot", "long_list_scroll_extract"):
+        return m["summary"]
     return f"Finished task {task.task_id} ({core}) with no remaining actions."
 
 
@@ -2591,6 +3088,33 @@ def _generate_v3_split(seed: int, split: str, train_count: int, *, fresh: bool, 
     return tasks
 
 
+def v4_category_counts(train_count: int) -> dict[str, int]:
+    """Rows per v4 category for a train split of `train_count` (exact at the default 4,500)."""
+    return {c: max(1, round(n * train_count / 4500)) for c, n in V4_CATEGORY_COUNTS.items()}
+
+
+def _generate_v4_split(seed: int, split: str, train_count: int, *, fresh: bool, start_idx: int) -> list[TaskSpec]:
+    """The SFT v4 categories (no give-up, no app discovery), from their own rng: the v2 stream stays unchanged.
+
+    v4 episodes start on Home or with an app parked in the background (never inside the target app), so the
+    first call is open_app, as on iOSWorld. Pivot rows that resume an app set their own `ui_start`.
+    """
+    rng = random.Random(f"{seed}|sft-v4")
+    tasks: list[TaskSpec] = []
+    idx = start_idx
+    for category, n in v4_category_counts(train_count).items():
+        for _ in range(n):
+            task = _make_task(rng, split, idx, category, fresh=fresh)
+            if not task.initial_state.ui_start:
+                _v3_dirty_start(rng, task)  # other (non-iOSWorld) app only: open_app is still step 1
+            tasks.append(task)
+            idx += 1
+    return tasks
+
+
+GENERATOR_PROFILES = ("v3", "v4")
+
+
 def _policy_stats(tasks: Sequence[TaskSpec]) -> dict[str, int]:
     c = Counter(t.ask_policy for t in tasks)
     return dict(c)
@@ -2603,16 +3127,24 @@ def generate_dataset(
     seed: int = 42,
     fresh_seed: int | None = None,
     v3_categories: bool = True,
+    profile: str = "v3",
 ) -> dict[str, Any]:
-    """`v3_categories`: append the 4 SFT v3 train categories (V3_CATEGORY_COUNTS per 4,500).
+    """`v3_categories`: append the extra train categories of `profile` to the v2 task stream.
+
+    - profile "v3": the 4 SFT v3 categories (V3_CATEGORY_COUNTS per 4,500).
+    - profile "v4": V4_CATEGORY_COUNTS (v3's reveal/edit and multipart, plus loop_recovery_pivot and
+      long_list_scroll_extract); app_discovery_open and honest_giveup_missing_app are never generated.
 
     Eval/fresh splits keep the v2 category mix so eval numbers stay comparable across data versions.
     """
+    if profile not in GENERATOR_PROFILES:
+        raise ValueError(f"profile must be one of {GENERATOR_PROFILES}, got {profile!r}")
     rng = random.Random(seed)
     train = _generate_split(rng, "train", train_count, eval_mode=False, fresh=False)
     eval_tasks = _generate_split(rng, "eval", eval_count, eval_mode=True, fresh=False, start_idx=100000)
     if v3_categories and train_count > 0:
-        train += _generate_v3_split(seed, "train", train_count, fresh=False, start_idx=train_count)
+        extra = _generate_v4_split if profile == "v4" else _generate_v3_split
+        train += extra(seed, "train", train_count, fresh=False, start_idx=train_count)
     train, eval_tasks, decon_stats = decontaminate_splits(train, eval_tasks)
     dataset: dict[str, Any] = {"train": train, "eval": eval_tasks}
     if fresh_seed is not None:
@@ -2658,14 +3190,16 @@ def generate_and_save(
     seed: int = 42,
     fresh_seed: int | None = None,
     v3_categories: bool = True,
+    profile: str = "v3",
 ) -> dict[str, Any]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     dataset = generate_dataset(train_count=train_count, eval_count=eval_count, seed=seed, fresh_seed=fresh_seed,
-                               v3_categories=v3_categories)
+                               v3_categories=v3_categories, profile=profile)
     stats: dict[str, Any] = {
         "seed": seed, "fresh_seed": fresh_seed, "v3_categories": v3_categories,
         "train_count_requested": train_count, "eval_count_requested": eval_count,
+        **({"profile": profile} if profile != "v3" else {}),
         "generation": dataset.get("stats", {}),
     }
     splits = ["train", "eval"] + (["fresh"] if "fresh" in dataset else [])
