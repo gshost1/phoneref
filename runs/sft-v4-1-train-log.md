@@ -5,3 +5,6 @@
 
 ## Prep (done)
 - App ap-mJSbQN3T9Z1slRKQH65ZNg; cache `/runs/data/v4-25fb9bc1204faacc/halo`; render checks: 0 failures (train-mix 2400/2400, eval 117/117, 0 over max_length 8192).
+
+## Train launched
+- Detached app ap-AViaLAp6Lvmji0U2UOs4dN (1x H200), recipe phoneref-sft-v4-1-inkling.
