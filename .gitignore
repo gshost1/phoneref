@@ -41,3 +41,4 @@ scripts/.mobilerun_scrub.json
 # Local SFT dataset builds (never committed)
 data/v3_build_check/
 data/sft-v3/
+data/sft-v4/

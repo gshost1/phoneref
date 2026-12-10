@@ -21,6 +21,11 @@ dataset built locally by scripts/build_sft_v3.py and baked into the image, never
 v3 recipes refuse v2 data, v2 recipes refuse v3 data (except the 500-row smoke), and the image is checked against the
 build's manifest-v3.json (sha256 per file), so a v3 run can never silently train on gshost1/phoneref-ios-sft@fb3407a9.
 
+SFT v4 "Inkling-light" (no give-up / app-discovery rows, + loop recovery and long-list reading, lr 2e-5, ~80 steps)
+works the same way with its own build, marker (manifest-v4.json) and recipes (`-v4` in the name):
+    python scripts/build_sft_v4.py --v2-wording <v2 train-mix.jsonl> --out data/sft-v4
+    PHONEREF_DATA_VERSION=v4 PHONEREF_DATA_DIR=data/sft-v4/halo modal run scripts/modal_halo.py::train --recipe phoneref-sft-v4-inkling-light
+
     modal run scripts/modal_halo.py::prep             # CPU: generate + export + render-check, prints manifest
     modal run scripts/modal_halo.py::smoke            # H200: 5 steps of the 500-row recipe, checks the adapter saved
     modal run scripts/modal_halo.py::train --recipe phoneref-sft-500
@@ -65,6 +70,17 @@ V3_FILES = ["train.jsonl", "train-mix.jsonl", "train-500.jsonl", "eval.jsonl", "
             "manifest-500.json", "manifest-mix.json", "glaive-slice.manifest.json", "manifest-v3.json"]
 # Recipes a v3 run may use: the v3 ones plus the 500-row smoke (its train-500.jsonl comes from the v3 build).
 V3_SHARED_RECIPES = {"phoneref-sft-500"}
+# Locally built data versions (scripts/build_sft_<version>.py): same file layout, own marker manifest-<version>.json.
+LOCAL_VERSIONS = ("v3", "v4")
+
+
+def _local_files(version: str) -> list[str]:
+    """Files a local build ships; its marker manifest is last (the cache sentinel)."""
+    return V3_FILES[:-1] + [f"manifest-{version}.json"]
+
+
+def _local_data_dir(version: str) -> str:
+    return f"/phoneref_data_{version}"
 
 
 def _resolve_data_source(env: dict[str, str]) -> tuple[str, str, str]:
@@ -72,53 +88,61 @@ def _resolve_data_source(env: dict[str, str]) -> tuple[str, str, str]:
     version = env.get("PHONEREF_DATA_VERSION", "v2")
     if version == "v2":
         if env.get("PHONEREF_DATA_DIR"):
-            raise SystemExit("PHONEREF_DATA_DIR is only for PHONEREF_DATA_VERSION=v3")
+            raise SystemExit("PHONEREF_DATA_DIR is only for PHONEREF_DATA_VERSION=v3 or v4")
         repo = env.get("PHONEREF_DATA_REPO", V2_DATA_REPO)
         rev = env.get("PHONEREF_DATA_REV", V2_DATA_REV)
         if repo and not re.fullmatch(r"[0-9a-f]{40}", rev):
             raise SystemExit(f"PHONEREF_DATA_REV must be a full commit SHA, got {rev!r}")
         return repo, rev, ""
-    if version != "v3":
-        raise SystemExit(f"PHONEREF_DATA_VERSION must be v2 or v3, got {version!r}")
+    if version not in LOCAL_VERSIONS:
+        raise SystemExit(f"PHONEREF_DATA_VERSION must be v2, v3 or v4, got {version!r}")
     for k in ("PHONEREF_DATA_REPO", "PHONEREF_DATA_REV", "PHONEREF_GLAIVE_N"):
         if k in env:
-            raise SystemExit(f"{k} does not apply to v3: v3 trains only on the local build in PHONEREF_DATA_DIR")
+            raise SystemExit(f"{k} does not apply to {version}: {version} trains only on the local build in "
+                             "PHONEREF_DATA_DIR")
     local = env.get("PHONEREF_DATA_DIR", "")
     if not local:
-        raise SystemExit("PHONEREF_DATA_VERSION=v3 needs PHONEREF_DATA_DIR=<scripts/build_sft_v3.py out>/halo")
+        raise SystemExit(f"PHONEREF_DATA_VERSION={version} needs PHONEREF_DATA_DIR="
+                         f"<scripts/build_sft_{version}.py out>/halo")
     return "", "", local
 
 
-def _verify_v3_dir(halo: Path) -> dict:
-    """Check a v3 build dir against its manifest-v3.json (data_version + sha256 of every data file)."""
+def _verify_local_dir(halo: Path, version: str) -> dict:
+    """Check a local build dir against its manifest-<version>.json (data_version + sha256 of every data file)."""
     import json
 
-    marker = halo / "manifest-v3.json"
+    marker = halo / f"manifest-{version}.json"
     if not marker.is_file():
-        raise SystemExit(f"{halo} has no manifest-v3.json: build it with scripts/build_sft_v3.py")
+        raise SystemExit(f"{halo} has no {marker.name}: build it with scripts/build_sft_{version}.py")
     man = json.loads(marker.read_text())
-    if man.get("data_version") != "v3":
-        raise SystemExit(f"{marker}: data_version {man.get('data_version')!r}, want 'v3'")
-    for name in V3_FILES:
+    if man.get("data_version") != version:
+        raise SystemExit(f"{marker}: data_version {man.get('data_version')!r}, want {version!r}")
+    for name in _local_files(version):
         if not (halo / name).is_file():
             raise SystemExit(f"{halo / name} missing")
     for name, info in man["files"].items():
         if hashlib.sha256((halo / name).read_bytes()).hexdigest() != info["sha256"]:
-            raise SystemExit(f"{halo / name} does not match manifest-v3.json (edited after the build?)")
+            raise SystemExit(f"{halo / name} does not match {marker.name} (edited after the build?)")
     return man
 
 
+def _verify_v3_dir(halo: Path) -> dict:
+    """Check a v3 build dir against its manifest-v3.json (data_version + sha256 of every data file)."""
+    return _verify_local_dir(halo, "v3")
+
+
 def _check_recipe(recipe: str, version: str) -> None:
-    if "-v3" in recipe and version != "v3":
-        raise RuntimeError(f"{recipe} is a v3 recipe; launch with PHONEREF_DATA_VERSION=v3 PHONEREF_DATA_DIR=...")
-    if version == "v3" and "-v3" not in recipe and recipe not in V3_SHARED_RECIPES:
-        raise RuntimeError(f"{recipe} is a v2 recipe and the data is v3; use a -v3 recipe")
+    for v in LOCAL_VERSIONS:
+        if f"-{v}" in recipe and version != v:
+            raise RuntimeError(f"{recipe} is a {v} recipe; launch with PHONEREF_DATA_VERSION={v} PHONEREF_DATA_DIR=...")
+    if version in LOCAL_VERSIONS and f"-{version}" not in recipe and recipe not in V3_SHARED_RECIPES:
+        raise RuntimeError(f"{recipe} is a v2 recipe and the data is {version}; use a -{version} recipe")
 
 
 if modal.is_local():
     DATA_REPO, DATA_REV, LOCAL_DATA = _resolve_data_source(dict(os.environ))
     if LOCAL_DATA:
-        _verify_v3_dir(Path(LOCAL_DATA))
+        _verify_local_dir(Path(LOCAL_DATA), DATA_VERSION)
 else:  # inside the container: the launch-time values were baked into the image env
     DATA_REPO, DATA_REV, LOCAL_DATA = (os.environ.get("PHONEREF_DATA_REPO", ""), os.environ.get("PHONEREF_DATA_REV", ""),
                                        os.environ.get("PHONEREF_DATA_DIR", ""))
@@ -154,7 +178,7 @@ image = base_image.env({"PHONEREF_DATA_VERSION": DATA_VERSION, "PHONEREF_DATA_RE
                         "PHONEREF_HF_SECRET": HF_SECRET, "PHONEREF_ALLOW_DRIFT": ALLOW_DRIFT,
                         "PHONEREF_GLAIVE_N": str(GLAIVE_N)})
 if LOCAL_DATA and modal.is_local():
-    image = image.add_local_dir(LOCAL_DATA, V3_DATA)
+    image = image.add_local_dir(LOCAL_DATA, _local_data_dir(DATA_VERSION))
 image = _with_src(image)
 
 
@@ -192,8 +216,9 @@ def _halo_root() -> str:
 def _source_hash() -> str:
     """Hash of the generator/export code and data source, so the cached dataset is rebuilt when either changes."""
     h = hashlib.sha256()
-    if DATA_VERSION == "v3":  # the build's own manifest pins every file; prefix keeps v2 and v3 caches apart
-        return "v3-" + hashlib.sha256(Path(V3_DATA, "manifest-v3.json").read_bytes()).hexdigest()[:16]
+    if DATA_VERSION in LOCAL_VERSIONS:  # the build's own manifest pins every file; prefix keeps versions apart
+        marker = Path(_local_data_dir(DATA_VERSION), f"manifest-{DATA_VERSION}.json")
+        return f"{DATA_VERSION}-" + hashlib.sha256(marker.read_bytes()).hexdigest()[:16]
     h.update(f"{DATA_REPO}@{DATA_REV}".encode())
     if GLAIVE_N != 400:  # 400 keeps the v2 cache key unchanged
         h.update(f"glaive={GLAIVE_N}".encode())
@@ -256,12 +281,13 @@ def _prepare_data(halo_root: str) -> Path:
     out = Path("/runs/data") / _source_hash()
     raw, halo = out / "raw", out / "halo"
     print(f"dataset dir {halo} (data {DATA_VERSION})", flush=True)
-    if DATA_VERSION == "v3" and not (halo / "manifest-v3.json").exists():
-        man = _verify_v3_dir(Path(V3_DATA))
+    if DATA_VERSION in LOCAL_VERSIONS and not (halo / f"manifest-{DATA_VERSION}.json").exists():
+        src = Path(_local_data_dir(DATA_VERSION))
+        man = _verify_local_dir(src, DATA_VERSION)
         halo.mkdir(parents=True, exist_ok=True)
-        for name in V3_FILES:  # manifest-v3.json is last in V3_FILES: the cache sentinel
-            (halo / name).write_bytes(Path(V3_DATA, name).read_bytes())
-        print(f"train source: local v3 build {man['generator_commit']} (glaive {man['glaive_n']}), "
+        for name in _local_files(DATA_VERSION):  # the marker manifest is last: the cache sentinel
+            (halo / name).write_bytes(Path(src, name).read_bytes())
+        print(f"train source: local {DATA_VERSION} build {man['generator_commit']} (glaive {man['glaive_n']}), "
               f"train-mix {man['files']['train-mix.jsonl']['sha256'][:12]}", flush=True)
         runs.commit()
     elif DATA_VERSION == "v2" and not (halo / "manifest-mix.json").exists():  # written last
@@ -320,8 +346,9 @@ def prep() -> str:
 @app.function(image=image, volumes=VOLUMES, gpu="H200", cpu=16, memory=131072, timeout=6 * 3600, secrets=DATA_SECRETS)
 def train(recipe: str = "phoneref-sft-500", max_steps: int = 0, tag: str = "") -> str:
     _check_recipe(recipe, DATA_VERSION)
-    if DATA_VERSION == "v3" and "-v3" not in recipe:
-        tag = f"{tag}-v3data" if tag else "v3data"  # e.g. the 500-row smoke on v3 rows: keep the run name honest
+    if DATA_VERSION in LOCAL_VERSIONS and f"-{DATA_VERSION}" not in recipe:
+        # e.g. the 500-row smoke on v3/v4 rows: keep the run name honest
+        tag = f"{tag}-{DATA_VERSION}data" if tag else f"{DATA_VERSION}data"
     halo_root = _halo_root()
     _prepare_data(halo_root)
     name = f"{recipe}-{time.strftime('%Y%m%d-%H%M%S')}{'-' + tag if tag else ''}"

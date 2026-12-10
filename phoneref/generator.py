@@ -1482,8 +1482,8 @@ V4_EXCLUDED_CATEGORIES = ("app_discovery_open", "honest_giveup_missing_app")
 V4_CATEGORY_COUNTS = {
     "reveal_input_and_edit": 160,
     "multipart_read_act_verify": 130,
-    "loop_recovery_pivot": 400,
-    "long_list_scroll_extract": 400,
+    "loop_recovery_pivot": 560,
+    "long_list_scroll_extract": 560,
 }
 
 _V4_VERBS = ["Pay", "Renew", "Book", "Return", "Pick up", "Order", "Schedule", "Drop off", "Refill", "Cancel",
@@ -1551,8 +1551,8 @@ def _v4_people(rng: random.Random, st: PhoneState, fresh: bool, n: int) -> list[
 
 
 def _b_long_list(rng, split, idx, fresh):
-    variant = rng.choices(["reminders_due_scan", "reminders_find_below", "calendar_range_scan",
-                           "messages_unread_scan"], weights=[30, 20, 25, 25])[0]
+    variant = rng.choices(["reminders_due_scan", "reminders_find_below", "reminders_verb_scan",
+                           "calendar_range_scan", "messages_unread_scan"], weights=[28, 20, 17, 25, 10])[0]
     st = _base_state(rng)
     tid = f"{split}-{idx:05d}-longlist-{variant.replace('_', '-')}"
     meta: dict[str, Any] = {"variant": variant}
@@ -1589,6 +1589,34 @@ def _b_long_list(rng, split, idx, fresh):
         summary = f"'{target.title}' is due on {target.due_date} at {target.due_time}."
         must = [target.due_date, target.due_time]
         meta.update({"title": target.title})
+    elif variant == "reminders_verb_scan":
+        rems = _v4_long_reminders(rng, st, rng.randint(24, 40), idx)
+        verb = rng.choice(_V4_VERBS)
+        others = [v for v in _V4_VERBS if v != verb and not v.startswith(verb) and not verb.startswith(v)]
+        for r in rems:
+            if r.title.startswith(verb + " "):
+                r.title = rng.choice(others) + r.title[len(verb):]
+        titles = {r.title for r in rems}
+        k = rng.randint(2, 4)
+        slots = sorted(set(rng.sample(range(5, len(rems) - 1), k - 1) + [len(rems) - 1 - rng.randint(0, 3)]))
+        for s in slots:
+            new = verb + " " + rems[s].title.split(" ", 1)[1] if " " in rems[s].title else verb
+            for obj in _V4_OBJECTS:
+                if new not in titles:
+                    break
+                new = f"{verb} {obj}"
+            titles.discard(rems[s].title)
+            rems[s].title = new
+            titles.add(new)
+        hits = [r for r in rems if r.title.startswith(verb + " ")]
+        instr = rng.choice([f"List all my reminders that start with '{verb}'.",
+                            f"How many of my reminders begin with '{verb}'? Name them.",
+                            f"Go through Reminders and tell me every item that starts with '{verb}'.",
+                            f"Which reminders on my list start with the word '{verb}'?"])
+        names = "; ".join(_v4_reminder_label(r) for r in hits)
+        summary = f"{len(hits)} reminders start with '{verb}': {names}."
+        must = [r.title for r in hits]
+        meta.update({"verb": verb, "hits": must})
     elif variant == "calendar_range_scan":
         n = rng.randint(22, 40)
         evs: list[CalendarEvent] = []
@@ -1643,7 +1671,14 @@ def _b_long_list(rng, split, idx, fresh):
             hits_t.append(th)
         instr = rng.choice(["Who has sent me messages I haven't read yet? Tell me who and what they said.",
                             "Check Messages and list every conversation with unread messages.",
-                            "Which of my message threads are unread? Give me the names and the latest message."])
+                            "Which of my message threads are unread? Give me the names and the latest message.",
+                            "Go through all my texts and tell me which ones I haven't read.",
+                            "I have some unread texts somewhere in Messages. Who are they from?",
+                            "List the people with unread messages in my Messages app, with their latest text.",
+                            "Scroll through Messages and find every unread conversation.",
+                            "Any unread messages? Check the whole list and tell me who wrote and what they said.",
+                            "Find all unread threads in Messages and summarize them.",
+                            "Tell me every unread conversation in Messages, including ones further down."])
         parts = "; ".join(f"{t.contact_name} ({t.unread} unread): \"{t.messages[-1].text}\"" for t in hits_t)
         summary = f"{len(hits_t)} conversations have unread messages: {parts}."
         must = [t.contact_name for t in hits_t]
@@ -1656,13 +1691,13 @@ def _b_long_list(rng, split, idx, fresh):
 
 _PIVOT_VARIANTS = {
     # variant -> weight
-    "reminders_search_noop": 17,
+    "reminders_search_noop": 18,
     "calendar_today_noop": 12,
-    "messages_filter_noop": 12,
-    "settings_resume_bottom": 14,
-    "contacts_resume_bottom": 15,
-    "contacts_search_requery": 15,
-    "calendar_search_requery": 15,
+    "messages_filter_noop": 7,
+    "settings_resume_bottom": 13,
+    "contacts_resume_bottom": 17,
+    "contacts_search_requery": 17,
+    "calendar_search_requery": 16,
 }
 
 
@@ -1706,11 +1741,21 @@ def _b_loop_pivot(rng, split, idx, fresh):
                                end_time=_time_plus(rng, start, 60), location=rng.choice(_V4_EVENT_PLACES))
             st.calendar_events.append(ev)
             todays.append(ev)
-        instr = rng.choice(["What's on my calendar today?", "What do I have scheduled for today? Include times and places.",
-                            "Jump to today in Calendar and tell me my events."])
-        parts = "; ".join(f"{e.title} from {e.start_time} to {e.end_time} at {e.location}" for e in todays)
-        summary = f"Today ({today}) you have {len(todays)} event{'s' if len(todays) > 1 else ''}: {parts}."
-        must = [e.title for e in todays] + [e.start_time for e in todays]
+        if rng.random() < 0.6:
+            one = rng.choice(todays)
+            instr = rng.choice([f"What time is my {one.title} today, and where?",
+                                f"Jump to today in Calendar: when and where is {one.title}?",
+                                f"Where is today's {one.title}, and when does it start?",
+                                f"Check today's calendar for {one.title}. What time is it?"])
+            summary = f"Today ({today}) {one.title} is from {one.start_time} to {one.end_time} at {one.location}."
+            must = [one.start_time, one.location]
+        else:
+            instr = rng.choice(["What's on my calendar today?", "What do I have scheduled for today? Include times and places.",
+                                "Jump to today in Calendar and tell me my events.", "List today's calendar events.",
+                                "What's my schedule for today?", "Tell me everything on my calendar for today."])
+            parts = "; ".join(f"{e.title} from {e.start_time} to {e.end_time} at {e.location}" for e in todays)
+            summary = f"Today ({today}) you have {len(todays)} event{'s' if len(todays) > 1 else ''}: {parts}."
+            must = [e.title for e in todays] + [e.start_time for e in todays]
     elif variant == "messages_filter_noop":
         for t in st.messages:
             t.unread = 0
@@ -1727,32 +1772,54 @@ def _b_loop_pivot(rng, split, idx, fresh):
             hits.append(st.messages[s])
         instr = rng.choice(["Filter my messages to just the unread ones and tell me who they're from.",
                             "Show only unread conversations in Messages. Who are they from?",
-                            "Use the Messages filter to find my unread threads and list them."])
+                            "Use the Messages filter to find my unread threads and list them.",
+                            "Filter Messages by unread and tell me who wrote and what they said.",
+                            "Can you filter my texts to unread only and summarize them?",
+                            "Apply the unread filter in Messages and list the senders.",
+                            "Filter my conversations to the unread ones. Who's waiting on me?",
+                            "Use Filter in Messages to show unread texts, then tell me what they say."])
         parts = "; ".join(f"{t.contact_name} ({t.unread} unread): \"{t.messages[-1].text}\"" for t in hits)
         summary = f"The filter didn't change the list, so I scrolled through it: {len(hits)} unread conversations: {parts}."
         must = [t.contact_name for t in hits]
     elif variant == "settings_resume_bottom":
         st.ui_start = {"kind": "resume_target", "app": "",
                        "resume": {"Settings": [{"screen": "settings_main", "params": {}, "scroll": 99}]}}
-        task_kind = rng.choice(["airplane_on", "airplane_off", "wifi_read", "bluetooth_read"])
+        task_kind = rng.choice(["airplane_on", "airplane_off", "wifi_read", "bluetooth_read", "wifi_switch"])
+        nets = ["HomeWiFi-5G", "Apartment-5G", "CafeGuest", "OfficeNet-5G", "NeighborWiFi-2G"]
         if task_kind.startswith("airplane"):
             on = task_kind == "airplane_on"
             st.settings.airplane_mode = not on
-            instr = rng.choice([f"Turn {'on' if on else 'off'} Airplane Mode.",
-                                f"Open Settings and switch Airplane Mode {'on' if on else 'off'}."])
+            w = "on" if on else "off"
+            instr = rng.choice([f"Turn {w} Airplane Mode.", f"Open Settings and switch Airplane Mode {w}.",
+                                f"Please turn Airplane Mode {w}.", f"Set Airplane Mode to {w} in Settings.",
+                                f"{'Enable' if on else 'Disable'} Airplane Mode for me.",
+                                f"Can you switch {w} Airplane Mode?"])
             checks_extra.append({"type": "setting", "key": "airplane_mode", "expected": on})
             allowed = ["settings"]
-            summary = f"Scrolled back to the top of Settings and turned Airplane Mode {'on' if on else 'off'}."
+            summary = f"Scrolled back to the top of Settings and turned Airplane Mode {w}."
         elif task_kind == "wifi_read":
-            net = rng.choice(["HomeWiFi-5G", "Apartment-5G", "CafeGuest", "OfficeNet-5G", "NeighborWiFi-2G"])
+            net = rng.choice(nets)
             st.settings.wifi_network = net
-            instr = rng.choice(["Which Wi-Fi network am I connected to?", "Check Settings: what Wi-Fi am I on?"])
+            instr = rng.choice(["Which Wi-Fi network am I connected to?", "Check Settings: what Wi-Fi am I on?",
+                                "What's the name of the Wi-Fi I'm using?", "Tell me which network my Wi-Fi is on.",
+                                "Look in Settings and tell me my current Wi-Fi network.", "Am I on Wi-Fi? Which network?"])
             summary = f"You're connected to the Wi-Fi network {net}."
             must = [net]
+        elif task_kind == "wifi_switch":
+            cur, net = rng.sample(nets, 2)
+            st.settings.wifi_network = cur
+            instr = rng.choice([f"Switch my Wi-Fi to {net}.", f"Connect to the {net} Wi-Fi network.",
+                                f"Join {net} in Wi-Fi settings.", f"Change Wi-Fi from {cur} to {net}."])
+            checks_extra.append({"type": "setting", "key": "wifi_network", "expected": net})
+            allowed = ["settings"]
+            summary = f"Scrolled back to the top of Settings and switched Wi-Fi to {net}."
+            meta["network"] = net
         else:
             on = rng.random() < 0.5
             st.settings.bluetooth_enabled = on
-            instr = rng.choice(["Is Bluetooth on right now?", "Check in Settings whether Bluetooth is turned on."])
+            instr = rng.choice(["Is Bluetooth on right now?", "Check in Settings whether Bluetooth is turned on.",
+                                "Is my Bluetooth enabled?", "Tell me if Bluetooth is on or off.",
+                                "Can you check whether Bluetooth is switched on?", "Bluetooth: on or off?"])
             summary = f"Bluetooth is {'on' if on else 'off'}."
             must = [f"Bluetooth is {'on' if on else 'off'}"]
         meta.update({"task_kind": task_kind})
@@ -2710,7 +2777,7 @@ def _scan_calendar_range(ctx: _Ctx, end_day: str, max_swipes: int = 12) -> None:
 
 def _solve_long_list(ctx, m):
     v = m["variant"]
-    if v == "reminders_due_scan":
+    if v in ("reminders_due_scan", "reminders_verb_scan"):
         ctx.goto("Reminders")
         _scan_to_end(ctx)
     elif v == "reminders_find_below":
@@ -2759,13 +2826,16 @@ def _solve_loop_pivot(ctx, m):
         _unchanged_after(ctx, lambda: ctx.swipe("up"))
         kind = m["task_kind"]
         want = ({"element_id": "com.apple.settings.airplaneMode"} if kind.startswith("airplane")
-                else {"startswith": "Wi-Fi, "} if kind == "wifi_read" else {"startswith": "Bluetooth, "})
+                else {"startswith": "Wi-Fi, "} if kind.startswith("wifi") else {"startswith": "Bluetooth, "})
         for _ in range(6):
             if ctx.has(**want):
                 break
             ctx.swipe("down")
         if kind.startswith("airplane"):
             ctx.tap(**want)
+        elif kind == "wifi_switch":
+            ctx.tap(**want)
+            ctx.tap_scroll(element_id="wifiSettings.otherNetworkCell", contains=m["network"] + ",")
         else:
             ctx.find_ref(**want)
     elif v == "contacts_resume_bottom":
@@ -3093,6 +3163,32 @@ def v4_category_counts(train_count: int) -> dict[str, int]:
     return {c: max(1, round(n * train_count / 4500)) for c, n in V4_CATEGORY_COUNTS.items()}
 
 
+_V4_VARIANT_APP = {
+    "reminders_due_scan": "Reminders", "reminders_find_below": "Reminders", "reminders_verb_scan": "Reminders",
+    "calendar_range_scan": "Calendar", "messages_unread_scan": "Messages", "reminders_search_noop": "Reminders",
+    "calendar_today_noop": "Calendar", "messages_filter_noop": "Messages", "settings_resume_bottom": "Settings",
+    "contacts_resume_bottom": "Contacts", "contacts_search_requery": "Contacts", "calendar_search_requery": "Calendar",
+    "contact_edit": "Contacts", "calendar_search": "Calendar", "calendar_research": "Calendar",
+    "reminder_rename": "Reminders", "contacts_research": "Contacts", "msg_to_reminder": "Messages",
+    "event_to_message": "Calendar", "msg_to_contact": "Messages",
+}
+
+
+def _v4_dirty_start(rng: random.Random, task: TaskSpec, share: float = DIRTY_START_SHARE) -> None:
+    """Like `_v3_dirty_start`, but never in the app the task opens first: step 1 stays open_app."""
+    if rng.random() >= share:
+        return
+    first = _V4_VARIANT_APP[task.metadata["variant"]]
+    app = rng.choice([a for a in _V3_START_APPS if a != first])
+    spec: dict[str, Any] = {"kind": "other_app", "app": app}
+    if app != "Messages" or task.initial_state.messages:
+        stack = _sub_stack(rng, app, task.initial_state) if rng.random() < 0.6 else []
+        if stack:
+            spec["stack"] = stack
+    task.initial_state.ui_start = spec
+    task.metadata["dirty_start"] = "other_app"
+
+
 def _generate_v4_split(seed: int, split: str, train_count: int, *, fresh: bool, start_idx: int) -> list[TaskSpec]:
     """The SFT v4 categories (no give-up, no app discovery), from their own rng: the v2 stream stays unchanged.
 
@@ -3106,7 +3202,7 @@ def _generate_v4_split(seed: int, split: str, train_count: int, *, fresh: bool, 
         for _ in range(n):
             task = _make_task(rng, split, idx, category, fresh=fresh)
             if not task.initial_state.ui_start:
-                _v3_dirty_start(rng, task)  # other (non-iOSWorld) app only: open_app is still step 1
+                _v4_dirty_start(rng, task)  # another non-iOSWorld app only: open_app is still step 1
             tasks.append(task)
             idx += 1
     return tasks

@@ -74,7 +74,7 @@ def test_modal_default_is_still_the_pinned_v2_commit(modal_halo):
      "does not apply to v3"),
     ({"PHONEREF_DATA_VERSION": "v3", "PHONEREF_DATA_DIR": "d", "PHONEREF_GLAIVE_N": "400"}, "does not apply to v3"),
     ({"PHONEREF_DATA_DIR": "d"}, "only for PHONEREF_DATA_VERSION=v3"),
-    ({"PHONEREF_DATA_VERSION": "v4"}, "must be v2 or v3"),
+    ({"PHONEREF_DATA_VERSION": "v5"}, "must be v2, v3 or v4"),  # v4 is a local build now (build_sft_v4.py)
 ])
 def test_modal_refuses_unsafe_data_sources(modal_halo, env, msg):
     with pytest.raises(SystemExit, match=msg):
