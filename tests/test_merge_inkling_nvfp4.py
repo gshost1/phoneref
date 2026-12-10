@@ -221,3 +221,79 @@ def test_bf16_roundtrip_rne():
     np.testing.assert_allclose(back, x, rtol=2 ** -8)
     # tie rounds to even: 1 + 2^-8 sits exactly between two bf16 values -> 1.0
     assert merge_mod.bf16_to_f32(merge_mod.f32_to_bf16_bytes(np.array([1 + 2 ** -8], np.float32)), [1])[0] == 1.0
+
+
+def _merged_delta(base_dir, out, base_f32):
+    """name -> (merged_f32 - base_f32) for every attention tensor, read back from the output shard."""
+    deltas = {}
+    for name in base_f32:
+        _dt, shape, raw = _read_tensor(out / SHARD, name)
+        deltas[name] = merge_mod.bf16_to_f32(raw, shape) - merge_mod.bf16_to_f32(
+            _read_tensor(base_dir / SHARD, name)[2], shape)
+    return deltas
+
+
+def test_scale_mult_default_matches_existing_behavior(tmp_path):
+    base_dir, ad_dir, *_ = _make_fixture(tmp_path)
+    out_default, out_one = tmp_path / "out_default", tmp_path / "out_one"
+    rep_default = merge_mod.merge(base_dir, ad_dir, out_default, log=lambda *_: None)
+    rep_one = merge_mod.merge(base_dir, ad_dir, out_one, log=lambda *_: None, scale_mult=1.0)
+    assert (out_default / SHARD).read_bytes() == (out_one / SHARD).read_bytes()
+    assert rep_default["scale"] == rep_one["scale"] == ALPHA / R
+    assert rep_default["scale_mult"] == 1.0 and rep_default["base_scale"] == ALPHA / R
+    idx = json.loads((out_default / "model.safetensors.index.json").read_text())
+    assert idx["metadata"]["phoneref_lora_merge"]["scale_mult"] == 1.0
+    assert merge_mod.main(["--base", str(base_dir), "--adapter", str(ad_dir), "--out", str(tmp_path / "o3")]) == 0
+    assert (tmp_path / "o3" / SHARD).read_bytes() == (out_default / SHARD).read_bytes()
+
+
+def test_scale_mult_scales_deltas_and_records_manifest(tmp_path):
+    base_dir, ad_dir, base_f32, lora_f32 = _make_fixture(tmp_path)
+    out = tmp_path / "out03"
+    rep = merge_mod.merge(base_dir, ad_dir, out, log=lambda *_: None, scale_mult=0.3)
+    assert rep["scale_mult"] == 0.3 and rep["base_scale"] == ALPHA / R
+    assert rep["scale"] == pytest.approx(0.3 * ALPHA / R)
+    idx = json.loads((out / "model.safetensors.index.json").read_text())
+    m = idx["metadata"]["phoneref_lora_merge"]
+    assert m["scale_mult"] == 0.3 and m["scale"] == pytest.approx(0.3 * ALPHA / R) and m["base_scale"] == ALPHA / R
+    for name in base_f32:
+        w = name.split(".attn.")[1].split(".")[0]
+        layer = name.split("layers.")[1].split(".")[0]
+        B, A = lora_f32[w + layer]
+        _dt, shape, braw = _read_tensor(base_dir / SHARD, name)
+        expected = merge_mod.bf16_to_f32(braw, shape) + np.float32(0.3 * ALPHA / R) * (B @ A)
+        got = merge_mod.bf16_to_f32(_read_tensor(out / SHARD, name)[2], shape)
+        np.testing.assert_allclose(got, expected, rtol=2 ** -8, atol=1e-6)
+    # delta vs 1.0x merge is ~0.3x (up to bf16 rounding of the sum)
+    out1 = tmp_path / "out1"
+    merge_mod.merge(base_dir, ad_dir, out1, log=lambda *_: None)
+    d03, d10 = _merged_delta(base_dir, out, base_f32), _merged_delta(base_dir, out1, base_f32)
+    num = sum(float((d03[n] * d10[n]).sum()) for n in d03)
+    den = sum(float((d10[n] ** 2).sum()) for n in d03)
+    assert num / den == pytest.approx(0.3, abs=0.03)
+    # everything else byte-identical, same as at 1.0x
+    for name in _read_names(base_dir / SHARD):
+        if name not in base_f32:
+            assert _read_tensor(base_dir / SHARD, name)[2] == _read_tensor(out / SHARD, name)[2], name
+
+
+def _read_names(path):
+    return [n for n in merge_mod.read_header(path)[0] if n != "__metadata__"]
+
+
+@pytest.mark.parametrize("bad", [0, 0.0, -0.3, float("nan"), float("inf")])
+def test_scale_mult_must_be_positive_and_finite(tmp_path, bad):
+    base_dir, ad_dir, *_ = _make_fixture(tmp_path)
+    with pytest.raises(merge_mod.MergeError, match="scale-mult"):
+        merge_mod.merge(base_dir, ad_dir, tmp_path / "out", dry_run=True, log=lambda *_: None, scale_mult=bad)
+    assert not (tmp_path / "out").exists()
+
+
+def test_scale_mult_cli_flag(tmp_path):
+    base_dir, ad_dir, *_ = _make_fixture(tmp_path)
+    assert merge_mod.main(["--base", str(base_dir), "--adapter", str(ad_dir), "--out", str(tmp_path / "o"),
+                           "--scale-mult", "0"]) == 2
+    assert merge_mod.main(["--base", str(base_dir), "--adapter", str(ad_dir), "--out", str(tmp_path / "o"),
+                           "--scale-mult", "0.3"]) == 0
+    idx = json.loads((tmp_path / "o" / "model.safetensors.index.json").read_text())
+    assert idx["metadata"]["phoneref_lora_merge"]["scale_mult"] == 0.3

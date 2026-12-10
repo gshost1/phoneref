@@ -32,7 +32,7 @@ Math: W' = W + (lora_alpha / r) * (B @ A), accumulated in float32 and rounded
 once to bfloat16 (round-to-nearest-even). Requires numpy.
 
 Usage:
-    python scripts/merge_inkling_nvfp4.py --base DIR --adapter DIR --out DIR [--dry-run]
+    python scripts/merge_inkling_nvfp4.py --base DIR --adapter DIR --out DIR [--scale-mult X] [--dry-run]
 """
 
 from __future__ import annotations
@@ -242,11 +242,16 @@ def _copy_file(src: Path, dst: Path) -> None:
 
 
 def merge(base_dir: Path, adapter_dir: Path, out_dir: Path, *, dry_run: bool = False,
-          log=print) -> dict[str, Any]:
+          log=print, scale_mult: float = 1.0) -> dict[str, Any]:
+    if not (isinstance(scale_mult, (int, float)) and math.isfinite(scale_mult) and scale_mult > 0):
+        raise MergeError(f"--scale-mult must be a finite number > 0, got {scale_mult!r}")
+    scale_mult = float(scale_mult)
     base_dir, adapter_dir, out_dir = Path(base_dir), Path(adapter_dir), Path(out_dir)
     if out_dir.resolve() == base_dir.resolve():
         raise MergeError("--out must differ from --base (the base checkpoint is never modified)")
     cfg = load_adapter_config(adapter_dir)
+    base_scale = cfg["scale"]
+    cfg["scale"] = base_scale * scale_mult  # effective merge scale
     index_path = base_dir / "model.safetensors.index.json"
     if not index_path.exists():
         raise MergeError(f"{index_path} not found")
@@ -265,13 +270,16 @@ def merge(base_dir: Path, adapter_dir: Path, out_dir: Path, *, dry_run: bool = F
             log(f"[dry-run] WARNING shard {shard} not present: dtype/shape check skipped")
 
     plan = build_plan(lora_header, weight_map, base_headers, cfg["r"])
-    log(f"adapter r={cfg['r']} alpha={cfg['alpha']:g} scale={cfg['scale']:g}; "
+    log(f"adapter r={cfg['r']} alpha={cfg['alpha']:g} base_scale={base_scale:g} scale_mult={scale_mult:g} "
+        f"effective_scale={cfg['scale']:g}; "
         f"{len(plan)} base tensors to merge, {len(weight_map)} total in base")
     for p in plan:
         log(f"  {p['lora_A'].rsplit('.lora_A', 1)[0]} -> {p['base']} {p['shape']} [{p['shard']}]")
     report: dict[str, Any] = {
         "merged_tensors": len(plan),
         "scale": cfg["scale"],
+        "base_scale": base_scale,
+        "scale_mult": scale_mult,
         "r": cfg["r"],
         "alpha": cfg["alpha"],
         "dry_run": dry_run,
@@ -322,6 +330,7 @@ def merge(base_dir: Path, adapter_dir: Path, out_dir: Path, *, dry_run: bool = F
     meta = dict(index.get("metadata") or {})
     meta["phoneref_lora_merge"] = {
         "r": cfg["r"], "lora_alpha": cfg["alpha"], "scale": cfg["scale"],
+        "base_scale": base_scale, "scale_mult": scale_mult,
         "merged_tensors": len(plan), "note": "BF16 attention only; NVFP4/MXFP8/DSpark byte-identical",
     }
     new_index["metadata"] = meta
@@ -336,10 +345,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", required=True, help="dir with the NVFP4 checkpoint (index + shards + config)")
     ap.add_argument("--adapter", required=True, help="dir with adapter_config.json + adapter_model.safetensors")
     ap.add_argument("--out", required=True, help="output dir (must differ from --base)")
+    ap.add_argument("--scale-mult", type=float, default=1.0,
+                    help="multiply the LoRA scale (alpha/r) by this factor, > 0 (default 1.0; 0.3 = diagnostic 0.3x merge)")
     ap.add_argument("--dry-run", action="store_true", help="print the key mapping, write nothing, fail on any unmapped key")
     args = ap.parse_args(argv)
     try:
-        merge(Path(args.base), Path(args.adapter), Path(args.out), dry_run=args.dry_run)
+        merge(Path(args.base), Path(args.adapter), Path(args.out), dry_run=args.dry_run, scale_mult=args.scale_mult)
     except MergeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
