@@ -120,3 +120,4 @@ Landed on main: #36–#49; this pass adds the numbers; numbers in `runs/benchmar
 - [ ] Build interactive writeup & trace viewer on **Lovable** (with real iPhone videos & full scorecard)
 - [ ] Draft X launch thread for review
 - [ ] Push `competition/submission.yaml` and `SUBMISSION.md` to public Halo fork at least 6 hours before **Dec 13, 2:59 PM PT**
+- [x] **SFT v4.1 Gate 1 (Dec 10, `runs/inkling-v4-1-gate1-report.md`): FAIL.** `ckpt110`: PhoneRef 95.92% / 0.0% unsafe (PASS) but BFCL 76.83% and Real-iOS strict 57.52% (FAIL); `ckpt40` fails all four (BFCL 62.0, strict 55.86, PhoneRef 53.06 / 30.6% unsafe). $1.47 spent, no Gate 2. Untested: LoRA down-scale of ckpt110.
