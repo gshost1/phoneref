@@ -44,9 +44,11 @@ VARIANTS = {
     "v4-1-ckpt80": "Sberm/phoneref-inkling-2-mini-v4-1-ckpt80-lora",
     "v4-1-ckpt60": "Sberm/phoneref-inkling-2-mini-v4-1-ckpt60-lora",
     "v4-1-ckpt40": "Sberm/phoneref-inkling-2-mini-v4-1-ckpt40-lora",
+    "v4-1-ckpt110-055": "Sberm/phoneref-inkling-2-mini-v4-1-ckpt110-lora",
 }
 VARIANT_SCALE_MULT = {
     "v4-ckpt72-070": 0.7,
+    "v4-1-ckpt110-055": 0.55,
 }
 TOKEN_FILE = Path.home() / ".cache" / "huggingface" / "token"
 HF = ["uvx", "--from", "huggingface_hub", "hf"]
