@@ -32,18 +32,28 @@ IMAGE = "vllm/vllm-openai:inkling-2-mini"
 FLAVOR = "rtx-pro-6000"
 PRICE_PER_HOUR = 2.75
 TIMEOUT = "30m"
+BASE_MODEL_REPO = "thinkingmachines/Inkling-2-Mini"
 VARIANTS = {
     "v3-100": "Sberm/phoneref-inkling-2-mini-v3-nvfp4",
     "v3-030": "Sberm/phoneref-inkling-2-mini-v3-scale03-nvfp4",
-    "v4-ckpt72": "Sberm/phoneref-inkling-2-mini-v4-ckpt72-nvfp4",
-    "v4-ckpt40": "Sberm/phoneref-inkling-2-mini-v4-ckpt40-nvfp4",
-    "v4-ckpt60": "Sberm/phoneref-inkling-2-mini-v4-ckpt60-nvfp4",
-    "v4-ckpt72-070": "Sberm/phoneref-inkling-2-mini-v4-ckpt72-scale07-nvfp4",
+    "v4-ckpt72": "Sberm/phoneref-inkling-2-mini-v4-ckpt72-lora",
+    "v4-ckpt40": "Sberm/phoneref-inkling-2-mini-v4-ckpt40-lora",
+    "v4-ckpt60": "Sberm/phoneref-inkling-2-mini-v4-ckpt60-lora",
+    "v4-ckpt72-070": "Sberm/phoneref-inkling-2-mini-v4-ckpt72-lora",
+}
+VARIANT_SCALE_MULT = {
+    "v4-ckpt72-070": 0.7,
 }
 TOKEN_FILE = Path.home() / ".cache" / "huggingface" / "token"
 HF = ["uvx", "--from", "huggingface_hub", "hf"]
 SERVED = "phoneref"
-STAGE_FILES = ("scripts/hf_vllm_inkling.py", "scripts/replay_real_ios_traces.py", "scripts/run_inkling_gate1.py", "pyproject.toml")
+STAGE_FILES = (
+    "scripts/hf_vllm_inkling.py",
+    "scripts/replay_real_ios_traces.py",
+    "scripts/run_inkling_gate1.py",
+    "scripts/merge_inkling_nvfp4.py",
+    "pyproject.toml",
+)
 STAGE_TREES = ("phoneref", "data/real_ios/traces")
 JOB_BUDGET_S = 30 * 60
 FULL_BFCL_DEADLINE_S = 20 * 60  # do not start the n=600 BFCL pass later than this many seconds after job start
@@ -99,9 +109,11 @@ def build_job_command(variant: str, *, timeout: str = TIMEOUT) -> list[str]:
     mins = int(re.fullmatch(r"(\d+)m", timeout).group(1))  # minutes only
     if mins > 30:
         raise SystemExit("--timeout is capped at 30m for this diagnostic")
+    scale_mult = VARIANT_SCALE_MULT.get(variant, 1.0)
     return [
         *HF, "jobs", "run", "--flavor", FLAVOR, "--timeout", timeout, "--detach", "--name", f"gate1-{variant}",
         "-s", "HF_TOKEN", "-e", f"GATE1_MODEL_REPO={VARIANTS[variant]}", "-e", f"GATE1_VARIANT={variant}",
+        "-e", f"GATE1_SCALE_MULT={scale_mult}",
         IMAGE, "bash", "-c", BOOTSTRAP,
     ]
 
@@ -178,9 +190,39 @@ def job() -> int:
     sh(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv"], out / "gpu.txt")
     from huggingface_hub import snapshot_download
 
-    model_dir = snapshot_download(repo, local_dir="/tmp/model", token=os.environ["HF_TOKEN"])
-    files = sorted(p.name for p in Path(model_dir).iterdir() if p.is_file())
-    emit("downloaded", seconds=round(time.time() - t0), files=len(files))
+    repo_dir = Path(snapshot_download(repo, local_dir="/tmp/repo", token=os.environ["HF_TOKEN"]))
+    if (repo_dir / "adapter_config.json").exists() and (repo_dir / "adapter_model.safetensors").exists():
+        scale_mult = float(os.environ.get("GATE1_SCALE_MULT", "1.0"))
+        base_dir = Path(snapshot_download(BASE_MODEL_REPO, local_dir="/tmp/model", token=False))
+        emit("downloaded", seconds=round(time.time() - t0), mode="adapter", adapter=repo, base=BASE_MODEL_REPO,
+             scale_mult=scale_mult)
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("merge_inkling_nvfp4", Path("scripts/merge_inkling_nvfp4.py"))
+        merge_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(merge_mod)
+        t_merge = time.time()
+        idx = json.loads((base_dir / "model.safetensors.index.json").read_text())
+        shards = [base_dir / s for s in sorted(set(idx["weight_map"].values()))]
+        can_in_place = all((not p.is_symlink()) and p.stat().st_nlink == 1 for p in shards)
+        merge_mod.merge(base_dir, repo_dir, base_dir if can_in_place else Path("/tmp/model_merged"),
+                        dry_run=True, scale_mult=scale_mult, in_place=can_in_place, log=lambda *_: None)
+        if can_in_place:
+            rep = merge_mod.merge(base_dir, repo_dir, base_dir, scale_mult=scale_mult, in_place=True,
+                                  log=lambda *_: None)
+            model_dir = str(base_dir)
+        else:
+            merged_dir = Path("/tmp/model_merged")
+            rep = merge_mod.merge(base_dir, repo_dir, merged_dir, scale_mult=scale_mult, in_place=False,
+                                  log=lambda *_: None)
+            shutil.rmtree(base_dir, ignore_errors=True)
+            model_dir = str(merged_dir)
+        emit("merged_adapter", seconds=round(time.time() - t_merge, 1), in_place=can_in_place,
+             scale_mult=rep["scale_mult"], effective_scale=rep["scale"], merged_tensors=rep["merged_tensors"])
+    else:
+        model_dir = str(repo_dir)
+        files = sorted(p.name for p in repo_dir.iterdir() if p.is_file())
+        emit("downloaded", seconds=round(time.time() - t0), mode="merged", files=len(files))
     vllm_log = out / "vllm.log"
     with open(vllm_log, "w") as vf:
         server = subprocess.Popen(

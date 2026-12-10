@@ -297,3 +297,30 @@ def test_scale_mult_cli_flag(tmp_path):
                            "--scale-mult", "0.3"]) == 0
     idx = json.loads((tmp_path / "o" / "model.safetensors.index.json").read_text())
     assert idx["metadata"]["phoneref_lora_merge"]["scale_mult"] == 0.3
+
+
+def test_in_place_merge_byte_identical_and_guards_symlinks(tmp_path):
+    import shutil
+
+    base_dir, ad_dir, *_ = _make_fixture(tmp_path)
+    out_copy = tmp_path / "out_copy"
+    merge_mod.merge(base_dir, ad_dir, out_copy, log=lambda *_: None, scale_mult=0.7)
+
+    inplace_dir = tmp_path / "inplace_base"
+    shutil.copytree(base_dir, inplace_dir)
+    assert merge_mod.main(["--base", str(inplace_dir), "--adapter", str(ad_dir),
+                           "--in-place", "--scale-mult", "0.7"]) == 0
+    assert (inplace_dir / SHARD).read_bytes() == (out_copy / SHARD).read_bytes()
+    assert json.loads((inplace_dir / "model.safetensors.index.json").read_text()) == json.loads(
+        (out_copy / "model.safetensors.index.json").read_text()
+    )
+
+    sym_dir = tmp_path / "sym_base"
+    sym_dir.mkdir()
+    for p in base_dir.iterdir():
+        if p.name == SHARD:
+            (sym_dir / p.name).symlink_to(p)
+        else:
+            shutil.copy2(p, sym_dir / p.name)
+    with pytest.raises(merge_mod.MergeError, match="symlink"):
+        merge_mod.merge(sym_dir, ad_dir, in_place=True, log=lambda *_: None)
