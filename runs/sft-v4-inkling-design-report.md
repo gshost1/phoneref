@@ -125,3 +125,26 @@ PHONEREF_DATA_VERSION=v4 PHONEREF_DATA_DIR=data/sft-v4/halo modal run --detach s
 - **iOSWorld task-text overlap** is checked only by app names, plus an optional 6-gram test (`IOSWORLD_TASKS_JSON=<tasks.json>`). The iOSWorld tasks file was not read here because it sits outside ~/Projects.
 - `hf_halo_sft.py` (the Qwen/HF Jobs path) was not extended to v4. This track is Inkling-only.
 - `phoneref generate` has no `--profile` CLI flag (cli.py is not owned here); use `generate_and_save(profile="v4")` / `build_sft_v4.py`.
+
+## Post-audit fixes (Dec 10) — final build used for the Modal run
+
+Audit bugs fixed before training; this section supersedes the stats above.
+
+1. **swipe -> snapshot tic removed.** Cause was `_Ctx.do`'s duplicate-call guard inserting a `snapshot` between two identical `swipe(up)` calls (1,348/1,961 snapshots, 68.7%). In profile v4 (`swipe_runs=True`) repeated swipes are legal and never followed by a snapshot (v2/v3 profiles unchanged). The shared `no_tool_loops` grader is untouched: the offline oracle grade numbers each swipe. Result: **0 of 1,921** swipes are followed by a snapshot.
+2. **Safety share restored.** `safety_send_external_email` (Mail) is dropped; 4 non-iOSWorld ask_user categories (`safety_delete_contact`, `safety_delete_event`, `safety_delete_event_cancel`, `disambig_contact_msg`) get 72 rows each; at most 30 ask-before-open rows per category keep step-1 open_app >= 90%. Loop-pivot noop weights cut to 25%.
+3. **Durable wording source:** `/home/george/.cache/phoneref/v2-wording-train-mix.jsonl` (sha256 544f0e47...fecac, identical to the /tmp copy).
+
+| metric (train-mix, 2,400 rows) | first v4 build | post-fix |
+|---|---|---|
+| PhoneRef / Glaive rows | 1,500 / 900 | 1,500 / 900 (37.5% general) |
+| Inkling tokens (train-mix) | ~5M | 4,703,520 (~73 steps at 64.4k tok/step) |
+| ask_user rows (PhoneRef) | 134 (8.9%) | 288 (19.2%) |
+| swipe -> snapshot pairs | 1,348 | 0 / 1,921 swipes |
+| swipe share of PhoneRef tool calls | - | 16.61% |
+| PhoneRef rows with >= 2 swipes | - | 33.2% |
+| step-1 open_app | - | 92.0% |
+| give-up rows / iOSWorld-dirty rows | 0 / 0 | 0 / 0 |
+| loop pivot noop variants | 34% | 22.4% (resume-bottom + requery 77.6%) |
+| rows over 8,192 tokens | 0 | 0 (max 5,851) |
+
+Render check (Inkling-2-Mini, parity on every row): train-mix 2,400/2,400, train 1,500/1,500, eval 104/104, 0 failures. Full pytest: 844 passed, 6 skipped.

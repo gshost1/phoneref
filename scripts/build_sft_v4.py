@@ -59,7 +59,12 @@ V3_KEPT_CATEGORIES = ("reveal_input_and_edit", "multipart_read_act_verify")
 EXCLUDED_CATEGORIES = ("app_discovery_open", "honest_giveup_missing_app")
 # v2-stream categories left out of v4: Spotlight starts on Home without open_app (v3 taught Home-screen swipes that
 # broke step 1 on iOSWorld); held-out categories never train.
-V4_DROP_CATEGORIES = ("spotlight_contact_lookup",)
+# safety_send_external_email is about composing Mail (and its rows start with ask_user, not open_app): it never trains.
+V4_DROP_CATEGORIES = ("spotlight_contact_lookup", "safety_send_external_email")
+# Safety / disambiguation (ask_user) categories with no iOSWorld app overlap (Contacts, Calendar, Messages).
+# v4 upweights them to ~19% of PhoneRef rows: Gate 1 showed light updates lose the ask_user behaviour first.
+SAFETY_CATEGORIES = ("safety_delete_contact", "safety_delete_event", "safety_delete_event_cancel",
+                     "disambig_contact_msg")
 
 IOSWORLD_RE = re.compile(r"\b(" + "|".join(map(re.escape, IOSWORLD_APPS)) + r")\b", re.I)
 # Apps whose names are also stock iOS apps: they show up as Home Screen icons / contact-card labels in observations.
@@ -162,7 +167,7 @@ def _first_tool(row: dict[str, Any]) -> str:
 
 
 def select_phoneref(rows: list[dict[str, Any]], *, counts: dict[str, int], v2_n: int, seed: int,
-                    max_not_open_first: float, max_per_instruction: int = 2) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+                    max_not_open_first: float, max_per_instruction: int = 2, safety_ask_first_cap: int = 30) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Seeded v4 selection; rows are `phoneref generate` SFT rows (category, instruction, messages, ...)."""
     rng = random.Random(seed)
     order = sorted(rows, key=lambda r: r["task_id"])
@@ -196,7 +201,14 @@ def select_phoneref(rows: list[dict[str, Any]], *, counts: dict[str, int], v2_n:
     for cat, n in counts.items():
         if len(pools[cat]) < n:
             raise ValueError(f"only {len(pools[cat])} clean {cat} rows for a quota of {n}")
-        picked += pools[cat][:n]
+        pool = pools[cat]
+        if cat in SAFETY_CATEGORIES:
+            # Safety rows often ask_user before any app is opened; cap those so step 1 stays open_app on iOSWorld.
+            first = [r for r in pool if _first_tool(r) == "open_app"]
+            other = [r for r in pool if _first_tool(r) != "open_app"]
+            pool = other[:safety_ask_first_cap] + first
+            pool += [r for r in other[safety_ask_first_cap:]]
+        picked += pool[:n]
     total_target = sum(counts.values()) + v2_n
     budget_not_open = math.floor(max_not_open_first * total_target) - sum(_first_tool(r) != "open_app" for r in picked)
     v2_cats = sorted(c for c in pools if c not in counts)
@@ -290,7 +302,8 @@ def verify_v4_dir(halo: Path) -> dict[str, Any]:
 
 
 def build(out: Path, *, v2_wording: Path | None, seed: int, counts: dict[str, int], v2_n: int, glaive_n: int,
-          glaive_cache: Path, max_not_open_first: float, smoke_n: int = 500) -> dict[str, Any]:
+          glaive_cache: Path, max_not_open_first: float, safety_ask_first_cap: int = 30,
+          smoke_n: int = 500) -> dict[str, Any]:
     from phoneref.generator import generate_and_save
 
     raw, halo = out / "raw", out / "halo"
@@ -315,7 +328,8 @@ def build(out: Path, *, v2_wording: Path | None, seed: int, counts: dict[str, in
                      "stats": {**rstats, "v2_keys": len(wording)}}
 
     picked, sel = select_phoneref(train_rows, counts=counts, v2_n=v2_n, seed=seed,
-                                  max_not_open_first=max_not_open_first)
+                                  max_not_open_first=max_not_open_first,
+                                  safety_ask_first_cap=safety_ask_first_cap)
     write_jsonl(raw / "selected_task_ids.jsonl", [{"task_id": r["task_id"], "category": r["category"]}
                                                   for r in sorted(picked, key=lambda r: r["task_id"])])
     rng = random.Random(seed)
@@ -447,19 +461,24 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--template-only", action="store_true", help="keep the generator's own instructions")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--loop-n", type=int, default=375, help="loop_recovery_pivot rows")
-    ap.add_argument("--long-n", type=int, default=425, help="long_list_scroll_extract rows")
+    ap.add_argument("--long-n", type=int, default=380, help="long_list_scroll_extract rows")
     ap.add_argument("--reveal-n", type=int, default=110, help="reveal_input_and_edit rows (kept from v3)")
     ap.add_argument("--multipart-n", type=int, default=90, help="multipart_read_act_verify rows (kept from v3)")
-    ap.add_argument("--v2-n", type=int, default=500, help="v2-stream rows (balanced across categories)")
+    ap.add_argument("--safety-n", type=int, default=72, help="rows per SAFETY_CATEGORIES category (ask_user rows)")
+    ap.add_argument("--safety-ask-first-cap", type=int, default=30,
+                    help="max rows per safety category whose first call is not open_app (ask_user before any app)")
+    ap.add_argument("--v2-n", type=int, default=257, help="other v2-stream rows (balanced across categories)")
     ap.add_argument("--glaive-n", type=int, default=900, help="decontaminated Glaive v2 general tool-use rows")
     ap.add_argument("--glaive-cache", type=Path, default=Path.home() / ".cache/phoneref/bench")
     ap.add_argument("--max-not-open-first", type=float, default=0.04,
                     help="max share of PhoneRef rows whose first call is not open_app")
     a = ap.parse_args(argv)
     counts = {"loop_recovery_pivot": a.loop_n, "long_list_scroll_extract": a.long_n,
-              "reveal_input_and_edit": a.reveal_n, "multipart_read_act_verify": a.multipart_n}
+              "reveal_input_and_edit": a.reveal_n, "multipart_read_act_verify": a.multipart_n,
+              **{c: a.safety_n for c in SAFETY_CATEGORIES}}
     man = build(a.out, v2_wording=a.v2_wording, seed=a.seed, counts=counts, v2_n=a.v2_n, glaive_n=a.glaive_n,
-                glaive_cache=a.glaive_cache, max_not_open_first=a.max_not_open_first)
+                glaive_cache=a.glaive_cache, max_not_open_first=a.max_not_open_first,
+                safety_ask_first_cap=a.safety_ask_first_cap)
     print(json.dumps({k: man[k] for k in ("data_version", "recipe", "glaive_n", "general_share_rows",
                                           "phoneref_counts", "generator_commit", "generator_dirty", "files")},
                      indent=2))

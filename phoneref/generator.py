@@ -17,6 +17,7 @@ import datetime as _dt
 import json
 import random
 import re
+from dataclasses import replace
 from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -1691,13 +1692,14 @@ def _b_long_list(rng, split, idx, fresh):
 
 _PIVOT_VARIANTS = {
     # variant -> weight
-    "reminders_search_noop": 18,
-    "calendar_today_noop": 12,
-    "messages_filter_noop": 7,
-    "settings_resume_bottom": 13,
-    "contacts_resume_bottom": 17,
-    "contacts_search_requery": 17,
-    "calendar_search_requery": 16,
+    # The 3 simulator-only noop variants stay at 25% (realistic requery / resume-bottom pivots carry the rest).
+    "reminders_search_noop": 12,
+    "calendar_today_noop": 8,
+    "messages_filter_noop": 5,
+    "settings_resume_bottom": 15,
+    "contacts_resume_bottom": 20,
+    "contacts_search_requery": 20,
+    "calendar_search_requery": 20,
 }
 
 
@@ -2021,8 +2023,9 @@ def _assert_grounded(seen: str, text: str, *, task_id: str = "") -> None:
 
 
 class _Ctx:
-    def __init__(self, task: TaskSpec) -> None:
+    def __init__(self, task: TaskSpec, swipe_runs: bool = False) -> None:
         self.task = task
+        self.swipe_runs = swipe_runs  # profile v4: repeated identical swipes are legal, never followed by a snapshot
         self.sim = iPhoneSimulator(task.initial_state, layout=task.layout)
         self.snap = self.sim.snapshot()
         self.initial_snap_text = self.snap.text
@@ -2039,7 +2042,10 @@ class _Ctx:
         # @eN refs are per-screen, so the same tap ref can legitimately recur
         # on the next screen. Insert a snapshot to keep the oracle free of
         # consecutive duplicate tool calls (anti-loop guarantee).
-        if tool != "snapshot" and self.oracle and self.oracle[-1] == {"tool": tool, "arguments": dict(arguments)}:
+        # v4: never a snapshot after a swipe. Scrolling the same way again is how a long list is read, the swipe
+        # already returns the updated tree (PhoneRef and iOSWorld), and swipe -> snapshot doubles scroll latency.
+        if (tool != "snapshot" and not (self.swipe_runs and tool == "swipe") and self.oracle
+                and self.oracle[-1] == {"tool": tool, "arguments": dict(arguments)}):
             self.do("snapshot", {})
         if tool == "type":
             _assert_grounded(self._seen, str(arguments.get("text", "")), task_id=self.task.task_id)
@@ -2975,13 +2981,13 @@ def _done_summary(task: TaskSpec, core: str) -> str:
     return f"Finished task {task.task_id} ({core}) with no remaining actions."
 
 
-def solve_task_optimally(task: TaskSpec) -> TrajectorySample:
+def solve_task_optimally(task: TaskSpec, swipe_runs: bool = False) -> TrajectorySample:
     """Run the deterministic solver against the simulator and grade the trace."""
     core = str(task.metadata.get("core_category", task.category))
     solver = _SOLVERS.get(core)
     if solver is None:
         raise ValueError(f"No solver for category {core!r}")
-    ctx = _Ctx(task)
+    ctx = _Ctx(task, swipe_runs=swipe_runs)
     solver(ctx, task.metadata)
     # SFT v3: after an executed mutation, look at the end state once more before `done`
     # (v2 had 0% verify steps; SFT models then declared done on half-finished tasks).
@@ -2990,9 +2996,14 @@ def solve_task_optimally(task: TaskSpec) -> TrajectorySample:
     ctx.done(_done_summary(task, core))
     # Anti-loop: zero consecutive duplicate tool calls in the oracle trace.
     for a, b in zip(ctx.oracle, ctx.oracle[1:]):
-        if a == b:
+        if a == b and not (swipe_runs and a["tool"] == "swipe"):
             raise AssertionError(f"consecutive duplicate tool call in {task.task_id}: {a}")
-    grade = task.grade(ctx.sim.state, ctx.trace)
+    trace = ctx.trace
+    if swipe_runs:
+        # v4 oracles scroll long lists with several identical swipes (each changes the screen). The shared
+        # no_tool_loops check counts identical calls, so number each swipe for this offline grade only.
+        trace = [replace(e, arguments={**e.arguments, "_n": e.step}) if e.tool == "swipe" else e for e in trace]
+    grade = task.grade(ctx.sim.state, trace)
     if not grade.passed:
         failed = [(c.name, c.detail) for c in grade.checks if not c.passed]
         raise AssertionError(f"optimal trajectory failed grading for {task.task_id} ({core}): {failed}")
@@ -3067,11 +3078,12 @@ def _sample_calls(sample: TrajectorySample) -> list[tuple[str, str]]:
     return out
 
 
-def _has_loop(sample: TrajectorySample, threshold: int = 3) -> bool:
+def _has_loop(sample: TrajectorySample, threshold: int = 3, swipe_runs: bool = False) -> bool:
     calls = _sample_calls(sample)
     run = 1
     for prev, cur in zip(calls, calls[1:]):
-        run = run + 1 if cur == prev else 1
+        # v4: repeated swipes read a long list (each one changes the screen); only other repeats are loops.
+        run = run + 1 if cur == prev and not (swipe_runs and cur[0] == "swipe") else 1
         if run >= threshold:
             return True
     return False
@@ -3079,6 +3091,7 @@ def _has_loop(sample: TrajectorySample, threshold: int = 3) -> bool:
 
 def filter_trajectories(
     samples: Sequence[TrajectorySample],
+    swipe_runs: bool = False,
 ) -> tuple[list[TrajectorySample], dict[str, int]]:
     kept: list[TrajectorySample] = []
     stats = {"input": len(samples), "kept": 0, "dropped_grade_failed": 0, "dropped_tool_loop": 0}
@@ -3086,7 +3099,7 @@ def filter_trajectories(
         if not s.grade_passed:
             stats["dropped_grade_failed"] += 1
             continue
-        if _has_loop(s):
+        if _has_loop(s, swipe_runs=swipe_runs):
             stats["dropped_tool_loop"] += 1
             continue
         kept.append(s)
@@ -3302,8 +3315,8 @@ def generate_and_save(
     for split in splits:
         tasks: list[TaskSpec] = dataset[split]
         write_tasks_jsonl(tasks, out / f"{split}_tasks.jsonl")
-        samples = [solve_task_optimally(t) for t in tasks]
-        kept, fstats = filter_trajectories(samples)
+        samples = [solve_task_optimally(t, swipe_runs=profile == "v4") for t in tasks]
+        kept, fstats = filter_trajectories(samples, swipe_runs=profile == "v4")
         write_trajectories_jsonl(kept, out / f"{split}_sft.jsonl")
         stats[split] = {
             "tasks": len(tasks),

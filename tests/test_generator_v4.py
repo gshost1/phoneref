@@ -80,7 +80,7 @@ def v4_tasks(ds):
 
 @pytest.fixture(scope="module")
 def samples(v4_tasks):
-    return {t.task_id: solve_task_optimally(t) for t in v4_tasks}
+    return {t.task_id: solve_task_optimally(t, swipe_runs=True) for t in v4_tasks}
 
 
 @pytest.fixture(scope="module")
@@ -127,13 +127,30 @@ def test_no_gold_row_gives_up_or_repeats_an_action(samples):
         steps = _steps(s)
         assert not build.GIVEUP_RE.search(steps[-1][1]["summary"]), tid
         calls = [(t, json.dumps(a, sort_keys=True)) for t, a, _, _ in steps]
-        assert all(a != b for a, b in zip(calls, calls[1:])), tid  # runtime loop guard needs 3 in a row
+        # runtime loop guard needs 3 in a row; only swipes may repeat (a scroll that changed the screen is not a loop)
+        assert all(a != b or a[0] == "swipe" for a, b in zip(calls, calls[1:])), tid
         # After a call that left the screen unchanged, the next action is never that same call again.
         for i, (tool, args, before, after) in enumerate(steps[:-1]):
             if tool in ("snapshot", "done") or after != before:
                 continue
             nxt = next((st for st in steps[i + 1:] if st[0] != "snapshot"), None)
             assert nxt is not None and (nxt[0], nxt[1]) != (tool, args), (tid, i, tool, args)
+
+
+def test_no_swipe_is_followed_by_a_snapshot_in_any_v4_trajectory(ds):
+    """swipe already returns the updated tree: a swipe -> snapshot pair doubled scroll latency (68.7% of snapshots)."""
+    pairs = total = 0
+    for t in ds["train"]:
+        calls = [a["tool"] for a in solve_task_optimally(t, swipe_runs=True).metadata["oracle_actions"]]
+        pairs += sum(a == "swipe" and b == "snapshot" for a, b in zip(calls, calls[1:]))
+        total += calls.count("swipe")
+    assert total > 500 and pairs == 0
+
+
+def test_pivot_noop_variants_stay_a_minority(v4_tasks):
+    piv = [t.metadata["variant"] for t in v4_tasks if t.category == "loop_recovery_pivot"]
+    noop = sum(v.endswith("_noop") for v in piv)
+    assert 0.15 <= noop / len(piv) <= 0.30, (noop, len(piv))
 
 
 # --- loop_recovery_pivot -------------------------------------------------------------------------------------------
@@ -197,7 +214,8 @@ def test_long_lists_need_several_swipes_and_facts_from_later_screens(samples, ta
         before_scroll = steps[first_swipe][2]
         seen = "\n".join(st[3] or "" for st in steps)
         assert all(f in seen for f in facts), tid  # every fact was on some screen
-        assert any(f not in before_scroll for f in facts), tid  # ...and at least one only below the fold
+        below = any(f not in before_scroll for f in facts) or task.metadata.get("title", "") not in before_scroll
+        assert below, tid  # ...and at least one only below the fold (a date/time can recur on screen 1 by chance)
         assert all(f in steps[-1][1]["summary"] for f in facts), tid
     assert multi / len(rows) >= 0.8
     assert variants == {"reminders_due_scan", "reminders_find_below", "reminders_verb_scan", "calendar_range_scan",
@@ -287,6 +305,10 @@ def test_selection_is_clean_balanced_and_open_app_first(ds):
     assert sel["filter"]["drop_iosworld"] > 0  # Mail/Notes/Weather rows of the v2 stream really are dropped
 
 
+def cats_built():
+    return json.loads((BUILT / "manifest-full.json").read_text())["selection"]["categories"]
+
+
 @pytest.mark.skipif(not (BUILT / build.MARKER).exists(), reason="no local v4 build (scripts/build_sft_v4.py)")
 def test_built_v4_dataset_is_clean_and_hits_the_targets():
     man = build.verify_v4_dir(BUILT)
@@ -300,7 +322,15 @@ def test_built_v4_dataset_is_clean_and_hits_the_targets():
     mixstats = build.tool_mix(mix)
     assert 35.0 <= mixstats["general_share_rows_pct"] <= 40.0
     assert 15.0 <= mixstats["tool_share_pct"]["swipe"] <= 22.0
-    assert mixstats["step1_open_app_pct"] >= 95.0
+    assert mixstats["step1_open_app_pct"] >= 90.0
+    assert mixstats["tool_share_pct"]["swipe"] >= 14.0 and mixstats["rows_with_2plus_swipes_pct"] >= 30.0
+    # Safety share restored: ask_user rows are 17-22% of PhoneRef rows (v3: 28.8%; first v4 build: 8.9%)
+    ask = sum("ask_user" in [t for t, _ in build.calls(r["messages"])] for r in phone)
+    assert 0.17 <= ask / len(phone) <= 0.22, ask
+    assert not {c for c in cats_built() if c in ("safety_send_external_email", "spotlight_contact_lookup")}
+    # Never a snapshot right after a swipe (the swipe already returns the updated tree).
+    pairs = [(a, b) for r in phone for (a, _), (b, _) in zip(build.calls(r["messages"]), build.calls(r["messages"])[1:])]
+    assert sum(a == "swipe" and b == "snapshot" for a, b in pairs) == 0
     assert mixstats["giveup_rows"] == 0
     assert man["phoneref_counts"]["loop_recovery_pivot"] >= 300 and man["phoneref_counts"]["long_list_scroll_extract"] >= 300
     cats = json.loads((BUILT / "manifest-full.json").read_text())["selection"]["categories"]
