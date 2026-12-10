@@ -68,7 +68,7 @@ def resolve_results(spec: str) -> Path:
 
 
 def load_results(d: Path, tasks=CANARY) -> dict:
-    """task -> {success, score, shard_dir}; absent tasks are omitted."""
+    """task -> {success, score, shard_dir}; absent tasks are omitted. success = clean run + all rubric criteria."""
     out = {}
     for t in tasks:
         f = Path(d) / f"{t}.json"
@@ -76,8 +76,12 @@ def load_results(d: Path, tasks=CANARY) -> dict:
             continue
         j = json.loads(f.read_text())
         ev = j.get("evaluation") or {}
+        rr = ev.get("rubric_results") or []
+        # A pass needs a clean run (orig_status "ok", not timed out / failed) AND every rubric criterion satisfied:
+        # `evaluation.success` alone also credits timed-out runs (base cinephile-001: failed, all criteria met).
+        passed = j.get("orig_status") == "ok" and bool(rr) and all(c.get("satisfied") for c in rr)
         out[t] = {
-            "success": bool(ev.get("success")),
+            "success": passed,
             "score": float(ev.get("score") or 0.0),
             "shard_dir": j.get("shard_dir") or "",
         }

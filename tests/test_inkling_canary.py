@@ -111,6 +111,22 @@ def test_behaviour_metrics_from_extracted_and_tarball(tmp_path):
     assert b["done_pct"] == 50.0 and b["loops"] == 1
 
 
+def _write(d, task, status, rubric, success):
+    (d / f"{task}.json").write_text(json.dumps({"orig_status": status, "shard_dir": "",
+                                                "evaluation": {"success": success, "score": 1.0,
+                                                               "rubric_results": [{"satisfied": s} for s in rubric]}}))
+
+
+def test_pass_needs_clean_run_and_every_rubric_criterion(tmp_path):
+    _write(tmp_path, "clouddrive-001", "ok", [True, True], True)
+    _write(tmp_path, "caltrack-001", "failed", [True, True], True)  # timed out but all criteria met: NOT a pass
+    _write(tmp_path, "trailblaze-004", "ok", [True, False], True)  # a criterion missed, success flag set: not a pass
+    _write(tmp_path, "megamart-001", "ok", [], True)  # no rubric results: not a pass
+    r = sc.load_results(tmp_path, tasks=["clouddrive-001", "caltrack-001", "trailblaze-004", "megamart-001"])
+    assert {t: v["success"] for t, v in r.items()} == {"clouddrive-001": True, "caltrack-001": False,
+                                                       "trailblaze-004": False, "megamart-001": False}
+
+
 def test_render_contains_verdict_line():
     text = sc.render(sc.score(BASE, BASE), "cand", "base")
     assert text.rstrip().endswith("GATE 2 VERDICT: FAIL")
@@ -124,6 +140,6 @@ def test_real_v3_fails_vs_base(capsys):
     out = capsys.readouterr().out
     assert rc == 1 and "GATE 2 VERDICT: FAIL" in out
     r = sc.score(sc.load_results(Path(sc.DEFAULT_V3)), sc.load_results(Path(sc.DEFAULT_BASELINE)))
-    assert r["cand_pass"] == 3 and r["base_pass"] == 6
+    assert r["cand_pass"] == 3 and r["base_pass"] == 5  # base cinephile-001 timed out: not a pass
     assert sum(sc.load_results(Path(sc.DEFAULT_V3))[t]["success"] for t in sc.GUARDS) == 1
     assert r["groups"][2]["flips"] == sc.RECOVERY
