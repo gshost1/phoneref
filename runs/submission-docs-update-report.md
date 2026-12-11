@@ -30,3 +30,13 @@ HF repo path confirmation (`VERIFY_HF_REPO`), public repos/datasets, Lovable URL
 - The Nebius model id is `zai-org/GLM-5.4` in TASKS.md (not `z-ai/glm-5.4`), used that.
 - Live "real iPhone 15 Pro" is a Mobilerun cloud device; disclosed as such everywhere.
 - White Circle: policies + 8-row smoke only, no GRPO trained; disclosed as such.
+
+---
+# Round 2: HF inventory reconcile (2026-12-10)
+Worktree branch `t3/submission-hf-inventory-reconcile` (local), reset to `origin/docs/submission-v2-final` (b756760), pushed to `origin/docs/submission-v2-final` (that branch is checked out in another worktree).
+## Plan
+1. Reconcile HF links to verified gshost1/Sberm repos; remove VERIFY_HF_REPO, cioran123; fix 22.9 GB GGUF; token-mix + Clock facts.
+2. Clean cioran123 defaults in scripts/recipes/tests; untrack .pyc / egg-info.
+3. Upload README cards to 7 private gshost1 repos via temp Modal CPU script.
+## Progress
+- [x] Started; read audit, qwen v3 report, v4.1 prep report.
