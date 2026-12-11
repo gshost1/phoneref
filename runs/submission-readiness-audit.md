@@ -79,3 +79,15 @@ Method: `Sberm` via local `huggingface_hub` (auth = Sberm, no orgs). `gshost1` (
 - README cards missing (create locally, upload tiny): gshost1 inkling-v2-gguf, qwen35-4b-sft-gguf, ios-sft-v2-halo-mix, ios-sft-v3-halo-mix; Sberm same two gguf + 6 v4 loras. Cards exist in `competition/cards/` for some; the new-account repo ids inside them still say `cioran123/` (SUBMISSION.md lines 14, 64 and cards reference dead `cioran123/` repos; owned by the parallel worker).
 - Training-state hygiene: upload LoRA by explicit file allow-list (`adapter_*`, tokenizer, config, README, trainer_state.json). No state files are currently on HF.
 - SUBMISSION.md lists `phoneref-qwen35-4b-sft-lora` and `-mlx` for judges: those two cannot be satisfied from Modal; drop them from the list or restore from Mac.
+
+---
+## Section 2: `scripts/eval_all.sh` clean-room verification (done)
+
+Verdict: **works as shipped; no bug found, no code change made** (`scripts/eval_all.sh`, `tests/test_eval_all.py` untouched).
+- `uvx --from pytest --with pyyaml --with-editable . pytest tests/test_eval_all.py -q` -> `7 passed`. (Without pyyaml the `SubmissionDraft` yaml test is skipped via `importorskip`, not failed.)
+- No `cioran123` in `scripts/eval_all.sh` or `tests/test_eval_all.py` (grep rc=1). `phoneref` has `dependencies = []` (stdlib only).
+- Exec bit: git mode is 100755, but with `chmod -x` it still runs via `bash scripts/eval_all.sh` (script resolves ROOT from `BASH_SOURCE`, sets PYTHONPATH itself).
+- Real end-to-end, fresh empty venv (only pip, nothing installed) in a fresh `git clone` of this branch, `env -i` with only HOME/PATH/BASE_URL/MODEL/OPENAI_API_KEY/PY/OUT_DIR, against `scripts/hf_qwen35_eval.py fake-server` on 127.0.0.1 (no GPU, no network, no tokens), `SKIP=ifeval EVAL_COUNT=5 SEEDS=101,202 BENCH_LIMIT=3`: steps `bfcl phoneref_seeds phoneref_unseen regrade regrade_check real_ios` all ran, `failed: []`, rc=0, `regrade_check: re-grade matches the live run`, real-iOS replay read all 30 traces / 113 steps with 0 errors. (Pass rates ~0 are expected: the fake server always answers `done(ok)`.)
+- **Caveat for Halo "no pip installs / no network" reruns:** the `ifeval` step shells out to `uv run --python 3.12 --with lm-eval[ifeval]==0.4.13` (downloads on first use, `phoneref/bench.py:38,304`). Everything else is stdlib-only. Use `SKIP=ifeval` offline, or pre-warm uv cache. This is documented in the script header; not a bug.
+- **Dead `cioran123/` refs outside the files I own** (not changed; report for the owner): `scripts/serve_inkling_vllm.sh:37-39`, `scripts/mac_local_qwen.sh:23,25,38,40`, `scripts/hf_qwen35_export.py:8,25`, `scripts/hf_halo_sft.py:30`, `scripts/hf_vllm_inkling.py`, `SUBMISSION.md:14,64`, `competition/cards/phoneref-qwen35-4b-sft-mlx.md:15`, `recipes/phoneref-grpo-scaffold.yaml`, several tests. These are defaults for model download in the serve/mac scripts: a judge running them will hit a 404/403.
+- Hygiene: `phoneref.egg-info/` is tracked in git (build rewrites `SOURCES.txt` on every editable install).
