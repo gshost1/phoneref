@@ -320,7 +320,7 @@ def test_template_recipe_has_required_whitecircle_block_and_halo_keys() -> None:
         assert key in cfg, key
     # warm start from the shipped v2 adapter (never a silent fresh LoRA on the raw base) and a prompt budget that cannot truncate the tools
     assert cfg["resume_from_checkpoint"] and cfg["save_only_model"] is True
-    assert "cioran123/phoneref-inkling-2-mini-v2-lora" in RECIPE.read_text()
+    assert "gshost1/phoneref-inkling-2-mini-v2-lora" in RECIPE.read_text()
     assert cfg["max_prompt_length"] >= 3072 and cfg["kl_beta"] == 0.0
     assert cfg["advantage_method"] in {"z_norm", "minmax", "quantile_norm", "quantile_uniform", "robust"}
     assert cfg["loss_type"] in {"grpo", "dapo", "dr_grpo"} and cfg["seed"] == 42 and cfg["use_peft"] is True

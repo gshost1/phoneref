@@ -6,7 +6,11 @@
 
 # Python & notebooks
 __pycache__/
+**/__pycache__/
 *.py[cod]
+*.pyc
+phoneref.egg-info/
+*.egg-info/
 .venv/
 venv/
 .pytest_cache/

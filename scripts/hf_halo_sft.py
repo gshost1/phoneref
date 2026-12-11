@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-BUCKET = "cioran123/phoneref-qwen35-sft"
+BUCKET = "gshost1/phoneref-qwen35-sft"
 IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 FLAVOR = "h200"
 HALO_SHA = "71fadc48426797d70e9f69a90944587dd86d839a"  # whitecircle/halo `competition`, 2026-12-05

@@ -8,7 +8,7 @@
 # agent-docs/training-methods/grpo before use. The `reward:` and `rollouts:` blocks are ours and are real.
 scaffold_only: true
 base_recipe: recipes/phoneref-sft-full-mix.yaml
-init_from: cioran123/phoneref-inkling-2-mini-v2-lora   # start from the SFT adapter, not the raw base
+init_from: gshost1/phoneref-inkling-2-mini-v2-lora   # start from the SFT adapter, not the raw base
 
 rollouts:
   prompts: phoneref fresh-seed train tasks (generator seeds disjoint from eval seeds 101/202/303 + fresh 7/20261213)

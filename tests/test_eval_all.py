@@ -91,9 +91,12 @@ class SubmissionDraft(unittest.TestCase):
         self.assertTrue((ROOT / d["finetune"]["recipe"]).is_file())
         self.assertIn("eval_all.sh", d["finetune"]["eval_command"])
 
-    def test_submission_md_has_platforms_section(self) -> None:
+    def test_submission_md_has_template_sections(self) -> None:
+        # Sections of whitecircle/halo's competition/SUBMISSION.md (schema 1); platforms live in submission.yaml `partner`.
         text = (ROOT / "SUBMISSION.md").read_text(encoding="utf-8")
-        self.assertIn("## Platforms used", text)
+        for heading in ("## Track", "## What changed and why", "## Result", "## How to reproduce",
+                        "## What it builds on", "## Limits", "## Acknowledgment"):
+            self.assertIn(heading, text, heading)
 
 
 if __name__ == "__main__":

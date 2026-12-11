@@ -28,11 +28,11 @@ def _load():
 exp = _load()
 
 
-def test_repos_are_private_targets_under_cioran123():
+def test_repos_are_private_targets_under_gshost1():
     assert set(exp.PRIVATE_REPOS) == {
-        "cioran123/phoneref-qwen35-4b-sft-lora",
-        "cioran123/phoneref-qwen35-4b-sft-gguf",
-        "cioran123/phoneref-qwen35-4b-sft-bf16",
+        "gshost1/phoneref-qwen35-4b-sft-lora",
+        "gshost1/phoneref-qwen35-4b-sft-gguf",
+        "gshost1/phoneref-qwen35-4b-sft-bf16",
     }
 
 
@@ -54,7 +54,7 @@ def test_job_command_cheap_timeboxed_and_token_by_name_only():
     assert not any(a.startswith("HF_TOKEN=") or a.startswith("hf_") for a in cmd)
     assert "--detach" in cmd
     vol = cmd[cmd.index("-v") + 1]
-    assert vol == "hf://buckets/cioran123/phoneref-qwen35-sft:/bucket"
+    assert vol == "hf://buckets/gshost1/phoneref-qwen35-sft:/bucket"
     assert cmd[-2:] == ["bash", "/bucket/inputs/export/hf_qwen35_export.sh"]
 
 
@@ -74,7 +74,7 @@ def test_assert_private_rejects_public_repo():
 
 def test_ensure_private_repo_refuses_unknown_repo():
     with pytest.raises(AssertionError):
-        exp.ensure_private_repo("cioran123/something-else")
+        exp.ensure_private_repo("someone-else/something-else")
 
 
 @pytest.mark.parametrize("kind", ["lora", "bf16", "gguf"])

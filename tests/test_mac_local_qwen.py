@@ -41,7 +41,7 @@ class MacLocalQwen(unittest.TestCase):
         r = self._dry("start")
         self.assertEqual(r.returncode, 0, r.stderr)
         out = r.stdout
-        self.assertIn("cioran123/phoneref-qwen35-4b-sft-mlx --local-dir " + self.mlx, out)
+        self.assertIn("gshost1/phoneref-qwen35-4b-sft-mlx --local-dir " + self.mlx, out)
         self.assertIn("uv venv --clear " + self.venv, out)
         self.assertIn("uv pip install --python " + self.venv + "/bin/python mlx-lm", out)
         self.assertIn(self.venv + "/bin/mlx_lm.server --model " + self.mlx, out)
@@ -72,7 +72,7 @@ class MacLocalQwen(unittest.TestCase):
         r = self._dry("start", "--runtime", "llama")
         self.assertEqual(r.returncode, 0, r.stderr)
         out = r.stdout
-        self.assertIn("cioran123/phoneref-qwen35-4b-sft-gguf phoneref-qwen35-4b-sft-IQ4_XS.gguf", out)
+        self.assertIn("gshost1/phoneref-qwen35-4b-sft-gguf phoneref-qwen35-4b-sft-IQ4_XS.gguf", out)
         self.assertIn("--local-dir " + self.models, out)
         self.assertIn("llama-server -m " + self.models + "/phoneref-qwen35-4b-sft-IQ4_XS.gguf", out)
         for flag in ("--alias phoneref-4b", "-ngl 99", "-ctk q8_0", "-ctv q8_0", "--jinja", "--reasoning off",
