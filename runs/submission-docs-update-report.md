@@ -8,3 +8,7 @@
 
 ## Progress
 - [x] Branch created from origin/main; template fetched to scratchpad.
+- [x] Template fetched from whitecircle/halo@competition (20 top-level keys). submission.yaml rewritten to schema 1: 0 unknown keys, 0 type errors (validator in scratchpad), 35 points incl. regressions, partner_tracks = modal, nebius, openrouter, lovable, white-circle.
+- [x] SUBMISSION.md matches template sections; every number in it also appears in submission.yaml (scripted check).
+- Decisions: finetune.checkpoint = Sberm v2 LoRA with `# VERIFY_HF_REPO`; nebius model id written as zai-org/GLM-5.4 (per TASKS.md), not z-ai/glm-5.4; White Circle disclosed as policies + 8-row smoke only (no GRPO trained); live iPhone disclosed as cloud-hosted (Mobilerun) device.
+- Not verifiable from repo/reports: the "token skew" and "attention-only looped LoRA cliff" explanations; the writeup states only what the gate-1 reports measured and marks the rest TODO George.

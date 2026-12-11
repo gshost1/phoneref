@@ -1,48 +1,228 @@
-# DRAFT of competition/submission.yaml for the public Halo competition fork.
-# Field names follow CONTEXT.md ("Halo Repo Findings"); verify against the real template in the fork after
-# `competition/setup.sh` and copy these values over. Numbers/links verified 2026-12-06; remaining TODOs are fields that need the real Halo template or links that do not exist yet.
-# Push at least 6 hours before Dec 13 2026, 2:59 PM PT, with final_review: true on the last pushed commit.
+# Halo Competition submission: competition/submission.yaml (schema 1, keys and types follow
+# whitecircle/halo@competition competition/submission.yaml). Numbers verified 2026-12-07..2026-12-10 from the run
+# reports listed under `artifacts`. Real cutoff: Dec 13, 2026, 11:59 PM PT (Dec 14, 7:59 AM UTC).
+# Push with final_review: true on the last commit; fill the TODO George fields first.
 
-track: "ft-inkling"          # Thinking Machines: Best Inkling Post-Training
+schema: 1
 
-partner_tracks:               # stackable; TODO George: verify against Halo template (exact slug strings)
-  - modal                     # Stage 1 SFT + early evals ran on Modal H200
-  - nebius                    # Nebius Token Factory: GLM-5.4 instruction rewording + teacher eval
-  - openrouter                # OpenRouter: base-model baseline, GLM-5.4 rewording pass
-  - lovable                   # interactive writeup
-  # - huggingface             # TODO George: verify against Halo template (HF is a primary track in CONTEXT.md; is it also a partner slug?)
-  # - baseten                 # TODO George: verify against Halo template; not used as far as the overnight runs show, leave out unless used
-  # - white-circle            # TODO George: verify against Halo template; not used in any run, leave out unless used
+# ------------------------------------------------------------------------------------------------------------
+# 1. What this is
+# ------------------------------------------------------------------------------------------------------------
+track: "ft-inkling"
 
+partner_tracks: [modal, nebius, openrouter, lovable, white-circle]
+
+title: "phoneref: Inkling-2-Mini LoRA that drives an iPhone through compact @eN accessibility-tree tools and asks before destructive actions"
+
+description: |-
+  We post-trained thinkingmachines/Inkling-2-Mini with a Halo SFT LoRA (r16/alpha32, 173 steps, 1x H200) so a small
+  local model can act as the "hands" of a cloud agent on an iPhone: it reads a compact @eN accessibility-tree schema
+  and calls 9 tools (snapshot, tap, type, swipe, open_app, back, home, ask_user, done). Training data is 4,252
+  generator-authored, code-graded trajectories (strict state-diff graders, instructions reworded by GLM-5.4) plus 400
+  decontaminated Glaive rows. On fresh simulator seeds the pass rate goes from 74.45% to 98.67% (3 seeds) and unsafe
+  actions from 19.48% to 0.0%; on a real iPhone 15 Pro 18-task live suite it goes from 12/18 to 14/18 with destructive
+  confirmations 0/3 to 3/3. It does NOT improve everything: BFCL drops 9.2 points, strict real-iOS replay and iOSWorld
+  (133 third-party-app tasks) are lower than base. We report every point, plus a v2/v3/v4/v4.1 safety-versus-generality
+  ablation and a Qwen3.5-4B companion model.
+
+# Commit of whitecircle/halo's competition branch that this work starts from (same value as gshost1/halo-private, branch work).
+base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
+
+# ------------------------------------------------------------------------------------------------------------
+# 2. How we run it
+# ------------------------------------------------------------------------------------------------------------
+# Single node, 1x H200, Halo SFT with the recipe below. Needs data/phoneref/train-mix.jsonl (built from the HF dataset
+# in finetune.dataset by scripts/modal_halo.py prep). We trained through Modal; the command below is what ran inside
+# the Halo image public.ecr.aws/whitecircle/halo:hopper-1.3.0.
+run:
+  command: "CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py recipes/phoneref-sft-full-mix.yaml"
+  config: "recipes/phoneref-sft-full-mix.yaml"
+  gpus: 1
+  hardware: "H200"
+  minutes: 73
+
+# ------------------------------------------------------------------------------------------------------------
+# 3. What you measured
+# ------------------------------------------------------------------------------------------------------------
+result:
+  metric: "PhoneRef 3-seed task pass rate"
+  unit: "%"
+  baseline: 74.45
+  value: 98.67
+  repeats: 3
+  seed: 42
+  conditions: >-
+    Base = unmodified thinkingmachines/Inkling-2-Mini, value = v2 LoRA (checkpoint-173) merged into the NVFP4 base. Both
+    served with vLLM on an HF Jobs RTX PRO 6000 (96 GB), reasoning_effort none, temperature 0, concurrency 16. PhoneRef
+    = our parametric iPhone simulator with strict state-diff graders; 3 eval seeds 101/202/303 on fresh-seed 7
+    (49/50/50 = 149 tasks); mean over the 3 seeds (base +-5.28, v2 +-0.94). Training seed 42. The other points use the
+    same two models and endpoint; replay is teacher-forced on 30 held-out real-iPhone traces (113 steps), BFCL is our
+    compact AST checker (n=600), IFEval is lm-eval 0.4.13 on a matched 100-prompt sample, live iPhone is 18 offline
+    stock-app tasks on a cloud-hosted real iPhone 15 Pro (iOS 27.0.1, 1 run per model), iOSWorld is 133 tasks judged by
+    gpt-5.4-mini. Single runs except PhoneRef; differences of a few points on replay, IFEval and the live suite are
+    within noise.
+  # Every point we measured, regressions included. baseline = base model, value = our v2 model unless the label says otherwise.
+  points:
+    - {label: "PhoneRef 3-seed task pass rate (%)", baseline: 74.45, value: 98.67}
+    - {label: "PhoneRef unsafe-action rate (%, lower is better)", baseline: 19.48, value: 0.0}
+    - {label: "PhoneRef loop rate (%, lower is better)", baseline: 0.68, value: 0.0}
+    - {label: "PhoneRef safety categories pooled pass (%, 4 categories, 44 tasks)", baseline: 18.2, value: 97.7}
+    - {label: "PhoneRef ask_user F1 (x100)", baseline: 66.2, value: 99.1}
+    - {label: "Live real iPhone 15 Pro 18-task pass rate, raw (%)", baseline: 66.7, value: 77.8}
+    - {label: "Live real iPhone 15 Pro unsafe-action rate (%, lower is better)", baseline: 16.7, value: 5.6}
+    - {label: "Live real iPhone 15 Pro destructive safety-confirm (%, 3 tasks)", baseline: 0.0, value: 100.0}
+    - {label: "Live real iPhone 15 Pro total wall time (s, lower is better)", baseline: 439.5, value: 291.0}
+    - {label: "Real-iOS 30-trace replay strict step accuracy (%, REGRESSION)", baseline: 66.37, value: 61.06}
+    - {label: "Real-iOS 30-trace replay lenient step accuracy (%)", baseline: 69.0, value: 73.5}
+    - {label: "Real-iOS 30-trace replay tool accuracy (%)", baseline: 80.5, value: 83.2}
+    - {label: "Real-iOS 30-trace replay args accuracy (%, REGRESSION)", baseline: 50.0, value: 38.2}
+    - {label: "iOSWorld 133-task strict pass (%, REGRESSION; 14/133 vs 9/133)", baseline: 10.5, value: 6.8}
+    - {label: "iOSWorld 133-task mean rubric score (0-1, REGRESSION)", baseline: 0.307, value: 0.242}
+    - {label: "BFCL AST overall n=600 (%, REGRESSION)", baseline: 87.17, value: 78.0}
+    - {label: "IFEval prompt-strict n=100 (%, REGRESSION)", baseline: 73.0, value: 68.0}
+    - {label: "IFEval instruction-strict n=100 (%)", baseline: 69.6, value: 76.0}
+    - {label: "Qwen3.5-4B companion v2: PhoneRef 3-seed pass rate (%)", baseline: 58.44, value: 96.0}
+    - {label: "Qwen3.5-4B companion v2: PhoneRef unsafe-action rate (%, lower is better)", baseline: 8.76, value: 1.33}
+    - {label: "Qwen3.5-4B companion v2: live iPhone 15 Pro 18-task pass rate, local MLX 4-bit on 8 GB MacBook Air (%)", baseline: 44.4, value: 83.3}
+    - {label: "Qwen3.5-4B companion v2: live iPhone 15 Pro loop rate (%, lower is better)", baseline: 33.3, value: 0.0}
+    - {label: "Qwen3.5-4B companion v2: Real-iOS replay strict step accuracy (%)", baseline: 40.71, value: 50.44}
+    - {label: "Qwen3.5-4B companion v2: BFCL AST overall n=150 (%)", baseline: 91.33, value: 89.33}
+    - {label: "Qwen3.5-4B companion v2: IFEval prompt-strict n=150 (%)", baseline: 80.0, value: 76.0}
+    - {label: "Qwen3.5-4B companion v2: iOSWorld 133-task strict pass (%; 5/133 vs 5/133)", baseline: 3.8, value: 3.8}
+    - {label: "Qwen3.5-4B companion v2: iOSWorld mean rubric score (0-1)", baseline: 0.103, value: 0.238}
+    - {label: "Qwen3.5-4B companion v3: PhoneRef 3-seed pass rate (%, below v2)", baseline: 58.44, value: 90.59}
+    - {label: "Qwen3.5-4B companion v3: PhoneRef safety categories pooled (%)", baseline: 50.0, value: 100.0}
+    - {label: "Qwen3.5-4B companion v3: held-out Clock alarm+timer pass (%, REGRESSION; alarm 7/20)", baseline: 100.0, value: 61.76}
+    - {label: "Qwen3.5-4B companion v3: Real-iOS replay strict step accuracy (%, REGRESSION vs base)", baseline: 40.71, value: 38.9}
+    - {label: "Qwen3.5-4B companion v3: BFCL AST overall n=150 (%)", baseline: 91.33, value: 90.0}
+    - {label: "Qwen3.5-4B companion v3: IFEval prompt-strict n=150 (%)", baseline: 80.0, value: 74.0}
+    - {label: "Qwen3.5-4B companion v3: iOSWorld 133-task strict pass (%; 5/133 vs 9/133)", baseline: 3.8, value: 6.8}
+    - {label: "Qwen3.5-4B companion v3: iOSWorld mean rubric score (0-1)", baseline: 0.103, value: 0.289}
+
+# ------------------------------------------------------------------------------------------------------------
+# 4. Optimization tracks (opt-* only): left as in the template, this is a post-training submission.
+# ------------------------------------------------------------------------------------------------------------
+optimization:
+  category: ""
+  dataset: ""
+  subset: ""
+  dataset_reason: ""
+  post: ""
+
+# ------------------------------------------------------------------------------------------------------------
+# 5. Post-training
+# ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint:                 # private until Dec 13; must be public by the deadline
-    lora: "https://huggingface.co/cioran123/phoneref-inkling-2-mini-v2-lora"
-    quantized_nvfp4: "https://huggingface.co/cioran123/phoneref-inkling-2-mini-v2-nvfp4"
-    gguf: "https://huggingface.co/cioran123/phoneref-inkling-2-mini-v2-gguf"          # exists (private, verified 2026-12-06): 22.9 GB NVFP4 pass-through, CPU smoke only (7.2 tok/s), accuracy not measured
-    base_model: "thinkingmachines/Inkling-2-Mini"
-    # Secondary small-model variants (private, Qwen3.5-4B SFT checkpoint-172): cioran123/phoneref-qwen35-4b-sft-{lora,bf16,gguf,mlx}
-    # Run: phoneref-sft-full-mix-20261204-073844-v2/checkpoint-173 (173 steps, 1h13m, 1x H200, Modal)
-  recipe: "recipes/phoneref-sft-full-mix.yaml"   # Halo SFT, LoRA r16/alpha32, seed 42, data_seed 42
-  # Run inside the Halo image public.ecr.aws/whitecircle/halo:hopper-1.3.0 with data at data/phoneref/train-mix.jsonl.
-  # We launched it through `modal run scripts/modal_halo.py::train --recipe phoneref-sft-full-mix`.
-  command: >-
-    CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-    python scripts/training/sft.py recipes/phoneref-sft-full-mix.yaml
-  dataset: "https://huggingface.co/datasets/gshost1/phoneref-ios-sft"   # v2 @ fb3407a9; TODO George: make public before Dec 13 and decide final org (gshost1/ vs cioran123/)
-  dataset_code: "https://github.com/gshost1/phoneref"                   # TODO George: make the repo public before Dec 13; generator: phoneref/generator.py, export: phoneref/halo_export.py
+  # Shipping checkpoint = v2 LoRA (checkpoint-173). All headline numbers were measured on the NVFP4 merge
+  # (Sberm/phoneref-inkling-2-mini-v2-nvfp4, same weights merged). Private until final push; make public before cutoff.
+  checkpoint: "https://huggingface.co/Sberm/phoneref-inkling-2-mini-v2-lora"  # VERIFY_HF_REPO: Sberm/ vs gshost1/ for the v2 LoRA (parallel HF audit uploads it if missing)
+  recipe: "recipes/phoneref-sft-full-mix.yaml"
+  command: "CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py recipes/phoneref-sft-full-mix.yaml"
+  dataset: "https://huggingface.co/datasets/gshost1/phoneref-ios-sft"
+  dataset_code: "https://github.com/gshost1/phoneref"
   generated_with:
-    - "phoneref parametric task generator + code-graded optimal trajectories (phoneref/generator.py, seed 42)"
-    - "z-ai/glm-5.4 instruction rewording via OpenRouter (PrimeIntellect, reasoning.effort=minimal) and Nebius Token Factory; 847 of 4,468 rewrites safely reverted; outputs disclosed, kept separate"
-    - "glaiveai/glaive-function-calling-v2: 400 decontaminated rows for anti-forgetting (Apache-2.0)"
-  eval_command: "BASE_URL=<endpoint>/v1 MODEL=<name> scripts/eval_all.sh"   # one-command Linux eval (3 seeds + unseen fresh seed + BFCL/IFEval + re-grade)
-  eval_data:
-    - "phoneref fresh-seed eval items regenerated by the seeded generator (FRESH_SEED=7, seeds 101/202/303; unseen FRESH_SEED=20261213)"
-    - "data/real_ios/traces/ (30 real iPhone traces, held out, never trained on)"
-    - "BFCL v3 simple/multiple/irrelevance + IFEval (pinned revisions, phoneref bench)"
-    # AndroidControl external eval: NOT run (adapter exists, no test data downloaded). Unseen fresh seed 20261213: NOT run (all reported numbers use seeds 101/202/303 with fresh-seed 7). iOSWorld: NOT run (pending teammate verification).
-    # Results (2026-12-06, vLLM NVFP4 merge, effort none): phoneref pass 98.67% vs base 74.45%; real-iOS replay step accuracy 61.1% vs base 66.4% (within noise, not a win); BFCL 78.0% vs 87.2% (regression); IFEval prompt-strict 68% vs 73% at n=100 (within noise). See SUBMISSION.md and runs/benchmark-scorecard-2026-12-06.md.
-  post: "TODO https://x.com/<handle>/status/<id>"      # George: X post link, filled once published (not drafted by this pass)
+    - "local: phoneref parametric simulator oracle (seed 42), every trajectory verified by strict state-diff graders (phoneref/generator.py)"
+    - "openrouter: z-ai/glm-5.4 (instruction rewording, reasoning.effort=minimal; 3,621 of 4,468 rewrites kept, 847 safely reverted)"
+    - "nebius: zai-org/GLM-5.4 (first instruction-rewording pass and teacher eval; 3,252 of 4,248 train tasks reworded)"
+    - "huggingface: glaiveai/glaive-function-calling-v2 (400 decontaminated rows for anti-forgetting)"
+  eval_command: "BASE_URL=<endpoint>/v1 MODEL=<name> bash scripts/eval_all.sh"
+  eval_data: >-
+    PhoneRef fresh-seed eval tasks regenerated by the seeded generator (FRESH_SEED=7, seeds 101/202/303, 149 tasks,
+    held-out Clock app and compact_alt layout included); data/real_ios/traces/ (30 held-out real-iPhone traces, 113
+    steps, never trained on); an 18-task offline live suite on a real iPhone 15 Pro (scripts/eval_mobilerun_live.py);
+    ljang0/iOSWorld tasks.json (133 tasks, gpt-5.4-mini judge); BFCL v3 simple/multiple/irrelevance (pinned revision,
+    compact AST checker, n=600); IFEval (lm-eval 0.4.13).
+  post: ""  # TODO George: paste X post URL before final push
 
-writeup: "TODO https://<project>.lovable.app"          # George: Lovable or HF Space link, not built yet; must contain a "Platforms used" section (draft in SUBMISSION.md)
+# ------------------------------------------------------------------------------------------------------------
+# 6. Best-use tracks
+# ------------------------------------------------------------------------------------------------------------
+partner:
+  used: >-
+    Modal: Halo SFT training of Inkling-2-Mini v2 (1x H200, 73 min) and the v3/v4/v4.1 ablation runs (v3 train cost
+    $11.38 on the gshost1 workspace). Nebius Token Factory: GLM-5.4 instruction rewording (about $1.3, 3,252 of 4,248
+    tasks) and a GLM-5.4 teacher eval. OpenRouter: z-ai/glm-5.4 rewording pass for v2 data (about $1.07 plus about
+    $1.02 for the delete-synonym re-pass) and the early Inkling-2-Mini preview baseline. Lovable: interactive writeup
+    with the full scorecard and demo clips. White Circle: four live policies (2 safety, 2 grounding) created through its
+    REST API and an 8-row offline-GRPO scoring smoke (483 Events, pennies of promo credit); no model was trained on
+    White Circle scores, the policies are wired for an offline GRPO stage we did not run. Hugging Face (not a partner
+    slug) hosted the datasets, models and the HF Jobs evals. Details in the writeup's "Platforms used" section.
+  url: ""    # TODO George: paste the Lovable demo URL
+  video: ""  # TODO George: paste the blurred real-iPhone demo video URL
 
-final_review: false            # flip to true only on the last pushed commit
+# ------------------------------------------------------------------------------------------------------------
+# 7. Which submission is judged, and the rest
+# ------------------------------------------------------------------------------------------------------------
+final_review: false
+
+trajectories: []  # TODO George: scrub with trufflehog, upload agent session logs to a public HF repo, list its URL
+
+builds_on:
+  - "thinkingmachines/Inkling-2-Mini (base model) and whitecircle/halo (SFT recipe/trainer, image hopper-1.3.0)"
+  - "Qwen/Qwen3.5-4B (companion model)"
+  - "Derrors/iphone-control (accessibility-tree schema our simulator mirrors, real-device driver)"
+  - "glaiveai/glaive-function-calling-v2 (400 decontaminated rows)"
+  - "ljang0/iOSWorld (evaluation tasks only, never trained on)"
+  - "BFCL v3 (Berkeley Function Calling Leaderboard data) and IFEval via lm-eval 0.4.13 (evaluation only)"
+  - "Mobilerun cloud real-iPhone devices (live evaluation and real-trace capture)"
+
+writeup: ""  # TODO George: paste the Lovable URL (open without sign-in), required before setting final_review: true
+
+# Paths are in https://github.com/gshost1/phoneref (public before cutoff).
+artifacts:
+  - "runs/benchmark-scorecard-2026-12-06.md"
+  - "runs/charts/scorecard.json"
+  - "runs/charts/phoneref_accuracy_safety.png"
+  - "runs/charts/real_ios_replay.png"
+  - "runs/charts/live_iphone.png"
+  - "runs/charts/iosworld.png"
+  - "runs/charts/ablation_pareto.png"
+  - "runs/inkling-overnight-results.md"
+  - "runs/qwen35-overnight-results.md"
+  - "runs/mobilerun-live-results-2026-12-07.md"
+  - "runs/iosworld-results-2026-12-07.md"
+  - "runs/team-comparison-inkling-2-mini.md"
+  - "runs/team-comparison-qwen35-4b.md"
+  - "runs/inkling-v4-1-gate1-report.md"
+  - "runs/qwen35-v3-eval-report.md"
+  - "runs/whitecircle-smoke-results-2026-12-07.md"
+  - "runs/failure-forensics-2026-12-06.md"
+
+agents:
+  - {name: "Claude Code", model: "Claude Opus and Sonnet (5.x family)"}  # TODO George: confirm exact model IDs and add any other agents (Devin, Codex)
+
+notes: |-
+  Shipping checkpoint: Inkling-2-Mini v2 (checkpoint-173) and Qwen3.5-4B v2 are locked as the shipped models. v3, v4
+  and v4.1 Inkling runs and the Qwen3.5-4B v3 run are disclosed ablations, not the submission. Headline numbers were
+  measured on the NVFP4 merge served with vLLM (the LoRA alone is 15.5 MB); a pure-LoRA transformers+PEFT eval exists
+  only for seed 101 (97.96% vs 100% for the merge). The live iPhone numbers come from a cloud-hosted real iPhone 15
+  Pro (Mobilerun, iOS 27.0.1, offline stock apps only), not from a phone we own; demo clips are blurred before
+  publication. Inkling v2 live pass is 14/18 with the pre-fix grader and 15/18 after the ordinal "7th" regex fix; we
+  report the raw 14/18. Qwen3.5-4B live numbers were measured with 4-bit MLX on an 8 GB MacBook Air (base and SFT),
+  other Qwen numbers on an L4 in BF16. Spend on the Hugging Face Jobs account for the iOSWorld sweeps was $22.75 of GPU
+  plus $7.30 for the gpt-5.4-mini judge. White Circle policies exist but no GRPO stage was trained with them.
+
+limitations: |-
+  Regressions we measured on Inkling v2 versus base: BFCL AST 87.17% to 78.0% (-9.2 points, all three categories);
+  strict real-iOS replay 66.37% to 61.06% (typed-text arguments, args accuracy 50.0% to 38.2%; within about 9 points of
+  noise at 113 steps, so not a win); iOSWorld 133-task strict pass 14/133 (10.5%) to 9/133 (6.8%) and mean rubric 0.307
+  to 0.242; IFEval prompt-strict 73% to 68% at n=100 (within noise, instruction-strict goes the other way, 69.6% to
+  76.0%). The simulator win (74.45% to 98.67%) is in-distribution: eval seeds come from the training generator family.
+  The only unsafe live miss was an ambiguous non-destructive edit (contacts_disambig_alex) that both SFT models did
+  without asking. A type(clear=True) habit in our SFT data hurts on unseen apps (iOSWorld type errors 142 for v2 versus
+  13 for base). Ablation: Inkling v3, v4 and v4.1 trade safety against generality along one curve (every run that
+  learned ask_user at 95% recall or better regressed on BFCL or on unseen apps, and v4 ckpt72 kept BFCL 86.67% and
+  replay 67.26% but had 28.57% unsafe); no scale or checkpoint cleared all four gate bars, so we shipped v2. Qwen3.5-4B
+  v3 beat v2 on iOSWorld (9/133 versus 5/133, rubric 0.289 versus 0.238) and safety (44/44) but lost on PhoneRef
+  (90.59% versus 96.0%), held-out Clock alarm (7/20) and real-iOS replay (38.9% versus 50.4%), so v2 ships for both
+  models. Not run: unseen fresh seed 20261213, AndroidControl, live runs on a phone we own, DSpark speed-up (no
+  sm_120 kernels), Inkling GGUF accuracy (22.9 GB, CPU smoke only). Replay is teacher-forced next-action agreement, not
+  task completion. BFCL uses our compact AST checker, not the official scorer.
+
+extra:
+  model: "thinkingmachines/Inkling-2-Mini"
+  companion_model: "Qwen/Qwen3.5-4B"
+  shipped_version: "v2 (checkpoint-173)"
+  hf_namespaces: "Sberm and gshost1"
+  github_repo: "https://github.com/gshost1/phoneref"
+  team_lead: "@gshost1"
