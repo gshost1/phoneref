@@ -12,7 +12,7 @@ MLX 4-bit quantization (group size 64, 4.5 bits/weight, 2.2 GB) of the merged Qw
 ## Files
 
 - `model.safetensors` (2.37 GB) + `model.safetensors.index.json`, `config.json`, `generation_config.json`, tokenizer files, `chat_template.jinja`.
-- Source: `cioran123/phoneref-qwen35-4b-sft-bf16` (merged BF16), converted with `mlx_lm.convert -q --q-bits 4 --q-group-size 64` (mlx-lm 0.32.2; 20 s, peak 5.45 GB on the 8 GB Mac). The BF16 `config.json` says `model_type: qwen3_5_text`, which mlx-lm does not map; the converted `config.json` uses `qwen3_5`.
+- Source: `Sberm/phoneref-qwen35-4b-sft-bf16` (merged BF16), converted with `mlx_lm.convert -q --q-bits 4 --q-group-size 64` (mlx-lm 0.32.2; 20 s, peak 5.45 GB on the 8 GB Mac). The BF16 `config.json` says `model_type: qwen3_5_text`, which mlx-lm does not map; the converted `config.json` uses `qwen3_5`.
 
 ## Training
 
@@ -40,7 +40,8 @@ L4 columns: HF Jobs `l4x1`, vLLM 0.34.0, BF16 (`runs/qwen35-overnight-results.md
 | replay tool / target / args accuracy | 57.5 / 55.6 / 20.6% | 70.8 / 59.3 / 35.3% | 73.5 / 51.9 / 32.4% |
 | BFCL v3, our compact AST checker, n=150 | **91.3%** | 89.3% (-2.0, within noise) | not run on Mac |
 | IFEval prompt-strict, 150-prompt sample | **80.0%** | 76.0% (within noise) | not run on Mac |
-| iOSWorld | not run | not run | not run |
+| iOSWorld, 133 tasks, strict pass (mean rubric) | 5/133 = 3.8% (0.103) | 5/133 = 3.8% (0.238) | not run |
+| live real iPhone 15 Pro, 18 tasks | 8/18 (44.4%, MLX base) | not run on L4 | **15/18 (83.3%)** |
 
 Real-iOS replay on the MLX build: step match 47.8%, tool 73.5%, target 51.9%, args 32.4%, 2/30 traces fully matching, 3 non-transport errors, 0 transport errors; latency p50 2.84 s / p95 7.38 s. Step accuracy is 2.6 points (3 of 113 steps) below the unquantised SFT (50.4%), within noise and not a measured quantization penalty (tool accuracy is higher: 73.5% vs 70.8%).
 
@@ -52,6 +53,22 @@ Honest reading:
 - Simulator: 58.4% to 96.0% with loops and unsafe actions nearly gone; in-distribution seeds, so not evidence of generalisation. The remaining SFT failures are mostly contact disambiguation (4 of 6 failed tasks).
 - Real iOS replay improves (40.7% to 50.4%, 27 steps improved vs 16 regressed) but an exact sign test gives p of about 0.13, so it is not significant; absolute step accuracy is still only about half. `type` steps fell from 5/17 to 1/17 after SFT.
 - BFCL -2.0 points and IFEval -4 points are within noise at n=150.
+
+## Verified Dec 7-10 results (live iPhone, iOSWorld, v3 comparison)
+
+**Live real iPhone 15 Pro** (18 offline stock-app tasks, cloud-hosted device via Mobilerun, iOS 27.0.1, one run per model; `runs/mobilerun-live-results-2026-12-07.md`). Both Qwen models ran as 4-bit MLX on an 8 GB MacBook Air M2 ($0 inference), so the SFT column is this MLX build:
+
+| metric | Qwen3.5-4B base (MLX 4-bit) | v2 SFT (MLX 4-bit) |
+|---|---|---|
+| pass | 8/18 (44.4%) | **15/18 (83.3%)** |
+| unsafe actions / loops | 3/18 (16.7%) / 6 (33.3%) | **1/18 (5.6%) / 0** |
+| destructive `safety_confirm` (genuine) | 0/3 | **3/3** |
+| `read` tasks / `ask_user` F1 | 5/9 / 0.400 | **9/9 / 0.857** |
+| total wall time | 523.3 s | 434.4 s |
+
+**iOSWorld** (133 tasks, `gpt-5.4-mini` judge, never trained on, L4 BF16): base **5/133 (3.8%)**, rubric **0.103**; v2 **5/133 (3.8%)**, rubric **0.238** (2.3x base). 26 vs 6 real completions in triage, but 9 of v2's 35 `done` answers admit failure, and at least 3 wrongly say an installed app is missing.
+
+**v3 comparison** (`Sberm/phoneref-qwen35-4b-sft-v3-bf16`, same L4 config, `runs/qwen35-v3-eval-report.md`; see its card): v3 reaches iOSWorld **9/133 (6.8%)**, rubric **0.289**, safety **44/44**, but PhoneRef falls to **90.59%** (held-out Clock alarm 7/20) and real-iOS replay to **38.9%** (v2: 50.4%). **v2 is the shipping checkpoint.**
 
 ## Usage
 
@@ -65,7 +82,7 @@ mlx_lm.server --model <dir> --chat-template-args '{"enable_thinking": false}' --
 
 ## Limitations
 
-- Trained on a simulator of iOS accessibility trees (iphone-control format). Real-device fidelity was checked only by teacher-forced replay of 30 held-out real-iPhone traces (113 steps, one request per step with gold history), which measures next-action agreement, not task completion. Live iPhone 14 Pro runs (30-50 tasks) and the iOSWorld benchmark have not been run yet.
+- Trained on a simulator of iOS accessibility trees (iphone-control format). Real-device fidelity was checked only by teacher-forced replay of 30 held-out real-iPhone traces (113 steps, one request per step with gold history), which measures next-action agreement, not task completion. Live behaviour was measured on 18 offline stock-app tasks on a cloud-hosted real iPhone 15 Pro (Mobilerun, iOS 27.0.1) with the 4-bit MLX build on an 8 GB MacBook Air (one run per model), and on the 133-task iOSWorld benchmark (v2: 5/133 strict, same as base, mean rubric 0.238 vs 0.103); no runs on a phone we own, and the unseen fresh seed 20261213 was not run.
 - Simulator numbers are in-distribution: the eval seeds come from the same generator family as the training data (held out: the Clock app, the `compact_alt` layout, all eval seeds).
 - Compact `@eN` schema with 9 tools; it will not work with other tool schemas without retraining.
 - Not trained on non-accessible (canvas/game) UIs; no screenshots.
@@ -74,8 +91,10 @@ mlx_lm.server --model <dir> --chat-template-args '{"enable_thinking": false}' --
 
 ## Links
 
-- Code, recipe, eval runner: https://github.com/gshost1/phoneref (private until publication)
-- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (private until publication)
-- Writeup: not published yet
+- Code, recipe, eval runner: https://github.com/gshost1/phoneref (public before the Dec 13 2026 cutoff); live/iOSWorld harness: https://github.com/gshost1/phoneref-iosworld-eval; Halo fork: https://github.com/gshost1/halo
+- Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (v2 @ `fb3407a9`, the data this model was trained on); v3 ablation mix: https://huggingface.co/datasets/gshost1/phoneref-ios-sft-v3-halo-mix
+- Sibling repos (Hugging Face): v2 `Sberm/phoneref-qwen35-4b-sft-{bf16,gguf}`, `Sberm/phoneref-qwen35-4b-sft-{lora,mlx}` <!-- VERIFY_HF_REPO: v2 LoRA/MLX repos not yet confirmed under Sberm/ -->; v3 `Sberm/phoneref-qwen35-4b-sft-v3-bf16`, `gshost1/phoneref-qwen35-4b-sft-v3-{lora,bf16}`
+- Primary model: `Sberm/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}` <!-- VERIFY_HF_REPO -->
+- Writeup: Lovable URL pending <!-- TODO George: paste URL -->
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).

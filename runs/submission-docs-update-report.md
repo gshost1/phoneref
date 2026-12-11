@@ -12,3 +12,4 @@
 - [x] SUBMISSION.md matches template sections; every number in it also appears in submission.yaml (scripted check).
 - Decisions: finetune.checkpoint = Sberm v2 LoRA with `# VERIFY_HF_REPO`; nebius model id written as zai-org/GLM-5.4 (per TASKS.md), not z-ai/glm-5.4; White Circle disclosed as policies + 8-row smoke only (no GRPO trained); live iPhone disclosed as cloud-hosted (Mobilerun) device.
 - Not verifiable from repo/reports: the "token skew" and "attention-only looped LoRA cliff" explanations; the writeup states only what the gate-1 reports measured and marks the rest TODO George.
+- [x] Cards: 8 existing cards edited (cioran123/ -> Sberm/, stale "not run" rows replaced with live iPhone / iOSWorld numbers, Dec 7-10 section, verified-sibling links with `VERIFY_HF_REPO` comments) + new `phoneref-qwen35-4b-sft-v3-bf16.md`. 0 `cioran123` left in competition/ and SUBMISSION.md.
