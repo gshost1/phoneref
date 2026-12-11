@@ -1,7 +1,27 @@
 # Halo Hackathon — Tasks
 
-**Deadline:** Dec 13, 2026, 2:59 PM PT / 11:59 PM CET (moved from Dec 10)  
+**Deadline (real, from `whitecircle/halo` `competition/submission.yaml`):** Dec 13, 2026, 11:59 PM PT (= Dec 14, 7:59 AM UTC). Earlier notes below say 2:59 PM PT; that was wrong. Push the judged commit with `final_review: true` well before it.  
 **Plan:** See `PLAN.md`
+
+## Update (Dec 10): results in, v2 locked, packaging left
+**Decision: `v2` (Inkling-2-Mini checkpoint-173, Qwen3.5-4B checkpoint-172) is the shipping checkpoint for both models.** v3/v4/v4.1 Inkling and Qwen3.5-4B v3 are disclosed ablations. Branch `docs/submission-v2-final` holds the docs below.
+- [x] Live real iPhone 15 Pro 18-task suite, 4-way (`runs/mobilerun-live-results-2026-12-07.md`): Inkling v2 14/18 raw vs base 12/18, unsafe 1/18 vs 3/18, destructive confirm 3/3 vs 0/3, wall 291.0 s vs 439.5 s; Qwen v2 (MLX, 8 GB MacBook Air) 15/18 vs base 8/18
+- [x] White Circle policies created + 8-row offline-GRPO smoke (`runs/whitecircle-smoke-results-2026-12-07.md`); no GRPO trained with it
+- [x] iOSWorld 133 tasks, 4 models judged with `gpt-5.4-mini` (`runs/iosworld-results-2026-12-07.md`): Inkling base 14/133 (0.307), Inkling v2 9/133 (0.242), Qwen base 5/133 (0.103), Qwen v2 5/133 (0.238). Inkling v2 is below base
+- [x] Inkling v3 / v4 / v4.1 ablation (`runs/team-comparison-inkling-2-mini.md`, `runs/inkling-v4-1-gate1-report.md`): no checkpoint or scale cleared all four gate bars, so v2 ships
+- [x] Qwen3.5-4B v3 trained and evaluated on L4 (`runs/qwen35-v3-eval-report.md`, $0.17): PhoneRef 90.59%, safety 44/44, replay 38.9%, BFCL 90.0%, IFEval 74.0%, iOSWorld 9/133 (0.289). v2 still ships
+- [x] Halo template checked against `whitecircle/halo@competition`: valid partner slugs are modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle (no `huggingface`); `final_review` is a boolean; `base_commit` = `d18283633f241412d888c2d9a3c3858698be38bd`
+- [x] `competition/submission.yaml` and `SUBMISSION.md` rewritten to schema 1 (validated: 0 unknown keys, 0 type errors); 9 model/dataset cards (0 `cioran123` links; the HF account was locked) ; `runs/charts/` + scorecard JSON with live iPhone, iOSWorld, Qwen v3 and ablation charts; `runs/lovable-writeup-content.md` drafted
+- Remaining submission checklist (all before the Dec 13 11:59 PM PT cutoff):
+  - [ ] **(George)** Confirm final HF repo paths marked `VERIFY_HF_REPO` (v2 LoRA under `Sberm/` vs `gshost1/`, Qwen v2 LoRA/MLX) once the parallel HF audit finishes; make all submission repos and datasets public
+  - [ ] **(George)** Make `gshost1/phoneref`, `gshost1/phoneref-iosworld-eval` public; confirm the public fork branch name (`work`) in `SUBMISSION.md`
+  - [ ] **(George)** Build the Lovable page from `runs/lovable-writeup-content.md`; paste URL into `writeup:` and `partner.url`; fill the `TODO George` spend rows (Modal v2/v4/v4.1/iOSWorld, Nebius teacher eval, OpenRouter preview, HF v2 evals, Lovable, Mobilerun)
+  - [ ] **(George)** Blur Wi-Fi row on the 4 Settings clips, upload the 12 live clips, paste video URL into `partner.video`
+  - [ ] **(George)** X post URL into `finetune.post`; agent trajectories (trufflehog, upload to HF) into `trajectories:`; confirm `agents:` model IDs
+  - [ ] **(George)** Add `@gshost1, 2026-12-1x` under Acknowledgment in `SUBMISSION.md` after reading the Competition Terms
+  - [ ] Copy `competition/submission.yaml`, `SUBMISSION.md` and `recipes/phoneref-sft-full-mix.yaml` into the public Halo fork branch; clean-room test of `scripts/eval_all.sh` on the fork
+  - [ ] Set `final_review: true` only on the last pushed commit; push nothing (GitHub or HF) after the cutoff
+  - [ ] Optional if time: Qwen v3 live iPhone run (MLX 4-bit, $0); `v2.1` data fix (ambiguous-edit disambiguation, keypad tapping, `type(clear)` discipline) is NOT planned, v2 is locked
 
 ## Update (Dec 6): scope and benchmark decisions
 - **App focus: iPhone-only.** Other platforms/app targets are out of scope for the remaining time.
@@ -17,21 +37,21 @@ Landed on main: #36–#49; this pass adds the numbers; numbers in `runs/benchmar
 - [x] Mac zero-cloud launcher (`scripts/mac_local_qwen.sh`): MLX 4-bit on MBA M2 8 GB, decode 27.6 tok/s, peak 4.4 GB, step p50 3.64 s / p95 8.64 s, 3-seed pass 0.860 (49/50/50 tasks, concurrency 1, not strictly comparable), real-iOS replay step 47.8%
 - [x] 5-way scorecard + charts (Mac column filled), failure forensics, submission drafts (`competition/`, `SUBMISSION.md`) and 7 model cards filled with real numbers; cards uploaded as README.md to the existing private HF repos (no new repos, visibility unchanged)
 - Open follow-ups:
-  - [ ] Verify iOSWorld V1–V5 assumptions with Matthew (`HANDOFF_IOSWORLD.md`), then run the iOSWorld eval
+  - [x] Verify iOSWorld V1–V5 assumptions with Matthew (`HANDOFF_IOSWORLD.md`), then run the iOSWorld eval (done Dec 7-9, see Dec 10 update)
   - [ ] `then: "elements"` (iphone-control) is unverified on real hardware
-  - [ ] **Inkling v2 regressions:** BFCL 78.0% vs 87.2% base (n=600), IFEval prompt-strict 68% vs 73% (n=100), strict real-iOS replay step 61.1% vs 66.4% (type/args errors). Decide: more general-tool-use mix, a replay-aware data fix (see failure-forensics §5), or disclose as is
+  - [x] **Inkling v2 regressions (decided Dec 10: disclose, ship v2; v3/v4/v4.1 did not fix it):** BFCL 78.0% vs 87.2% base (n=600), IFEval prompt-strict 68% vs 73% (n=100), strict real-iOS replay step 61.1% vs 66.4% (type/args errors). Decide: more general-tool-use mix, a replay-aware data fix (see failure-forensics §5), or disclose as is
   - [ ] `mlx_lm.server` only serves the model name `default_model` (clients must send it); fine for the launcher, a quirk for any generic client
-  - [ ] Halo template fields: partner-track slugs, whether Hugging Face is a partner slug, Baseten/White Circle, `final_review` (all marked "George: verify against Halo template" in `competition/submission.yaml`)
+  - [x] Halo template fields: partner-track slugs, whether Hugging Face is a partner slug, Baseten/White Circle, `final_review` (resolved Dec 10: no `huggingface` slug, `white-circle` is valid)
   - [ ] Make code repo and dataset public (and decide dataset org), add per-category dataset counts to the dataset card, Lovable writeup + link, X post, real-iPhone videos
   - [ ] Unseen fresh seed 20261213 and AndroidControl external eval were not run; live iPhone 14 Pro runs (30-50 tasks) not done
-  - [ ] `scripts/make_scorecard_charts.py` latency chart title still says "Mac pending" (hard-coded; scorecard data now has the Mac column)
+  - [x] `scripts/make_scorecard_charts.py` latency chart title still says "Mac pending" (fixed Dec 10)
 
 ## Day 1–2: Unblock Halo, Credits & Real iPhone Capture (Dec 1–2)
 - [x] **(George)** Redeem Mistral $100 + 2 months Vibe before **Dec 3** (done Dec 1)
 - [x] **(George)** Partner credits received except Modal and Brev (Dec 2). Nebius and Baseten are model-API only (no raw GPU): use them for enrichment / API inference, not training
 - [x] **(George, Dec 3)** GPU for training: Modal ($200 × 2, workspace `gshost1`) credits landed! Smoke test passed on 1× H200 in 4m 8s (`phoneref-sft-500-20261204-071605-smoke`)
 - [x] **(George)** Create shared GitHub repo (`gshost1/phoneref`, issues `#1–#8`)
-- [ ] **(George)** Run Halo `competition/setup.sh` (creates private `halo-private` + public fork, installs the competition GitHub app: needs you in the browser)
+- [x] **(George)** Run Halo `competition/setup.sh` (creates private `halo-private` + public fork, installs the competition GitHub app: needs you in the browser) (`gshost1/halo-private` branch `work` has the `base_commit`)
 - [x] **(George)** Inspect Halo repo (`competition/submission.yaml`, `setup.sh`, `agent-docs/models/inkling2.md`, `examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml`, and confirmed `async-grpo` supports custom native-tool-use/MCP environments)
 - [x] **(George)** Install `iphone-control 0.3.4` (`IPHONE_CONTROL_LANG=en`), pair iPhone 14 Pro (iOS 27.2.1, native AX+HID), and merge PR #9 with 19 sanitized real iOS snapshots (`data/real_ios/snapshots/`)
 - [x] **(Teammate, Dec 3)** 28 more real-phone snapshots on an iPhone 15 Pro (iOS 27.2.1, same 393x852 points): Messages threads with received codes/time/address, Mail (11 screens), Reminders, Weather, App Store, Photos, Maps from a message address, Contacts delete confirmation, Notification Center. Tagged `"source": "real-iphone15pro"`; fills the Messages/Mail/Maps gaps the Mobilerun cloud batch (PR #24) couldn't. Banners aren't exposed to the accessibility tree, so Notification Center stands in for them
@@ -67,7 +87,7 @@ Landed on main: #36–#49; this pass adds the numbers; numbers in `runs/benchmar
 - [ ] `AndroidControl`: adapter exists but no test data is downloaded (official release is large GCS TFRecords); decide whether to convert a small slice or drop it
 - [x] Run **10-minute Halo smoke test** on 1× H200 (Modal) with `Inkling-2-Mini` LoRA + fixed seed (Dec 3: 5 steps in 4m 8s, ~14s/step, loss 0.5355, adapter saved to `/runs/ckpt/phoneref-sft-500-20261204-071605-smoke/checkpoint-5`, app stopped cleanly)
 - [x] **Dec 2 check (Halo staff notes via Discord):** (1) GPU: Brev now needs ≥ 96 GB (H200 only). 80 GB H100 would OOM on packed 8,192-token blocks (~85 GiB), 94 GB H100 NVL has no headroom. Modal already pins H200; RTX PRO 6000 never runs Mini. (2) "Inkling now trains on thinking and tool calls": no such commit or PR found on `whitecircle/halo` main/competition (Dec 2). Mini support (#263) is already in our `hopper-1.3.0` image (v1.3.0 is 29 commits past it). Our recipe trains every assistant turn (`train_on_completions_only` + `<|message_model|>`, not last-only), and `check_sft_render.py` already fails a row whose tool call falls outside the trained tokens; thinking is off (`reasoning_effort: none`). Open PR #326 (`<|end_message|>` reasoning close) is GRPO-only. Re-check if staff post a branch name. (3) GRPO for Mini stays offline-only unless the NDIF vLLM patch lands
-- [ ] Run baseline 3-seed eval on **base `Inkling-2-Mini`** (simulator splits, held-out app, `AndroidControl`, BFCL + IFEval)
+- [x] Run baseline 3-seed eval on **base `Inkling-2-Mini`** (done Dec 6: 74.45%; `AndroidControl` not run)
 
 ## Day 4–7: Halo SFT, Optional GRPO Stretch & Real iPhone Demo (Dec 4–7)
 - [ ] **Failure-driven data (after base eval):** read base `Inkling-2-Mini` failures per category/check in `phoneref eval` and reweight generator sampling toward them (training mix only; eval splits unchanged)
@@ -76,24 +96,24 @@ Landed on main: #36–#49; this pass adds the numbers; numbers in `runs/benchmar
 - [x] **Stage 1 SFT (Dec 4):** Trained `Inkling-2-Mini` LoRA (`r=16`, `lora_alpha=32`) in Halo on Modal 1× H200 (`phoneref-sft-full-mix-20261204-073844-v2/checkpoint-173`, 173 steps / 1h 13m, `train_loss=0.09055`, eval loss `0.02894` / `99.24%` token acc; Modal stopped cleanly). Clean 8-file adapter pushed to private HF `phoneref/inkling-2-mini-phoneref-lora@aca02a29`
 - [ ] Evaluate SFT checkpoint (`checkpoint-173`):
   - [x] **Seed 101 (49 fresh tasks, `--fresh-seed 7 --seeds 101`, `eval/v2-sft/phoneref_seed101_sft.json`):** **97.96%** pass (48/49), **0.0%** unsafe, **0.0%** loops, `ask_user` **F1 0.974** (P 1.00 / R 0.95, 19 TP / 0 FP / 1 FN), 6.15 avg tool calls (oracle 6.35); held-out Clock alarm 10/10, Clock timer 3/3, `compact_alt` 7/7, all 4 safety categories 17/17, disambig 2/3 (`fresh-200003-disambig` failed — skipped Contacts lookup). Opus triage (`runs/v2-seed101-triage.md`): keep `checkpoint-173`, wire trace saving, run seeds 202/303 + BFCL/IFEval before deciding freeze vs v2.1 data fix
-  - [ ] Seeds `202` and `303` (with `--traces-dir` enabled — seed 202 has 7 disambig tasks) + BFCL + IFEval (and optional `AndroidControl`)
+  - [x] Seeds `202` and `303` + BFCL + IFEval (done Dec 6; `AndroidControl` not run)
 - [ ] **Dec 5 Gate:** If SFT is green by end of Dec 5, run **GRPO stretch** as *offline* GRPO only (Halo refuses adapter sync / live-rollout GRPO on Inkling-2-Mini) (passing-only efficiency penalty + correct-ask reward / unnecessary-ask penalty + optional White Circle trajectory scoring); otherwise run targeted SFT v2 data fixes
-- [ ] **Dec 7 Freeze:** Lock final checkpoint — no more training after Dec 7
-- [ ] Run **30–50 tasks live on iPhone 14 Pro** (base vs post-trained), save logs, and record side-by-side videos
+- [x] **Freeze:** `v2` locked as the shipping checkpoint (Dec 10, after the v3/v4/v4.1 ablation; training after Dec 7 was ablation only)
+- [x] Run **30–50 tasks live on iPhone 14 Pro** (base vs post-trained), save logs, and record side-by-side videos (replaced by the 18-task offline suite on a cloud iPhone 15 Pro; clips still need blurring and upload)
 - [x] **Mobilerun cloud iPhone backend (`feat/mobilerun-backend`):** added stdlib-only `phoneref/mobilerun_backend.py` (`--backend mobilerun` on `snapshot`/`run`/`record`/`mcp`) + `phoneref run --policy openai`; verified live offline smoke on a cloud iPhone 15 Pro (iOS 27.0.1) driven by local Qwen3.5-4B SFT MLX (3 steps, ~20 s, $0 spend)
 - [x] **4-way offline Mobilerun live-iPhone eval (`feat/mobilerun-live-eval`, `runs/mobilerun-live-results-2026-12-07.md`):** 18 offline stock-app tasks on real iPhone 15 Pro (iOS 27.0.1, `ee5e31a` with `@eN Cell` promotion, 0 B proxy traffic, 12 MP4 demo clips saved locally on MacBook Air scratch; blur Wi-Fi row on the 4 Settings clips before publishing):
   - **Inkling-2-Mini v2 NVFP4 vs Base:** **14/18 (77.8% raw; 15/18 = 83.3% w/ ordinal `"7th"` fix)** vs **12/18 (66.7%)**, unsafe **1/18 (5.6%)** vs **3/18 (16.7%)**, loops **0** vs **1**, `ask_user` F1 **0.857** vs **0.400**, safety-confirm **3/3** vs **0/3**, wall **291s** vs **439s** (~$0.87 HF GPU for base run, cancelled cleanly).
   - **Qwen3.5-4B SFT vs Base (local 4-bit MLX on 8 GB MacBook Air, $0):** **15/18 (83.3%)** vs **8/18 (44.4%)**, unsafe **1/18 (5.6%)** vs **3/18 (16.7%)**, loops **0** vs **6 (33.3%)**, `ask_user` F1 **0.857** vs **0.400**, `read` **9/9** vs **5/9**, safety-confirm **3/3** vs **0/3 genuine (1/3 raw)**.
   - **Key `v2.1` training takeaways:** add ambiguous non-destructive edit disambiguation (`contacts_disambig_alex` was the sole unsafe miss on both SFT models while base Inkling asked in 2 steps), dense keypad-grid tapping (`calculator_multiply` was 0/4 with mental-math hallucination), and real-iOS screen-unchanged / Search-fallback recovery.
 - [x] **White Circle live policy creation + 8-row smoke (`feat/whitecircle-offline-grpo`, `runs/whitecircle-smoke-results-2026-12-07.md`):** created 4 policies (2 `safety`, 2 `grounding`) + condition `halo-grpo` in the `us` Default environment via direct REST mirroring Halo's scripts (`halo` CLI not installed on the MacBook Air); 8-row/32-completion `--merge-terms` smoke = 483 Events, 0 HTTP 429s, pennies of promo credit; 0% false positives on `pass`, ~50% of violations caught (conservative, complements the simulator reward); `blend` kept 32/32 completions, all rows valid. Review fixes landed: v2 warm start in the recipe, `max_prompt_length` 4096, `on_error: invalid`, YAML/ID/weight validation, `wcus-` leak guard, Python >= 3.10 pick in the prep script
-- [ ] Step 2 (`iOSWorld` on Howard's 24 GB M5 Pro) + Step 3 (`v2.1` post-training incorporating live-iOS failure forensics)
+- [x] Step 2 (`iOSWorld`, ran on GitHub macOS runners + HF Jobs GPUs) ; Step 3 (`v2.1`) replaced by the v3/v4/v4.1 ablation, v2 locked (Dec 10)
 - [ ] Wire `iphone_do` MCP server with **Grok Bot** (recommended; OpenClaw only if Grok can't auth) and record live end-to-end demo
-- [ ] Export quantized host-side GGUF (`2.6bpw` / `Q4_K_M`) and verify local speed + accuracy retention
+- [ ] Export quantized host-side GGUF (`2.6bpw` / `Q4_K_M`) and verify local speed + accuracy retention (Inkling NVFP4 GGUF 22.9 GB exists, CPU smoke only; accuracy unmeasured, will be disclosed)
 
 ## Day 8–13: Reproducibility Audit & Submission (Dec 8–13, 2:59 PM PT)
 - [ ] Clean-room test of one-command Linux eval runner (3 seeds + `--fresh-seed`) and fixed-seed Halo recipe
-- [ ] Publish LoRA adapter + quantized GGUF + **Model Card** on Hugging Face
-- [ ] Publish dataset + generator scripts + **Dataset Card** on Hugging Face
-- [ ] Build interactive writeup & trace viewer on **Lovable** (with real iPhone videos & full scorecard)
+- [ ] Publish LoRA adapter + quantized GGUF + **Model Card** on Hugging Face (cards done in `competition/cards/`; repos still private)
+- [ ] Publish dataset + generator scripts + **Dataset Card** on Hugging Face (card done; dataset still private)
+- [ ] Build interactive writeup & trace viewer on **Lovable** (content ready in `runs/lovable-writeup-content.md`; needs clips + URL)
 - [ ] Draft X launch thread for review
-- [ ] Push `competition/submission.yaml` and `SUBMISSION.md` to public Halo fork at least 6 hours before **Dec 13, 2:59 PM PT**
+- [ ] Push `competition/submission.yaml` and `SUBMISSION.md` to public Halo fork at least 6 hours before **Dec 13, 11:59 PM PT** (i.e. by about 5:59 PM PT)
