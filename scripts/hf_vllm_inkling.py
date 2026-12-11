@@ -21,7 +21,7 @@ Stages (canonical order; pick any subset with --stages, or `all`):
     bench          speed benchmark on the merged model: tok/s, TTFT, p50/p95 step latency, DSpark off then on
     eval-base      same evals as eval-v2 on the unmodified base model
     gguf           (CPU job is enough) llama.cpp convert_hf_to_gguf.py on the merged model (NVFP4 pass-through), CPU smoke
-                   generation, and a PRIVATE upload to cioran123/phoneref-inkling-2-mini-v2-gguf only if the smoke passes
+                   generation, and a PRIVATE upload to gshost1/phoneref-inkling-2-mini-v2-gguf only if the smoke passes
 
 Everything the job writes is copied to hf://buckets/<bucket>/outputs/overnight-2026-12-06/<run-tag>/ from an EXIT
 trap in scripts/serve_inkling_vllm.sh. Every HF repo this script creates is private (enforced in `ensure_private`).
@@ -48,7 +48,7 @@ from typing import Any, Sequence
 
 REPO = Path(__file__).resolve().parent.parent
 
-BUCKET = "cioran123/phoneref-v2-eval"
+BUCKET = "gshost1/phoneref-v2-eval"
 IMAGE = "vllm/vllm-openai:inkling-2-mini"
 FLAVOR = "rtx-pro-6000"
 PRICE_PER_HOUR = {"cpu-basic": 0.01, "cpu-xl": 1.00, "rtx-pro-6000": 2.75, "h200": 5.00}
@@ -58,9 +58,9 @@ OUT_PREFIX = "outputs/overnight-2026-12-06"
 SRC_PREFIX = "inputs/src-overnight"
 ADAPTER_BUCKET_PATH = "inputs/adapter/v2/checkpoint-173"
 BASE_MODEL = "thinkingmachines/Inkling-2-Mini"
-LORA_REPO = "cioran123/phoneref-inkling-2-mini-v2-lora"
-GGUF_REPO = "cioran123/phoneref-inkling-2-mini-v2-gguf"
-MERGED_REPO = "cioran123/phoneref-inkling-2-mini-v2-nvfp4"
+LORA_REPO = "gshost1/phoneref-inkling-2-mini-v2-lora"
+GGUF_REPO = "gshost1/phoneref-inkling-2-mini-v2-gguf"
+MERGED_REPO = "gshost1/phoneref-inkling-2-mini-v2-nvfp4"
 SERVED_NAME = "phoneref"
 REASONING_EFFORT = "none"  # SFT rows and eval_runner pin it; vLLM's template otherwise defaults to 0.9 (thinking)
 HF = ["uvx", "--from", "huggingface_hub", "hf"]

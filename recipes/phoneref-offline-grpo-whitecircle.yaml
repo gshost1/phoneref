@@ -27,12 +27,12 @@
 model_name_or_path: thinkingmachines/Inkling-2-Mini
 pad_token: "<|endoftext|>"          # the release's tokenizer names no pad token
 moe_balancing: none                 # experts frozen under attention LoRA; a GRPO trainer rejects aux_loss
-# WARM START from the shipped SFT v2 adapter (cioran123/phoneref-inkling-2-mini-v2-lora; the same checkpoint-173 TASKS.md lists as
+# WARM START from the shipped SFT v2 adapter (gshost1/phoneref-inkling-2-mini-v2-lora; the same checkpoint-173 TASKS.md lists as
 # phoneref/inkling-2-mini-phoneref-lora@aca02a29, i.e. recipes/phoneref-grpo-scaffold.yaml's `init_from`). Offline GRPO on completions
 # from oracle/simulated episodes must start from v2 or it re-learns the tool-call format from scratch and cannot improve on it.
 # Halo has no "init adapter from hub id" key; the documented route is a warm restart, `resume_from_checkpoint: <local dir holding the
 # adapter checkpoint>` with `save_only_model: true` (agent-docs/reference/checkpoints.md, "Warm restart vs exact resume").
-# Download the adapter first (`huggingface-cli download cioran123/phoneref-inkling-2-mini-v2-lora --local-dir <dir>`) and set the path below,
+# Download the adapter first (`huggingface-cli download gshost1/phoneref-inkling-2-mini-v2-lora --local-dir <dir>`) and set the path below,
 # or pass `--resume-from-checkpoint <dir>` to the patcher. A missing dir fails loudly instead of silently training a fresh LoRA.
 # `patch --from-base` drops the key: a base -> GRPO experiment, NOT an improvement of v2. NOT VERIFIED on a live Halo run.
 resume_from_checkpoint: checkpoints/phoneref-inkling-2-mini-v2-lora

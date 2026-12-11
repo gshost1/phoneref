@@ -43,7 +43,7 @@ from typing import Any, Sequence
 
 REPO = Path(__file__).resolve().parent.parent
 
-BUCKET = "cioran123/phoneref-qwen35-sft"
+BUCKET = "gshost1/phoneref-qwen35-sft"
 IMAGE = "vllm/vllm-openai:v0.34.0"
 FLAVOR = "l4x1"
 PRICE_PER_HOUR = {"l4x1": 0.80, "l4x4": 3.80, "a10g-small": 1.00, "cpu-basic": 0.01, "cpu-upgrade": 0.03}
@@ -52,7 +52,8 @@ DEFAULT_MAX_USD = 0.60  # per job; the Track 2B budget is $2.00 for everything
 OUT_PREFIX = "outputs/eval-2026-12-06"
 SRC_PREFIX = "inputs/src-eval"
 SERVED_NAME = "phoneref-4b"  # must not start with "qwen3.5": some clients special-case that name
-VARIANTS = {"base": "Qwen/Qwen3.5-4B", "sft": "cioran123/phoneref-qwen35-4b-sft-bf16"}
+VARIANTS = {"base": "Qwen/Qwen3.5-4B", "sft": "gshost1/phoneref-qwen35-4b-sft-bf16",
+            "sft-v3": "Sberm/phoneref-qwen35-4b-sft-v3-bf16"}
 EVAL_PARTS = ("replay", "bench", "seeds", "bfcl", "ifeval")
 EXTRA_BODY = {"chat_template_kwargs": {"enable_thinking": False}}  # the SFT rows were rendered with thinking off
 HF = ["uvx", "--from", "huggingface_hub", "hf"]
@@ -105,6 +106,10 @@ def build_job_command(
     max_usd: float = DEFAULT_MAX_USD,
     detach: bool = True,
     hf: Sequence[str] = HF,
+    bucket: str = BUCKET,
+    src_prefix: str = SRC_PREFIX,
+    out_prefix: str = OUT_PREFIX,
+    model_repo: str | None = None,
 ) -> list[str]:
     """The exact `hf jobs run` argv. Pure: nothing is submitted here. Refuses if the worst case exceeds max_usd."""
     if variant not in VARIANTS:
@@ -123,17 +128,17 @@ def build_job_command(
         "--name", f"phoneref-qwen35-eval-{variant}",
         "-s", "HF_TOKEN",
         "-e", f"VARIANT={variant}",
-        "-e", f"MODEL_REPO={VARIANTS[variant]}",
+        "-e", f"MODEL_REPO={model_repo or VARIANTS[variant]}",
         "-e", f"RUN_TAG={tag}",
         "-e", f"EVAL_PARTS={','.join(parts)}",
         "-e", f"EVAL_CONCURRENCY={concurrency}",
-        "-e", f"BUCKET_OUT_PREFIX={OUT_PREFIX}",
-        "-e", f"SRC=/bucket/{SRC_PREFIX}",
-        "-v", f"hf://buckets/{BUCKET}:/bucket",
+        "-e", f"BUCKET_OUT_PREFIX={out_prefix}",
+        "-e", f"SRC=/bucket/{src_prefix}",
+        "-v", f"hf://buckets/{bucket}:/bucket",
     ]
     if detach:
         cmd.insert(cmd.index("--name"), "--detach")
-    cmd += [image, "bash", f"/bucket/{SRC_PREFIX}/scripts/hf_qwen35_eval.sh"]
+    cmd += [image, "bash", f"/bucket/{src_prefix}/scripts/hf_qwen35_eval.sh"]
     return cmd
 
 
@@ -170,8 +175,8 @@ def cmd_stage(args: argparse.Namespace) -> int:
         shutil.copy2(src, dst)
     (stage / "scripts" / "hf_qwen35_eval.sh").chmod(0o755)
     cmds = [
-        [*HF, "buckets", "create", BUCKET, "--private", "--exist-ok"],
-        [*HF, "buckets", "sync", str(stage), f"hf://buckets/{BUCKET}/{SRC_PREFIX}"],
+        [*HF, "buckets", "create", args.bucket, "--private", "--exist-ok"],
+        [*HF, "buckets", "sync", str(stage), f"hf://buckets/{args.bucket}/{args.src_prefix}"],
     ]
     for c in cmds:
         print("+", shlex.join(c), flush=True)
@@ -187,7 +192,8 @@ def cmd_stage(args: argparse.Namespace) -> int:
 def cmd_launch(args: argparse.Namespace) -> int:
     cmd = build_job_command(variant=args.variant, parts=parse_parts(args.parts), timeout=args.timeout,
                             flavor=args.flavor, image=args.image, run_tag=args.run_tag,
-                            concurrency=args.concurrency, max_usd=args.max_usd)
+                            concurrency=args.concurrency, max_usd=args.max_usd, bucket=args.bucket,
+                            src_prefix=args.src_prefix, out_prefix=args.out_prefix, model_repo=args.model_repo)
     if args.dry_run:
         print(shlex.join(cmd))
         print(f"# worst-case cost: ${max_cost_usd(args.flavor, args.timeout):.2f}  (dry-run: nothing submitted)", file=sys.stderr)
@@ -433,11 +439,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--run-tag", default=None, help="output subfolder (default: the variant)")
     p.add_argument("--concurrency", type=int, default=16)
     p.add_argument("--max-usd", type=float, default=DEFAULT_MAX_USD, help="refuse if worst-case cost exceeds this")
+    p.add_argument("--bucket", default=BUCKET, help="private bucket to mount (default %(default)s)")
+    p.add_argument("--src-prefix", default=SRC_PREFIX, help="staged source folder in the bucket (default %(default)s)")
+    p.add_argument("--out-prefix", default=OUT_PREFIX, help="output folder in the bucket (default %(default)s)")
+    p.add_argument("--model-repo", default=None, help="override the HF model repo of the variant")
     p.add_argument("--dry-run", action="store_true", help="print the command, submit nothing")
     p.set_defaults(func=cmd_launch)
 
     p = sub.add_parser("stage", help="sync phoneref/ + scripts + real traces to the private bucket")
     p.add_argument("--stage-dir", default="/tmp/phoneref_qwen35_eval_stage")
+    p.add_argument("--bucket", default=BUCKET, help="private bucket (default %(default)s)")
+    p.add_argument("--src-prefix", default=SRC_PREFIX, help="folder in the bucket (default %(default)s)")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_stage)
 

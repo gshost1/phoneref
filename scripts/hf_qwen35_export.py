@@ -5,7 +5,7 @@
     python scripts/hf_qwen35_export.py launch               # stage scripts to the bucket + submit the job (detached)
 
 The job runs `scripts/hf_qwen35_export.sh` (set -euo pipefail, EXIT trap uploads the job log to the bucket). The shell
-script calls the stage subcommands below inside the container. Every repo is created `private=True` under cioran123/
+script calls the stage subcommands below inside the container. Every repo is created `private=True` under gshost1/
 and asserted private right after creation. No token is printed: the job reads HF_TOKEN from `hf jobs run -s HF_TOKEN`.
 
 Why a plain CPU flavor: merging a 4B LoRA, a short greedy sanity generation, GGUF conversion and quantisation do not
@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-OWNER = "cioran123"
+OWNER = "gshost1"
 BUCKET = f"{OWNER}/phoneref-qwen35-sft"
 ADAPTER_PREFIX = "outputs/full-mix/final_adapter"
 EXPORT_DATE = "2026-12-06"

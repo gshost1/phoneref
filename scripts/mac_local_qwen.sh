@@ -20,9 +20,9 @@
 # Env (all optional):
 #   PHONEREF_RUNTIME      mlx (default) or llama
 #   PHONEREF_MODELS_DIR   default ~/phoneref-models/gguf (llama)
-#   PHONEREF_GGUF_REPO    default cioran123/phoneref-qwen35-4b-sft-gguf
+#   PHONEREF_GGUF_REPO    default gshost1/phoneref-qwen35-4b-sft-gguf
 #   PHONEREF_MLX_DIR      default ~/phoneref-models/mlx-4bit (mlx)
-#   PHONEREF_MLX_REPO     default cioran123/phoneref-qwen35-4b-sft-mlx
+#   PHONEREF_MLX_REPO     default gshost1/phoneref-qwen35-4b-sft-mlx
 #   PHONEREF_MLX_VENV     default ~/phoneref-models/mlxenv (created with uv if missing)
 #   PHONEREF_STATE_DIR    default ~/.cache/phoneref/mac-local-qwen (pidfile + server log)
 #   PHONEREF_CTX          default 12288 (tokens)
@@ -35,9 +35,9 @@ set -o pipefail
 
 RUNTIME="${PHONEREF_RUNTIME:-}"
 MODELS_DIR="${PHONEREF_MODELS_DIR:-$HOME/phoneref-models/gguf}"
-REPO="${PHONEREF_GGUF_REPO:-cioran123/phoneref-qwen35-4b-sft-gguf}"
+REPO="${PHONEREF_GGUF_REPO:-gshost1/phoneref-qwen35-4b-sft-gguf}"
 MLX_DIR="${PHONEREF_MLX_DIR:-$HOME/phoneref-models/mlx-4bit}"
-MLX_REPO="${PHONEREF_MLX_REPO:-cioran123/phoneref-qwen35-4b-sft-mlx}"
+MLX_REPO="${PHONEREF_MLX_REPO:-gshost1/phoneref-qwen35-4b-sft-mlx}"
 MLX_VENV="${PHONEREF_MLX_VENV:-$HOME/phoneref-models/mlxenv}"
 STATE_DIR="${PHONEREF_STATE_DIR:-$HOME/.cache/phoneref/mac-local-qwen}"
 CTX="${PHONEREF_CTX:-12288}"

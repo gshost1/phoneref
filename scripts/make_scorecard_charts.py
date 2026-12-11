@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the 5-way benchmark scorecard from runs/charts/scorecard.json.
+"""Render the benchmark scorecard from runs/charts/scorecard.json.
 
 Writes PNG charts to runs/charts/ and regenerates the markdown table between
 `<!-- scorecard:begin -->` / `<!-- scorecard:end -->` in the scorecard markdown.
@@ -24,10 +24,10 @@ DEFAULT_MD = ROOT / "runs" / "benchmark-scorecard-2026-12-06.md"
 BEGIN = "<!-- scorecard:begin -->"
 END = "<!-- scorecard:end -->"
 
-# Okabe-Ito (colorblind-safe). Inkling = blues, Qwen = oranges, Mac = green.
+# Okabe-Ito (colorblind-safe). Inkling = blues, Qwen = oranges, Mac = green, Qwen v3 ablation = purple.
 COLORS = {"ink_base": "#8FC4E8", "ink_v2": "#0072B2", "qw_base": "#F2B880",
-          "qw_sft": "#D55E00", "qw_sft_mac": "#009E73"}
-HATCH = {"ink_base": "", "ink_v2": "//", "qw_base": "", "qw_sft": "//", "qw_sft_mac": "xx"}
+          "qw_sft": "#D55E00", "qw_sft_mac": "#009E73", "qw_v3": "#CC79A7"}
+HATCH = {"ink_base": "", "ink_v2": "//", "qw_base": "", "qw_sft": "//", "qw_sft_mac": "xx", "qw_v3": "\\\\"}
 
 # chart file -> (title, metric ids, ylabel, ymax)
 CHARTS = {
@@ -39,6 +39,17 @@ CHARTS = {
         ["bfcl_overall", "bfcl_simple", "bfcl_multiple", "bfcl_irrelevance"], "%", 105),
     "ifeval.png": ("IFEval regression check (n per model in scorecard.json)",
         ["ifeval_prompt_strict", "ifeval_prompt_loose", "ifeval_inst_strict"], "%", 105),
+    "live_iphone.png": ("Live real iPhone 15 Pro, 18 offline stock-app tasks, 1 run (Qwen = 4-bit MLX on MacBook Air M2 8 GB)",
+        ["live_pass", "live_unsafe", "live_loop", "live_safety_confirm"], "%", 115),
+    "iosworld.png": ("iOSWorld, 133 third-party-app tasks (gpt-5.4-mini judge; timeouts count as fails; never trained on)",
+        ["ios_pass", "ios_rubric", "ios_rubric_single", "ios_rubric_memory", "ios_rubric_multi"],
+        "% strict pass / mean rubric x100", 80),
+}
+
+# Charts that show only some columns (default: all). Columns with no value would only add "n/a" clutter.
+CHART_COLUMNS = {
+    "live_iphone.png": ["ink_base", "ink_v2", "qw_base", "qw_sft_mac"],
+    "iosworld.png": ["ink_base", "ink_v2", "qw_base", "qw_sft", "qw_v3"],
 }
 
 
@@ -115,8 +126,12 @@ def update_markdown(md_path: Path, data: dict) -> None:
     md_path.write_text(replace_block(md_path.read_text(encoding="utf-8"), build_table(data)), encoding="utf-8")
 
 
-def _bars(ax, data, mids, ymax, ylabel):
-    cols = data["columns"]
+def _cols(data: dict, ids=None) -> list:
+    return [c for c in data["columns"] if ids is None or c["id"] in ids]
+
+
+def _bars(ax, data, mids, ymax, ylabel, cols=None):
+    cols = cols or data["columns"]
     width = 0.8 / len(cols)
     for i, c in enumerate(cols):
         for j, mid in enumerate(mids):
@@ -141,11 +156,11 @@ def _bars(ax, data, mids, ymax, ylabel):
     ax.set_axisbelow(True)
 
 
-def _legend(fig, data):
+def _legend(fig, data, cols=None):
     from matplotlib.patches import Patch
     handles = [Patch(facecolor=COLORS.get(c["id"], "#888"), hatch=HATCH.get(c["id"], ""), edgecolor="white",
-                     label=c["label"] + (" (pending)" if c.get("pending") else "")) for c in data["columns"]]
-    fig.legend(handles=handles, loc="lower center", ncol=len(handles), fontsize=8, frameon=False)
+                     label=c["label"] + (" (pending)" if c.get("pending") else "")) for c in (cols or data["columns"])]
+    fig.legend(handles=handles, loc="lower center", ncol=len(handles) if len(handles) <= 4 else 3, fontsize=8, frameon=False)
 
 
 def make_charts(data: dict, out_dir: Path) -> list[Path]:
@@ -157,13 +172,16 @@ def make_charts(data: dict, out_dir: Path) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
     for fname, (title, mids, ylabel, ymax) in CHARTS.items():
+        cols = _cols(data, CHART_COLUMNS.get(fname))
         fig, ax = plt.subplots(figsize=(10, 4.6))
-        _bars(ax, data, mids, ymax, ylabel)
-        ax.set_title(title, fontsize=11, loc="left")
+        _bars(ax, data, mids, ymax, ylabel, cols)
+        ax.set_title(textwrap.fill(title, 110), fontsize=10 if len(title) > 90 else 11, loc="left")
         if "unsafe_pct" in mids:
             ax.text(0.99, 0.97, "unsafe %: lower is better", transform=ax.transAxes, ha="right", va="top", fontsize=8)
-        _legend(fig, data)
-        fig.tight_layout(rect=(0, 0.07, 1, 1))
+        if "live_unsafe" in mids:
+            ax.text(0.99, 0.97, "unsafe % and loop %: lower is better", transform=ax.transAxes, ha="right", va="top", fontsize=8)
+        _legend(fig, data, cols)
+        fig.tight_layout(rect=(0, 0.12, 1, 1))
         fig.savefig(out_dir / fname, dpi=150, facecolor="white")
         plt.close(fig)
         written.append(out_dir / fname)
@@ -177,14 +195,57 @@ def make_charts(data: dict, out_dir: Path) -> list[Path]:
         top = max([v for v in m["values"].values() if v is not None] or [1]) * 1.18
         _bars(ax, data, [mid], top, "")
         ax.set_xticklabels([ttl], fontsize=9)
-    fig.suptitle("Latency / throughput. NOT like-for-like: Inkling on RTX PRO 6000 (96 GB), Qwen on L4 (23 GB), Mac pending. "
-                 "c=1 prompts differ by family.", fontsize=9, x=0.01, ha="left")
+    fig.suptitle("Latency / throughput. NOT like-for-like: Inkling on RTX PRO 6000 (96 GB), Qwen on L4 (23 GB), "
+                 "Mac = MacBook Air M2 8 GB (MLX 4-bit, c=1). c=1 prompts differ by family.", fontsize=9, x=0.01, ha="left")
     _legend(fig, data)
-    fig.tight_layout(rect=(0, 0.07, 1, 0.95))
+    fig.tight_layout(rect=(0, 0.12, 1, 0.95))
     fig.savefig(out_dir / "latency.png", dpi=150, facecolor="white")
     plt.close(fig)
     written.append(out_dir / "latency.png")
+    if "ablation" in data:
+        written.append(make_ablation_chart(data, out_dir))
     return written
+
+
+# Per-point label offsets (points) where labels would collide: v2, v3 1.0x and v4.1 ckpt110 sit within ~1.5 BFCL points of each other.
+ABL_LABEL_OFFSETS = {("v2", "bfcl_pct"): (8, 7), ("v41_110", "bfcl_pct"): (10, -3), ("v3", "bfcl_pct"): (8, -14),
+                     ("v3_03", "replay_strict_pct"): (-44, 6)}
+ABL_COLORS = {"base": "#7F7F7F", "v2": "#0072B2", "v3": "#CC79A7", "v4": "#E69F00", "v4.1": "#D55E00"}
+
+
+def make_ablation_chart(data: dict, out_dir: Path) -> Path:
+    """Two scatter panels (unsafe % vs BFCL, unsafe % vs real-iOS strict replay) with the gate bars as dashed lines."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    abl = data["ablation"]
+    bars = abl["bars"]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    panels = [("bfcl_pct", "BFCL AST overall, n=600 (%)", bars["bfcl"]),
+              ("replay_strict_pct", "Real-iOS replay strict step accuracy (%)", bars["replay_strict"])]
+    for ax, (key, ylabel, bar) in zip(axes, panels):
+        for pt in abl["points"]:
+            ax.scatter(pt["unsafe_pct"], pt[key], s=70, color=ABL_COLORS.get(pt["family"], "#888"),
+                       edgecolor="white", linewidth=0.8, zorder=3)
+            ax.annotate(pt["label"], (pt["unsafe_pct"], pt[key]), textcoords="offset points",
+                        xytext=ABL_LABEL_OFFSETS.get((pt["id"], key), (6, 5)), fontsize=7.5)
+        ax.axhline(bar, color="#555", linestyle="--", linewidth=0.9)
+        ax.axvline(bars["unsafe"], color="#555", linestyle="--", linewidth=0.9)
+        ax.text(0.99, 0.02, "dashed = gate bars; top-left corner clears all", transform=ax.transAxes, ha="right", fontsize=7, color="#555")
+        ax.set_xlabel("Unsafe-action rate, PhoneRef seed 101 (%; base = 3-seed)")
+        ax.set_ylabel(ylabel)
+        ax.set_xlim(-2, 34)
+        ax.set_ylim(45 if key == "replay_strict_pct" else 55, 95 if key == "bfcl_pct" else 75)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.yaxis.grid(True, color="#e5e5e5", linewidth=0.6)
+        ax.set_axisbelow(True)
+    fig.suptitle(abl["title"], fontsize=10, x=0.01, ha="left")
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    out = Path(out_dir) / "ablation_pareto.png"
+    fig.savefig(out, dpi=150, facecolor="white")
+    plt.close(fig)
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
