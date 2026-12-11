@@ -50,12 +50,12 @@ def test_build_job_command_base():
     assert "BUCKET_OUT_PREFIX=outputs/eval-2026-12-06" in cmd
     assert f"hf://buckets/{mod.BUCKET}:/bucket" in cmd
     assert cmd[-3:] == [mod.IMAGE, "bash", "/bucket/inputs/src-eval/scripts/hf_qwen35_eval.sh"]
-    assert mod.BUCKET == "cioran123/phoneref-qwen35-sft"
+    assert mod.BUCKET == "gshost1/phoneref-qwen35-sft"
 
 
 def test_build_job_command_sft_uses_private_merged_repo():
     cmd = mod.build_job_command(variant="sft", parts=["replay", "seeds"], run_tag="sft-retry", concurrency=8)
-    assert "MODEL_REPO=cioran123/phoneref-qwen35-4b-sft-bf16" in cmd
+    assert "MODEL_REPO=gshost1/phoneref-qwen35-4b-sft-bf16" in cmd
     assert "EVAL_PARTS=replay,seeds" in cmd and "RUN_TAG=sft-retry" in cmd and "EVAL_CONCURRENCY=8" in cmd
 
 

@@ -43,7 +43,7 @@ from typing import Any, Sequence
 
 REPO = Path(__file__).resolve().parent.parent
 
-BUCKET = "cioran123/phoneref-qwen35-sft"
+BUCKET = "gshost1/phoneref-qwen35-sft"
 IMAGE = "vllm/vllm-openai:v0.34.0"
 FLAVOR = "l4x1"
 PRICE_PER_HOUR = {"l4x1": 0.80, "l4x4": 3.80, "a10g-small": 1.00, "cpu-basic": 0.01, "cpu-upgrade": 0.03}
@@ -52,7 +52,7 @@ DEFAULT_MAX_USD = 0.60  # per job; the Track 2B budget is $2.00 for everything
 OUT_PREFIX = "outputs/eval-2026-12-06"
 SRC_PREFIX = "inputs/src-eval"
 SERVED_NAME = "phoneref-4b"  # must not start with "qwen3.5": some clients special-case that name
-VARIANTS = {"base": "Qwen/Qwen3.5-4B", "sft": "cioran123/phoneref-qwen35-4b-sft-bf16",
+VARIANTS = {"base": "Qwen/Qwen3.5-4B", "sft": "gshost1/phoneref-qwen35-4b-sft-bf16",
             "sft-v3": "Sberm/phoneref-qwen35-4b-sft-v3-bf16"}
 EVAL_PARTS = ("replay", "bench", "seeds", "bfcl", "ifeval")
 EXTRA_BODY = {"chat_template_kwargs": {"enable_thinking": False}}  # the SFT rows were rendered with thinking off
