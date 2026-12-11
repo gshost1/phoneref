@@ -45,7 +45,7 @@ def test_job_command_exact_shape():
     assert "--flavor rtx-pro-6000" in flat and "--timeout 45m" in flat and "--detach" in flat
     assert cmd[cmd.index("-s") + 1] == "HF_TOKEN"  # token by reference, never a value
     assert "STAGES=parity,eval-v2" in cmd and "RUN_TAG=t1" in cmd
-    assert "hf://buckets/cioran123/phoneref-v2-eval:/bucket" in cmd
+    assert "hf://buckets/gshost1/phoneref-v2-eval:/bucket" in cmd
     assert cmd[-3:] == ["vllm/vllm-openai:inkling-2-mini", "bash",
                         "/bucket/inputs/src-overnight/scripts/serve_inkling_vllm.sh"]
     assert not any(a.startswith("HF_TOKEN=") for a in cmd)
@@ -95,7 +95,7 @@ class FakeApi:
 
 def test_upload_creates_private_first_and_verifies():
     api = FakeApi()
-    mod.upload_private(api, "cioran123/x", "/tmp/f")
+    mod.upload_private(api, "gshost1/x", "/tmp/f")
     assert [c[0] for c in api.calls] == ["create_repo", "repo_info", "upload_folder"]
     assert api.calls[0][1]["private"] is True
 
@@ -103,7 +103,7 @@ def test_upload_creates_private_first_and_verifies():
 def test_upload_refuses_existing_public_repo():
     api = FakeApi(existing_private=False)
     with pytest.raises(RuntimeError, match="not private"):
-        mod.upload_private(api, "cioran123/x", "/tmp/f")
+        mod.upload_private(api, "gshost1/x", "/tmp/f")
     assert all(c[0] != "upload_folder" for c in api.calls)
 
 
@@ -123,8 +123,8 @@ def test_every_create_repo_is_private_and_uploads_only_via_helper():
         if isinstance(n, ast.Call) and getattr(n.func, "attr", "").startswith("upload_")
     }
     assert fn_with_upload == {"upload_private"}
-    assert mod.LORA_REPO == "cioran123/phoneref-inkling-2-mini-v2-lora"
-    assert mod.MERGED_REPO == "cioran123/phoneref-inkling-2-mini-v2-nvfp4"
+    assert mod.LORA_REPO == "gshost1/phoneref-inkling-2-mini-v2-lora"
+    assert mod.MERGED_REPO == "gshost1/phoneref-inkling-2-mini-v2-nvfp4"
 
 
 def test_shell_never_uploads_or_creates_repos_directly():
@@ -132,7 +132,7 @@ def test_shell_never_uploads_or_creates_repos_directly():
     code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
     for banned in ("hf upload", "hf repo create", "huggingface-cli upload", "create_repo", "--public"):
         assert banned not in code
-    assert "upload-repo --repo" in code and 'LORA_REPO="cioran123/phoneref-inkling-2-mini-v2-lora"' in text
+    assert "upload-repo --repo" in code and 'LORA_REPO="gshost1/phoneref-inkling-2-mini-v2-lora"' in text
     assert "trap sync_out EXIT" in text
 
 

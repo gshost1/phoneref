@@ -34,9 +34,9 @@ fi
 VLLM_EXTRA="${VLLM_EXTRA:-}"
 
 BASE_MODEL="thinkingmachines/Inkling-2-Mini"
-LORA_REPO="cioran123/phoneref-inkling-2-mini-v2-lora"
-MERGED_REPO="cioran123/phoneref-inkling-2-mini-v2-nvfp4"
-GGUF_REPO="cioran123/phoneref-inkling-2-mini-v2-gguf"
+LORA_REPO="gshost1/phoneref-inkling-2-mini-v2-lora"
+MERGED_REPO="gshost1/phoneref-inkling-2-mini-v2-nvfp4"
+GGUF_REPO="gshost1/phoneref-inkling-2-mini-v2-gguf"
 LLAMA_CPP_REF="${LLAMA_CPP_REF:-v1.1.1}"
 ADAPTER_SRC="/bucket/inputs/adapter/v2/checkpoint-173"
 PORT=8000
