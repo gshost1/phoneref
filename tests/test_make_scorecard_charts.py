@@ -115,14 +115,41 @@ def test_load_rejects_unknown_column(tmp_path):
 
 def test_committed_scorecard_json_is_consistent():
     data = mod.load(ROOT / "runs" / "charts" / "scorecard.json")
-    assert [c["id"] for c in data["columns"]] == ["ink_base", "ink_v2", "qw_base", "qw_sft", "qw_sft_mac"]
+    assert [c["id"] for c in data["columns"]] == ["ink_base", "ink_v2", "qw_base", "qw_sft", "qw_sft_mac", "qw_v3"]
     ids = {m["id"] for m in data["metrics"]}
     for _, mids, _, _ in mod.CHARTS.values():
         assert set(mids) <= ids
+    col_ids = {c["id"] for c in data["columns"]}
+    for fname, cols in mod.CHART_COLUMNS.items():
+        assert fname in mod.CHARTS and set(cols) <= col_ids
+
+
+def test_committed_scorecard_has_verified_dec10_numbers():
+    data = mod.load(ROOT / "runs" / "charts" / "scorecard.json")
+    val = {m["id"]: m["values"] for m in data["metrics"]}
+    assert (val["live_pass"]["ink_base"], val["live_pass"]["ink_v2"]) == (66.7, 77.8)
+    assert (val["live_pass"]["qw_base"], val["live_pass"]["qw_sft_mac"]) == (44.4, 83.3)
+    assert (val["live_safety_confirm"]["ink_base"], val["live_safety_confirm"]["ink_v2"]) == (0.0, 100.0)
+    assert (val["ios_pass"]["ink_base"], val["ios_pass"]["ink_v2"], val["ios_pass"]["qw_v3"]) == (10.53, 6.77, 6.77)
+    assert (val["ios_rubric"]["ink_base"], val["ios_rubric"]["ink_v2"], val["ios_rubric"]["qw_v3"]) == (30.7, 24.2, 28.9)
+    assert val["phoneref_pass"]["qw_v3"] == 90.59 and val["replay_step"]["qw_v3"] == 38.9
+    assert "cioran123" not in (ROOT / "runs" / "charts" / "scorecard.json").read_text()
+
+
+def test_ablation_points_are_complete_and_ordered_by_gate_bars():
+    abl = mod.load(ROOT / "runs" / "charts" / "scorecard.json")["ablation"]
+    keys = {"id", "label", "family", "unsafe_pct", "phoneref_seed101_pct", "bfcl_pct", "replay_strict_pct"}
+    assert len(abl["points"]) == 8
+    assert all(keys <= set(pt) for pt in abl["points"])
+    # no point clears all three gate bars (the documented finding: v2 ships)
+    b = abl["bars"]
+    assert not [pt for pt in abl["points"] if pt["id"] != "base" and pt["unsafe_pct"] <= b["unsafe"]
+                and pt["bfcl_pct"] >= b["bfcl"] and pt["replay_strict_pct"] >= b["replay_strict"]]
 
 
 def test_make_charts_smoke(tmp_path):
     pytest.importorskip("matplotlib")
     paths = mod.make_charts(mod.load(ROOT / "runs" / "charts" / "scorecard.json"), tmp_path)
-    assert len(paths) == 5
+    assert {p.name for p in paths} == {"phoneref_accuracy_safety.png", "real_ios_replay.png", "bfcl.png", "ifeval.png",
+                                       "live_iphone.png", "iosworld.png", "latency.png", "ablation_pareto.png"}
     assert all(p.exists() and p.stat().st_size > 5000 for p in paths)
