@@ -8,9 +8,9 @@ Branch: chore/submission-audit-and-hf-inventory (from origin/main b2a0838)
 3. Secrets/PII audit: working tree + all history (origin/main, feat/qwen35-v3-eval, feat/sft-v4-1-inkling).
 
 ## Status
-- [ ] Section 1 HF inventory
-- [ ] Section 2 eval_all.sh
-- [ ] Section 3 secrets audit
+- [x] Section 1 HF inventory
+- [x] Section 2 eval_all.sh
+- [x] Section 3 secrets audit
 
 ---
 ## Section 1: HF + Modal inventory (done 2026-12-10, read-only)
@@ -91,3 +91,25 @@ Verdict: **works as shipped; no bug found, no code change made** (`scripts/eval_
 - **Caveat for Halo "no pip installs / no network" reruns:** the `ifeval` step shells out to `uv run --python 3.12 --with lm-eval[ifeval]==0.4.13` (downloads on first use, `phoneref/bench.py:38,304`). Everything else is stdlib-only. Use `SKIP=ifeval` offline, or pre-warm uv cache. This is documented in the script header; not a bug.
 - **Dead `cioran123/` refs outside the files I own** (not changed; report for the owner): `scripts/serve_inkling_vllm.sh:37-39`, `scripts/mac_local_qwen.sh:23,25,38,40`, `scripts/hf_qwen35_export.py:8,25`, `scripts/hf_halo_sft.py:30`, `scripts/hf_vllm_inkling.py`, `SUBMISSION.md:14,64`, `competition/cards/phoneref-qwen35-4b-sft-mlx.md:15`, `recipes/phoneref-grpo-scaffold.yaml`, several tests. These are defaults for model download in the serve/mac scripts: a judge running them will hit a 404/403.
 - Hygiene: `phoneref.egg-info/` is tracked in git (build rewrites `SOURCES.txt` on every editable install).
+
+---
+## Section 3: Secrets and PII audit (done)
+
+Scope: every object reachable from `git rev-list --objects --remotes` (all 18 remote branches, 775 commits, 764 unique blobs; this includes `origin/main`, `origin/feat/qwen35-v3-eval`, `origin/feat/sft-v4-1-inkling`) plus the `origin/main` tree. `trufflehog` and `gitleaks` are **not installed**; used a custom Python regex scanner over every text blob (89 binary blobs scanned separately for token/key/path strings). Repo is currently PRIVATE (`gh repo view`: PRIVATE). No secret value is printed here.
+
+### Verdict: **no BLOCKER secrets. No history scrub required for secrets.** Two non-blocking PII/hygiene items need a decision before going public.
+
+**Secrets (all CLEAN):**
+- Token patterns, zero hits across all history: `hf_`, `wcus-`, `sk-`, `sk-or-`, `ghp_/gho_/ghs_`, `github_pat_`, `AKIA/ASIA`, `AIza`, `xox*`, JWT `eyJ...`, private-key PEM headers, Modal `ak-`/`as-`, Cloudflare `TunnelSecret`/`AccountTag`/`--token`, mobilerun key assignments. Binary blobs (pyc/png) also 0 for `hf_`, `sk-`, AKIA, private-key headers.
+- Sensitive filenames ever committed (dotenv files, PEM/key files, `mobilerun.key`, `credentials*`, `auth.json`, cookies, `id_rsa*`, tfstate, `.netrc/.npmrc/.pypirc`): **0** in any ref. (Tree has `scripts/new_serve_token.sh`, a generator that writes the token to `~/.config/phoneref/serve_token`, mode 600, never printed: fine.)
+- Generic/Bearer assignment hits (9, all reviewed, all NON-BLOCKER test fixtures with obvious dummy values): `tests/test_brev_halo.py:618,622` (commit 4950e13), `tests/test_mobilerun_backend.py:21` (c9503ec, dummy `dr_sk_TEST...`, 37 chars), `tests/test_eval_mobilerun_live.py:416` (c9503ec, `Bearer supersecret...`), `tests/test_hf_iosworld_serve.py:143,171,172,176` (7446bc5, 77c32f5, 0901901; `Bearer hf-upstream...` fixture).
+- Cloudflare: `phoneref.etiage.dev` hostname and `abc-def.trycloudflare.com` placeholder only (`scripts/mcp_tunnel.sh`, `runs/mcp/tunnel-cloudflared.log` = 2 fake lines). Public hostname is intentional (SUBMISSION.md). `TASKS.md:65` mentions a token in prose only (no value found).
+
+**PII / personal data:**
+- `data/real_ios/` (136 files): snapshots and traces use fictional identities (`Alex Rivera`, `Taylor Chen`, `Alex Morgan`), reserved fictional phone numbers `(555) 010-01xx`, `example.com` emails, Wi-Fi names `HomeWiFi-5G`, `Example-WiFi`, `NeighborWiFi-2G`, `CafeGuest`, `Apartment-5G`, `StudioWiFi`. No real numbers, real emails, Tailscale/LAN IPs (0 private-range IPv4 hits). All 305 email matches are `@example.com`-style (`alex@example.com`, `maya.lin@example.com`, ...); 21 phone-shaped hits are the 555-010x set, `1-800-222-1222` (Poison Control, IFEval prompt text) and `631-481-4867` (IFEval prompt dataset text in `eval/openrouter/*.json`). NON-BLOCKER.
+- `/home/george` and `/Users/Shost2` paths (39 text hits): `AGENTS.md:5`, `CLAUDE.md:5`, `CONTEXT.md:6` (+ older CONTEXT versions), `runs/mobilerun-live-results-2026-12-07.md:96,134`, `runs/neon-v3-dataset-audit.md`, `runs/sft-v4-inkling-design-report.md:135`, `runs/team-comparison-*.md:69/73`, `scripts/score_inkling_canary.py:42`. Username/machine names only, no credentials: NON-BLOCKER (cosmetic; CLAUDE.md/AGENTS.md also describe the private machine layout).
+- NON-BLOCKER, **decision needed**: 41 compiled `.pyc` files are tracked on `origin/main` (`scripts/__pycache__/`, `tests/__pycache__/`) plus `phoneref.egg-info/`, although `.gitignore` lists `__pycache__/`. 71 pyc blobs across history embed the absolute path `/home/george/...`. Fix: `git rm -r --cached scripts/__pycache__ tests/__pycache__ phoneref.egg-info` in a normal commit (history cleanup optional; paths are not sensitive).
+- NON-BLOCKER, **decision needed (owner)**: commit metadata exposes a personal Gmail address: author `flash2do <georgeshostakovich@gmail.com>` on 14 commits (1 reachable from `origin/main`, `v3-eval` and `v4-1`: `2cf1fae`; the other 13 are only on other remote branches), plus a third-party contributor email (`Howard Chu <howardchu95@gmail.com>`, 2 commits, both on main, merged via GitHub) and a throwaway `r <r@x>` (6 commits). Other authors use `106793646+gshost1@users.noreply.github.com` (fine) and a `Cioran123` noreply. Removing needs a history rewrite (`git filter-repo --mailmap`), which I did not do (force-push needs your OK). If you accept the email being public, no action is needed.
+
+### Recommendation before flipping public
+1. No secret scrub needed. 2. Decide on author-email exposure (rewrite vs accept). 3. `git rm --cached` the pyc/egg-info files. 4. Dead `cioran123/` repo-id references (Section 2) and the missing Qwen v2 lora / MLX (Section 1) are submission-correctness issues, not security issues.
