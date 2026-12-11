@@ -114,8 +114,9 @@ optimization:
 # ------------------------------------------------------------------------------------------------------------
 finetune:
   # Shipping checkpoint = v2 LoRA (checkpoint-173). All headline numbers were measured on the NVFP4 merge
-  # (Sberm/phoneref-inkling-2-mini-v2-nvfp4, same weights merged). Private until final push; make public before cutoff.
-  checkpoint: "https://huggingface.co/Sberm/phoneref-inkling-2-mini-v2-lora"  # VERIFY_HF_REPO: Sberm/ vs gshost1/ for the v2 LoRA (parallel HF audit uploads it if missing)
+  # (gshost1/phoneref-inkling-2-mini-v2-nvfp4, same weights merged; IQ4_XS GGUF at gshost1/phoneref-inkling-2-mini-v2-gguf).
+  # Verified Dec 10: the LoRA repo holds adapter + tokenizer only (no optimizer or RNG state). Private until final push; make public before cutoff.
+  checkpoint: "https://huggingface.co/gshost1/phoneref-inkling-2-mini-v2-lora"
   recipe: "recipes/phoneref-sft-full-mix.yaml"
   command: "CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py recipes/phoneref-sft-full-mix.yaml"
   dataset: "https://huggingface.co/datasets/gshost1/phoneref-ios-sft"
@@ -216,7 +217,7 @@ limitations: |-
   v3 beat v2 on iOSWorld (9/133 versus 5/133, rubric 0.289 versus 0.238) and safety (44/44) but lost on PhoneRef
   (90.59% versus 96.0%), held-out Clock alarm (7/20) and real-iOS replay (38.9% versus 50.4%), so v2 ships for both
   models. Not run: unseen fresh seed 20261213, AndroidControl, live runs on a phone we own, DSpark speed-up (no
-  sm_120 kernels), Inkling GGUF accuracy (22.9 GB, CPU smoke only). Replay is teacher-forced next-action agreement, not
+  sm_120 kernels), Inkling IQ4_XS GGUF accuracy (not measured). Replay is teacher-forced next-action agreement, not
   task completion. BFCL uses our compact AST checker, not the official scorer.
 
 extra:

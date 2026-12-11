@@ -44,6 +44,8 @@ CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python s
 
 1 GPU, H200, 73 minutes. Training data: `gshost1/phoneref-ios-sft` (v2); generator and eval runner: `gshost1/phoneref`.
 
+Shipping checkpoint (Hugging Face, private until the final push): `gshost1/phoneref-inkling-2-mini-v2-lora`, with the merged `gshost1/phoneref-inkling-2-mini-v2-nvfp4` and the IQ4_XS `gshost1/phoneref-inkling-2-mini-v2-gguf`. The Qwen3.5-4B companion v2 ships as merged BF16 `gshost1/phoneref-qwen35-4b-sft-bf16` and GGUF `gshost1/phoneref-qwen35-4b-sft-gguf`; its LoRA adapter and local MLX 4-bit build exist only on the author's MacBook Air and are pending upload.
+
 ## What it builds on
 
 Inkling-2-Mini and whitecircle/halo (trainer, image hopper-1.3.0), Qwen3.5-4B, Derrors/iphone-control (schema),

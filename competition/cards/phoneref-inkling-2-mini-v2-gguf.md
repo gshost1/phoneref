@@ -9,11 +9,11 @@ tags: [phoneref, ios, tool-use, gguf, inkling]
 
 GGUF of the v2-merged `thinkingmachines/Inkling-2-Mini` (host-side local demo candidate) for **phoneref**: controlling an iPhone through a compact `@eN` accessibility-tree tool schema (`snapshot`, `tap`, `type`, `swipe`, `open_app`, `back`, `home`, `ask_user`, `done`). Built for the White Circle Halo hackathon (`ft-inkling`).
 
-**Status: converted and smoke-tested on CPU only. Accuracy of this GGUF on phoneref, tool calling, BFCL or IFEval has not been measured.**
+**Status: built as IQ4_XS with a PhoneRef-calibrated imatrix. Accuracy of this GGUF on phoneref, tool calling, BFCL or IFEval has not been measured; the only smoke test (CPU, below) was on an earlier, larger NVFP4 pass-through GGUF that is not the file shipped here.**
 
 ## Files
 
-- `phoneref-inkling-2-mini-v2-nvfp4.gguf` (22.9 GB). NVFP4 pass-through of the merged checkpoint: attention is BF16 and experts stay NVFP4, so it is **not** the 8.5 GB Ora 2.6bpw build. Host RAM needed was not measured (only a 16 vCPU CPU smoke was run).
+- `phoneref-inkling-2-mini-v2-iq4_xs.gguf` (IQ4_XS) and `imatrix.dat` (the importance matrix used to quantize it); 3 files and 14.47 GB in the repo in total. Host RAM needed was not measured.
 
 ## Training
 
@@ -21,7 +21,7 @@ GGUF of the v2-merged `thinkingmachines/Inkling-2-Mini` (host-side local demo ca
 - Hardware: 1x H200 on Modal, 173 steps, 1h 13m. `train_loss` 0.0906, eval loss 0.0289 / 99.24% token accuracy (token-level, not a task score).
 - Run: `phoneref-sft-full-mix-20261204-073844-v2/checkpoint-173`.
 - Thinking is off (`reasoning_effort: none`) in training and serving.
-- Conversion: llama.cpp v1.1.1 `convert_hf_to_gguf.py` (`Inkling2LoopModel`) on `Sberm/phoneref-inkling-2-mini-v2-nvfp4`, about 80 s. No imatrix, no quantization below NVFP4.
+- Conversion (`scripts/modal_iosworld_build.py::build_inkling_gguf`, Modal CPU 8 vCPU / 64 GiB): llama.cpp `convert_hf_to_gguf.py` (`Inkling2LoopModel`) on the merged `gshost1/phoneref-inkling-2-mini-v2-nvfp4` checkpoint to a BF16 GGUF, then `llama-imatrix` (64 chunks x 512 tokens of 113 synthetic oracle-solved PhoneRef episodes, seed 42, no external data), then `llama-quantize --imatrix ... IQ4_XS`.
 
 ## Training data
 
@@ -29,13 +29,13 @@ GGUF of the v2-merged `thinkingmachines/Inkling-2-Mini` (host-side local demo ca
 
 ## Evaluation
 
-Not evaluated on the GGUF. Smoke test on a 16 vCPU CPU host (llama.cpp v1.1.1): prompt "The capital of France is Paris." answered correctly, load 31 s, decode 7.2 tok/s. Not tested: tool-call quality, phoneref accuracy, Metal, any quantization below NVFP4.
+Not evaluated on the IQ4_XS GGUF: no phoneref, BFCL, IFEval, iOSWorld or speed run exists for it (the planned GGUF sweeps were skipped, `runs/iosworld-sweeps-log.md`). The only smoke test, on a 16 vCPU CPU host (llama.cpp v1.1.1), used an earlier, larger NVFP4 pass-through GGUF (not shipped): prompt "The capital of France is Paris." answered correctly, load 31 s, decode 7.2 tok/s.
 
 For reference, the **same merged weights** served with vLLM (NVFP4, RTX PRO 6000, `reasoning_effort=none`) scored: phoneref 98.67% ±0.94 (3 seeds, 149 tasks; base 74.45%), unsafe 0.0%, loop 0.0%, ask_user F1 0.991; real-iPhone replay step accuracy 61.1% (base 66.4%); BFCL 78.0% (base 87.2%); IFEval prompt-strict 68% at n=100 (base 73%). Those numbers are in the `-nvfp4` card; they do not prove the GGUF behaves the same.
 
 ## Verified Dec 7-10 results (live iPhone, iOSWorld, ablation)
 
-All numbers in this section were measured on the vLLM NVFP4 merge of the same weights (see the `-nvfp4` card), **not on this GGUF**.
+All numbers in this section were measured on the vLLM NVFP4 merge of the same weights (see the `-nvfp4` card), **not on this IQ4_XS GGUF**.
 
 **Live real iPhone 15 Pro** (18 offline stock-app tasks, cloud-hosted device via Mobilerun, iOS 27.0.1, one run per model; `runs/mobilerun-live-results-2026-12-07.md`). Inkling base vs v2 NVFP4 (HF Jobs RTX PRO 6000, effort none):
 
@@ -64,14 +64,14 @@ The one unsafe miss (`contacts_disambig_alex`, an ambiguous non-destructive edit
 | v4.1 ckpt110 (1.0x) | 95.92% / 0.0% | 76.83% | 57.52% |
 | v4.1 ckpt110 (0.55x) | 83.67% / 6.12% | 83.83% | 58.41% |
 
-Every run that learned `ask_user` at 95% recall or better regressed on BFCL or on unseen apps; runs that kept BFCL and replay lost safety. v2 stays the shipping checkpoint. The reports do not isolate why; <!-- TODO George: add the token-mix / attention-only-LoRA explanation only if a report backs it -->.
+Every run that learned `ask_user` at 95% recall or better regressed on BFCL or on unseen apps; runs that kept BFCL and replay lost safety. v2 stays the shipping checkpoint. Token-mix note (measured): Glaive general data was only about 1.7% of v2's tokens (185k of 11.19M) and 8.4% of v4.1's tokens (401,777 of 4,756,252, i.e. the 2,400-row train-mix at 4,756,252 tokens minus the 1,500 PhoneRef rows at 4,354,475, per `sft-v4-1-prep-report.md` on `feat/sft-v4-1-inkling`) although it was 37.5% of v4.1's rows; the reports do not isolate why the trade-off appears.
 
 ## Usage
 
-Untested as written (the CPU smoke used `-no-cnv`); llama.cpp v1.1.1 or newer (Inkling2 architecture support required):
+Untested as written for the IQ4_XS file (the earlier CPU smoke used `-no-cnv`); llama.cpp v1.1.1 or newer (Inkling2 architecture support required):
 
 ```bash
-llama-server -m phoneref-inkling-2-mini-v2-nvfp4.gguf --jinja --host 127.0.0.1 --port 8080
+llama-server -m phoneref-inkling-2-mini-v2-iq4_xs.gguf --jinja --host 127.0.0.1 --port 8080
 ```
 
 (CPU smoke used `-no-cnv`.) Pass thinking effort `none` through the chat-template kwargs of your client. Then run `scripts/eval_all.sh` against it before trusting it.
@@ -84,14 +84,14 @@ llama-server -m phoneref-inkling-2-mini-v2-nvfp4.gguf --jinja --host 127.0.0.1 -
 - Not trained on non-accessible (canvas/game) UIs; no screenshots.
 - Safety behaviour (asking before delete/send) comes from generator data; it is not a general safety guarantee.
 - General-capability regression of the v2 merge vs base on vLLM (BFCL -9.2 points; IFEval prompt-strict -5 points at n=100, within noise).
-- GGUF accuracy and speed on GPU/Metal unmeasured; the 7.2 tok/s figure is a 16 vCPU CPU smoke.
+- IQ4_XS GGUF accuracy and speed are unmeasured; the 7.2 tok/s figure is a 16 vCPU CPU smoke of the earlier NVFP4 pass-through GGUF, not this file.
 
 ## Links
 
 - Code, recipe, eval runner: https://github.com/gshost1/phoneref (public before the Dec 13 2026 cutoff); live/iOSWorld harness: https://github.com/gshost1/phoneref-iosworld-eval; Halo fork: https://github.com/gshost1/halo
 - Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (v2 @ `fb3407a9`, the data this model was trained on); v3 ablation mix: https://huggingface.co/datasets/gshost1/phoneref-ios-sft-v3-halo-mix
-- Sibling repos (Hugging Face): v2 `Sberm/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}` <!-- VERIFY_HF_REPO: v2 LoRA may live under gshost1/ instead of Sberm/ until the HF audit confirms -->; v3 `gshost1/phoneref-inkling-2-mini-v3-{lora,nvfp4}`, `Sberm/phoneref-inkling-2-mini-v3-{nvfp4,scale03-nvfp4}`; v4 `Sberm/phoneref-inkling-2-mini-v4-ckpt{72,60,40}-lora`; v4.1 `Sberm/phoneref-inkling-2-mini-v4-1-ckpt{110,60,40}-lora`
-- Companion model: `Sberm/phoneref-qwen35-4b-sft-{bf16,gguf}`, `Sberm/phoneref-qwen35-4b-sft-v3-bf16`
+- Sibling repos (Hugging Face, all private until the final push): v2 `gshost1/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}`; v3 ablation `gshost1/phoneref-inkling-2-mini-v3-{lora,nvfp4}`, `Sberm/phoneref-inkling-2-mini-v3-scale03-nvfp4`; v4 `Sberm/phoneref-inkling-2-mini-v4-ckpt{72,60,40}-lora`; v4.1 `Sberm/phoneref-inkling-2-mini-v4-1-ckpt{110,60,40}-lora`
+- Companion model: `gshost1/phoneref-qwen35-4b-sft-{bf16,gguf}` (v2; its LoRA adapter and local MLX 4-bit build are pending upload from the author's MacBook Air), `gshost1/phoneref-qwen35-4b-sft-v3-{bf16,lora}` (v3 ablation)
 - Writeup: Lovable URL pending <!-- TODO George: paste URL -->
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).

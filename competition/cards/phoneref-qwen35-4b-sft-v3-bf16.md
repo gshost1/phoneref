@@ -11,7 +11,7 @@ tags: [phoneref, ios, tool-use, qwen3.5, ablation]
 
 ## Files
 
-- 8.43 GB merged BF16 text-only `AutoModelForCausalLM` (2 safetensors shards, tokenizer, chat template, config). Hosted at `Sberm/phoneref-qwen35-4b-sft-v3-bf16`; a byte-identical-size copy exists at `gshost1/phoneref-qwen35-4b-sft-v3-bf16`, and the LoRA (62.5 MB, inference-only) at `gshost1/phoneref-qwen35-4b-sft-v3-lora`. <!-- VERIFY_HF_REPO: final visibility and namespace per the parallel HF audit -->
+- 8.43 GB merged BF16 text-only `AutoModelForCausalLM` (2 safetensors shards, tokenizer, chat template, config). Hosted at `gshost1/phoneref-qwen35-4b-sft-v3-bf16` (10 files, private); the LoRA (62.5 MB, inference-only) is at `gshost1/phoneref-qwen35-4b-sft-v3-lora`.
 
 ## Training
 
@@ -53,7 +53,7 @@ Honest reading:
 ## Usage
 
 ```bash
-vllm serve Sberm/phoneref-qwen35-4b-sft-v3-bf16 --served-model-name phoneref-4b --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser qwen3_coder
+vllm serve gshost1/phoneref-qwen35-4b-sft-v3-bf16 --served-model-name phoneref-4b --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser qwen3_coder
 ```
 
 Send `chat_template_kwargs: {"enable_thinking": false}` and stop on `<|im_end|>`. Then run `BASE_URL=http://127.0.0.1:8000/v1 MODEL=phoneref-4b bash scripts/eval_all.sh`.
@@ -71,7 +71,7 @@ Send `chat_template_kwargs: {"enable_thinking": false}` and stop on `<|im_end|>`
 
 - Code, recipe, eval runner: https://github.com/gshost1/phoneref (public before the Dec 13 2026 cutoff)
 - Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft-v3-halo-mix (v3 mix); shipped-model data https://huggingface.co/datasets/gshost1/phoneref-ios-sft
-- Shipped sibling: `Sberm/phoneref-qwen35-4b-sft-bf16` (v2); primary model `Sberm/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}` <!-- VERIFY_HF_REPO -->
+- Shipped sibling: `gshost1/phoneref-qwen35-4b-sft-bf16` (v2); primary model `gshost1/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}`
 - Writeup: Lovable URL pending <!-- TODO George: paste URL -->
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).

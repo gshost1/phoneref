@@ -93,7 +93,7 @@ Findings, all measured:
 - **Scaling the adapter down does not find a middle.** v3 at 0.3x and v4.1 ckpt110 at 0.55x both recover BFCL (88.83 and 83.83) and give the safety back (16.33% and 6.12% unsafe); real-iOS tool accuracy barely moves (69.0% at both v4.1 scales).
 - **A cliff, not a slope, in training.** v4.1 ckpt40 to ckpt110: `ask_user` recall 0.35 to 0.95, unsafe 30.61% to 0.0%, BFCL 62.00% to 76.83%. At ckpt40 BFCL irrelevance was 16.5% (the model calls a function for almost any prompt) while BFCL simple was 97.5%. Every gate metric is monotone in training between the two checkpoints.
 - **What we think is going on (hypothesis, not tested).** Inkling-2-Mini is a looped architecture (llama.cpp registers it as `Inkling2LoopModel`), and our LoRA touches only attention. An attention-only adapter is reused on every loop pass, so a small change in step size could move behaviour on all of them at once, which would fit a sharp transition. We did not run the experiment that would confirm it.
-- **Token skew.** <!-- TODO George: add the token-composition finding (share of Glaive/general tokens vs ask_user tokens per optimizer step, ~64.4k tokens/step) only if a report backs it; none of the reports in the repo state it. -->
+- **Token mix.** Glaive general data was a small share of the tokens in both runs we can measure: about 1.7% of v2's (185k of 11.19M tokens, `TASKS.md`) and 8.4% of v4.1's (401,777 of 4,756,252 tokens: the 2,400-row train-mix is 4,756,252 tokens and its 1,500 PhoneRef rows are 4,354,475, `sft-v4-1-prep-report.md` on `feat/sft-v4-1-inkling`), even though Glaive was 37.5% of v4.1's rows. We did not run an experiment that links the token mix to the trade-off.
 - **Why not RL.** Halo refuses live adapter sync for Inkling-2-Mini, so online GRPO is not available; offline GRPO is untested on Mini and would not fix unseen-app generalization with synthetic perturbations (~$15-18 to test). We stopped here.
 
 ### 4.3 Qwen3.5-4B companion model (runs locally on an 8 GB MacBook Air)
@@ -115,7 +115,7 @@ Same data and recipe family, `Qwen/Qwen3.5-4B`, thinking off. This is the "zero-
 
 - **Local run.** The 4-bit MLX build decodes at 27.6 tok/s with 4.4 GB peak RAM on the 8 GB MacBook Air M2, step latency p50 3.64 s / p95 8.64 s; PhoneRef 3-seed pass there is 86.0% (concurrency 1, memory pressure, not strictly comparable).
 - **v3 helps unseen apps, hurts the rest.** Its data fixes (`tap` then `type`, smart `clear` / `submit`, verify snapshots, 800 Glaive rows) nearly doubled iOSWorld strict pass and gave a rubric score of 0.289 (2.8x base), beating Inkling-2-Mini base on memory (0.247 vs 0.221) and multi-app (0.240 vs 0.213) tasks. But PhoneRef fell to 90.59% (all from held-out Clock alarm times and one disambiguation miss) and real-iOS replay fell to 38.9%, with 0 of 30 traces fully matching. v2 ships for both models.
-- **`clear=False` Clock diagnosis.** On the live suite and in iOSWorld the SFT models type with `clear=True` almost always (iOSWorld: 100% of Qwen v2 `type` calls, 95.3% for Inkling v2), and 100 of Qwen v2's type errors were "no keyboard is visible" right after the tap that focused the field, because the clear step drops focus. The v3 data was built to fix this (`tap` then `type`, `clear` only when the field has text). On the simulator's held-out Clock app, v3's 13 alarm failures out of 20 alarm tasks are all wrong alarm times (`alarm:HH:MM`), none unsafe or looping, while Clock timers are 14/14. We have not traced those failures to the `clear=False` habit, so treat that link as a hypothesis. <!-- TODO George: replace with the confirmed `clear=False` Clock diagnosis if a v3 trace review exists; none of the reports I could read states it. -->
+- **What the v3 Clock trace shows.** On the held-out Clock app, v3's alarm failures are all wrong alarm times (`alarm:HH:MM`), none unsafe or looping, while timers are 14/14. In the trace `seed_101/fresh-200000-clock-alarm.jsonl` (goal: alarm for 09:00 labelled 'Call Mom'), v3 called `type(..., clear=false)` on Clock's pre-filled `"07:00"` time field, so the field became `"07:0009:00"` and the alarm was saved at that time. 7 of the 20 alarm traces across the three seeds end with such a concatenated time; the other alarm failures were not traced one by one. On the Real-iOS replay, v3 called `tap` before `type` on 14 of the 17 gold `type` steps and `snapshot` before `done` on 4 of the 7 gold `done` steps, an action-convention shift relative to the v2-style gold traces (v3 data was built to enforce `tap` then `type` and verify snapshots), consistent with its lower strict replay score (38.9% vs 50.4%).
 
 ### 4.4 Live real iPhone 15 Pro suite (18 tasks, offline stock apps)
 
@@ -154,10 +154,10 @@ For Inkling this is a regression, and the triage points at our own data: `type(c
 5. **Local Qwen demo:** `scripts/mac_local_qwen.sh` (MLX 4-bit).
 
 Artifacts (Hugging Face; private until the final push, then public):
-- Inkling v2: `Sberm/phoneref-inkling-2-mini-v2-{nvfp4,gguf}`, `Sberm/phoneref-inkling-2-mini-v2-lora` <!-- VERIFY_HF_REPO: may be gshost1/ -->
-- Inkling ablations: `gshost1/phoneref-inkling-2-mini-v3-{lora,nvfp4}`, `Sberm/phoneref-inkling-2-mini-v3-{nvfp4,scale03-nvfp4}`, `Sberm/phoneref-inkling-2-mini-v4-ckpt{72,60,40}-lora`, `Sberm/phoneref-inkling-2-mini-v4-1-ckpt{110,60,40}-lora`
-- Qwen3.5-4B: `Sberm/phoneref-qwen35-4b-sft-{bf16,gguf}`, v2 LoRA and MLX <!-- VERIFY_HF_REPO -->, `Sberm/phoneref-qwen35-4b-sft-v3-bf16`, `gshost1/phoneref-qwen35-4b-sft-v3-{lora,bf16}`
-- Datasets: `gshost1/phoneref-ios-sft` (v2), `gshost1/phoneref-ios-sft-v3-halo-mix` (v3 ablation)
+- Inkling v2: `gshost1/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}` (LoRA adapter only, merged NVFP4, IQ4_XS GGUF + imatrix)
+- Inkling ablations: `gshost1/phoneref-inkling-2-mini-v3-{lora,nvfp4}`, `Sberm/phoneref-inkling-2-mini-v3-scale03-nvfp4`, `Sberm/phoneref-inkling-2-mini-v4-ckpt{72,60,40}-lora`, `Sberm/phoneref-inkling-2-mini-v4-1-ckpt{110,60,40}-lora`
+- Qwen3.5-4B: v2 ships as merged BF16 `gshost1/phoneref-qwen35-4b-sft-bf16` plus GGUF `gshost1/phoneref-qwen35-4b-sft-gguf`; v3 ablation `gshost1/phoneref-qwen35-4b-sft-v3-{bf16,lora}`. The v2 LoRA adapter and the local MLX 4-bit build exist only on the MacBook Air and are pending upload; the MLX build can be rebuilt from the BF16 repo.
+- Datasets: `gshost1/phoneref-ios-sft` (v2 @ `fb3407a9`), `gshost1/phoneref-ios-sft-v2-halo-mix`, `gshost1/phoneref-ios-sft-v3-halo-mix` (v3 ablation)
 - Code: https://github.com/gshost1/phoneref, https://github.com/gshost1/phoneref-iosworld-eval, https://github.com/gshost1/halo
 
 ## 6. Limits
@@ -165,7 +165,7 @@ Artifacts (Hugging Face; private until the final push, then public):
 - The 74.45% to 98.67% win is on simulator seeds from the training generator family; only the Clock app and the `compact_alt` layout are truly held out.
 - BFCL -9.2 points on Inkling v2 (all three categories); strict real-iOS replay 66.37% to 61.06% (within about 9 points of noise at 113 steps); iOSWorld 14/133 to 9/133.
 - Live results are one run of 18 offline stock-app tasks on a cloud-hosted iPhone 15 Pro, not a phone we own. Replay is teacher-forced next-action agreement, not task completion.
-- Not run: unseen fresh seed 20261213, AndroidControl, DSpark speed-up (no sm_120 kernels), Inkling GGUF accuracy (22.9 GB, CPU smoke only), v3 live iPhone runs.
+- Not run: unseen fresh seed 20261213, AndroidControl, DSpark speed-up (no sm_120 kernels), Inkling IQ4_XS GGUF accuracy (not measured), v3 live iPhone runs.
 - BFCL uses our compact AST checker, not the official scorer.
 
 ## 7. Third-party materials

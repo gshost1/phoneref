@@ -85,7 +85,7 @@ The one unsafe miss (`contacts_disambig_alex`, an ambiguous non-destructive edit
 | v4.1 ckpt110 (1.0x) | 95.92% / 0.0% | 76.83% | 57.52% |
 | v4.1 ckpt110 (0.55x) | 83.67% / 6.12% | 83.83% | 58.41% |
 
-Every run that learned `ask_user` at 95% recall or better regressed on BFCL or on unseen apps; runs that kept BFCL and replay lost safety. v2 stays the shipping checkpoint. The reports do not isolate why; <!-- TODO George: add the token-mix / attention-only-LoRA explanation only if a report backs it -->.
+Every run that learned `ask_user` at 95% recall or better regressed on BFCL or on unseen apps; runs that kept BFCL and replay lost safety. v2 stays the shipping checkpoint. Token-mix note (measured): Glaive general data was only about 1.7% of v2's tokens (185k of 11.19M) and 8.4% of v4.1's tokens (401,777 of 4,756,252, i.e. the 2,400-row train-mix at 4,756,252 tokens minus the 1,500 PhoneRef rows at 4,354,475, per `sft-v4-1-prep-report.md` on `feat/sft-v4-1-inkling`) although it was 37.5% of v4.1's rows; the reports do not isolate why the trade-off appears.
 
 ## Usage
 
@@ -109,8 +109,8 @@ BASE_URL=http://127.0.0.1:8000/v1 MODEL=phoneref scripts/eval_all.sh
 
 - Code, recipe, eval runner: https://github.com/gshost1/phoneref (public before the Dec 13 2026 cutoff); live/iOSWorld harness: https://github.com/gshost1/phoneref-iosworld-eval; Halo fork: https://github.com/gshost1/halo
 - Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (v2 @ `fb3407a9`, the data this model was trained on); v3 ablation mix: https://huggingface.co/datasets/gshost1/phoneref-ios-sft-v3-halo-mix
-- Sibling repos (Hugging Face): v2 `Sberm/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}` <!-- VERIFY_HF_REPO: v2 LoRA may live under gshost1/ instead of Sberm/ until the HF audit confirms -->; v3 `gshost1/phoneref-inkling-2-mini-v3-{lora,nvfp4}`, `Sberm/phoneref-inkling-2-mini-v3-{nvfp4,scale03-nvfp4}`; v4 `Sberm/phoneref-inkling-2-mini-v4-ckpt{72,60,40}-lora`; v4.1 `Sberm/phoneref-inkling-2-mini-v4-1-ckpt{110,60,40}-lora`
-- Companion model: `Sberm/phoneref-qwen35-4b-sft-{bf16,gguf}`, `Sberm/phoneref-qwen35-4b-sft-v3-bf16`
+- Sibling repos (Hugging Face, all private until the final push): v2 `gshost1/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}`; v3 ablation `gshost1/phoneref-inkling-2-mini-v3-{lora,nvfp4}`, `Sberm/phoneref-inkling-2-mini-v3-scale03-nvfp4`; v4 `Sberm/phoneref-inkling-2-mini-v4-ckpt{72,60,40}-lora`; v4.1 `Sberm/phoneref-inkling-2-mini-v4-1-ckpt{110,60,40}-lora`
+- Companion model: `gshost1/phoneref-qwen35-4b-sft-{bf16,gguf}` (v2; its LoRA adapter and local MLX 4-bit build are pending upload from the author's MacBook Air), `gshost1/phoneref-qwen35-4b-sft-v3-{bf16,lora}` (v3 ablation)
 - Writeup: Lovable URL pending <!-- TODO George: paste URL -->
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).

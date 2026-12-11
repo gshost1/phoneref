@@ -76,7 +76,7 @@ The live and iOSWorld numbers below were not measured on this GGUF: live used th
 
 **iOSWorld** (133 tasks, `gpt-5.4-mini` judge, never trained on, L4 BF16): base **5/133 (3.8%)**, rubric **0.103**; v2 **5/133 (3.8%)**, rubric **0.238** (2.3x base). 26 vs 6 real completions in triage, but 9 of v2's 35 `done` answers admit failure, and at least 3 wrongly say an installed app is missing.
 
-**v3 comparison** (`Sberm/phoneref-qwen35-4b-sft-v3-bf16`, same L4 config, `runs/qwen35-v3-eval-report.md`; see its card): v3 reaches iOSWorld **9/133 (6.8%)**, rubric **0.289**, safety **44/44**, but PhoneRef falls to **90.59%** (held-out Clock alarm 7/20) and real-iOS replay to **38.9%** (v2: 50.4%). **v2 is the shipping checkpoint.**
+**v3 comparison** (`gshost1/phoneref-qwen35-4b-sft-v3-bf16`, same L4 config, `runs/qwen35-v3-eval-report.md`; see its card): v3 reaches iOSWorld **9/133 (6.8%)**, rubric **0.289**, safety **44/44**, but PhoneRef falls to **90.59%** (held-out Clock alarm 7/20) and real-iOS replay to **38.9%** (v2: 50.4%). **v2 is the shipping checkpoint.**
 
 ## Usage
 
@@ -100,8 +100,8 @@ Thinking must be off (the model was trained that way) and generation stops on `<
 
 - Code, recipe, eval runner: https://github.com/gshost1/phoneref (public before the Dec 13 2026 cutoff); live/iOSWorld harness: https://github.com/gshost1/phoneref-iosworld-eval; Halo fork: https://github.com/gshost1/halo
 - Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (v2 @ `fb3407a9`, the data this model was trained on); v3 ablation mix: https://huggingface.co/datasets/gshost1/phoneref-ios-sft-v3-halo-mix
-- Sibling repos (Hugging Face): v2 `Sberm/phoneref-qwen35-4b-sft-{bf16,gguf}`, `Sberm/phoneref-qwen35-4b-sft-{lora,mlx}` <!-- VERIFY_HF_REPO: v2 LoRA/MLX repos not yet confirmed under Sberm/ -->; v3 `Sberm/phoneref-qwen35-4b-sft-v3-bf16`, `gshost1/phoneref-qwen35-4b-sft-v3-{lora,bf16}`
-- Primary model: `Sberm/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}` <!-- VERIFY_HF_REPO -->
+- Sibling repos (Hugging Face, all private until the final push): v2 merged BF16 `gshost1/phoneref-qwen35-4b-sft-bf16` and GGUF `gshost1/phoneref-qwen35-4b-sft-gguf`; v3 ablation `gshost1/phoneref-qwen35-4b-sft-v3-{bf16,lora}`. The v2 LoRA adapter (`checkpoint-172`) and the v2 MLX 4-bit build exist only on the author's MacBook Air and are pending upload (`gshost1/phoneref-qwen35-4b-sft-{lora,mlx}` do not exist yet); the MLX build can be rebuilt from the BF16 repo (see the MLX card)
+- Primary model: `gshost1/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}`
 - Writeup: Lovable URL pending <!-- TODO George: paste URL -->
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).
