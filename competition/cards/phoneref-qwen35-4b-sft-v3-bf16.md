@@ -11,7 +11,7 @@ tags: [phoneref, ios, tool-use, qwen3.5, ablation]
 
 ## Files
 
-- 8.43 GB merged BF16 text-only `AutoModelForCausalLM` (2 safetensors shards, tokenizer, chat template, config). Hosted at `gshost1/phoneref-qwen35-4b-sft-v3-bf16` (10 files, private); the LoRA (62.5 MB, inference-only) is at `gshost1/phoneref-qwen35-4b-sft-v3-lora`.
+- 8.43 GB merged BF16 text-only `AutoModelForCausalLM` (2 safetensors shards, tokenizer, chat template, config). Hosted at `gshost1/phoneref-qwen35-4b-sft-v3-bf16` (10 files, public); the LoRA (62.5 MB, inference-only) is at `gshost1/phoneref-qwen35-4b-sft-v3-lora`.
 
 ## Training
 
@@ -72,6 +72,6 @@ Send `chat_template_kwargs: {"enable_thinking": false}` and stop on `<|im_end|>`
 - Code, recipe, eval runner: https://github.com/gshost1/phoneref (public before the Dec 13 2026 cutoff)
 - Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft-v3-halo-mix (v3 mix); shipped-model data https://huggingface.co/datasets/gshost1/phoneref-ios-sft
 - Shipped sibling: `gshost1/phoneref-qwen35-4b-sft-bf16` (v2); primary model `gshost1/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}`
-- Writeup: Lovable URL pending <!-- TODO George: paste URL -->
+- Writeup: https://huggingface.co/spaces/gshost1/phoneref-writeup
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).
