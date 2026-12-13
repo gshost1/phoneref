@@ -38,8 +38,9 @@ training, vLLM RTX PRO 6000 serving, effort none, temperature 0. Every point fro
 ## How to reproduce
 
 ```bash
+mkdir -p data/phoneref && curl -fsSL https://huggingface.co/datasets/gshost1/phoneref-ios-sft-v2-halo-mix/resolve/main/train-mix.jsonl -o data/phoneref/train-mix.jsonl
 CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py recipes/phoneref-sft-full-mix.yaml
-# eval: BASE_URL=<endpoint>/v1 MODEL=<name> bash scripts/eval_all.sh
+# eval: git clone https://github.com/gshost1/phoneref && cd phoneref && pip install -e . && BASE_URL=<endpoint>/v1 MODEL=<name> bash scripts/eval_all.sh
 ```
 
 1 GPU, H200, 73 minutes. Training data: `gshost1/phoneref-ios-sft` (v2); generator and eval runner: `gshost1/phoneref`.
