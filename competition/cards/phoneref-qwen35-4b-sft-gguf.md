@@ -100,8 +100,8 @@ Thinking must be off (the model was trained that way) and generation stops on `<
 
 - Code, recipe, eval runner: https://github.com/gshost1/phoneref (public before the Dec 13 2026 cutoff); live/iOSWorld harness: https://github.com/gshost1/phoneref-iosworld-eval; Halo fork: https://github.com/gshost1/halo
 - Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (v2 @ `fb3407a9`, the data this model was trained on); v3 ablation mix: https://huggingface.co/datasets/gshost1/phoneref-ios-sft-v3-halo-mix
-- Sibling repos (Hugging Face, all private until the final push): v2 merged BF16 `gshost1/phoneref-qwen35-4b-sft-bf16` and GGUF `gshost1/phoneref-qwen35-4b-sft-gguf`; v3 ablation `gshost1/phoneref-qwen35-4b-sft-v3-{bf16,lora}`. The v2 LoRA adapter (`checkpoint-172`) and the v2 MLX 4-bit build exist only on the author's MacBook Air and are pending upload (`gshost1/phoneref-qwen35-4b-sft-{lora,mlx}` do not exist yet); the MLX build can be rebuilt from the BF16 repo (see the MLX card)
+- Sibling repos (Hugging Face; all `gshost1/` repos are public): v2 merged BF16 `gshost1/phoneref-qwen35-4b-sft-bf16` and GGUF `gshost1/phoneref-qwen35-4b-sft-gguf`; v3 ablation `gshost1/phoneref-qwen35-4b-sft-v3-{bf16,lora}`. The v2 LoRA adapter (`checkpoint-172`) and the v2 MLX 4-bit build exist only on the author's MacBook Air and are pending upload (`gshost1/phoneref-qwen35-4b-sft-{lora,mlx}` do not exist yet); the MLX build can be rebuilt from the BF16 repo (see the MLX card)
 - Primary model: `gshost1/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}`
-- Writeup: Lovable URL pending <!-- TODO George: paste URL -->
+- Writeup: https://huggingface.co/spaces/gshost1/phoneref-writeup
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).

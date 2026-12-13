@@ -114,8 +114,8 @@ Send `reasoning_effort: none` on every request (with the default effort 0.9, BFC
 
 - Code, recipe, eval runner: https://github.com/gshost1/phoneref (public before the Dec 13 2026 cutoff); live/iOSWorld harness: https://github.com/gshost1/phoneref-iosworld-eval; Halo fork: https://github.com/gshost1/halo
 - Dataset: https://huggingface.co/datasets/gshost1/phoneref-ios-sft (v2 @ `fb3407a9`, the data this model was trained on); v3 ablation mix: https://huggingface.co/datasets/gshost1/phoneref-ios-sft-v3-halo-mix
-- Sibling repos (Hugging Face, all private until the final push): v2 `gshost1/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}`; v3 ablation `gshost1/phoneref-inkling-2-mini-v3-{lora,nvfp4}`, `Sberm/phoneref-inkling-2-mini-v3-scale03-nvfp4`; v4 `Sberm/phoneref-inkling-2-mini-v4-ckpt{72,60,40}-lora`; v4.1 `Sberm/phoneref-inkling-2-mini-v4-1-ckpt{110,60,40}-lora`
+- Sibling repos (Hugging Face; the `gshost1/` repos are public, the `Sberm/` ablation repos stay private): v2 `gshost1/phoneref-inkling-2-mini-v2-{lora,nvfp4,gguf}`; v3 ablation `gshost1/phoneref-inkling-2-mini-v3-{lora,nvfp4}`, `Sberm/phoneref-inkling-2-mini-v3-scale03-nvfp4`; v4 `Sberm/phoneref-inkling-2-mini-v4-ckpt{72,60,40}-lora`; v4.1 `Sberm/phoneref-inkling-2-mini-v4-1-ckpt{110,60,40}-lora`
 - Companion model: `gshost1/phoneref-qwen35-4b-sft-{bf16,gguf}` (v2; its LoRA adapter and local MLX 4-bit build are pending upload from the author's MacBook Air), `gshost1/phoneref-qwen35-4b-sft-v3-{bf16,lora}` (v3 ablation)
-- Writeup: Lovable URL pending <!-- TODO George: paste URL -->
+- Writeup: https://huggingface.co/spaces/gshost1/phoneref-writeup
 
 License: Apache-2.0 (base model license applies; GLM-5.4 reworded instructions are disclosed in the dataset card).
