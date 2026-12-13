@@ -9,9 +9,9 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: thinkingmachines/Inkling-2-Mini
 - Category (optimization tracks): n/a (post-training track)
 - Reference row (optimization tracks): n/a
-- Best-use tracks: modal, nebius, openrouter, lovable, white-circle
+- Best-use tracks: modal, nebius, openrouter, firecrawl, white-circle
 - Team lead: @gshost1
-- Branch of the public fork that holds the final code: work <!-- TODO George: confirm the branch name in gshost1/halo -->
+- Branch of the public fork that holds the final code: work
 
 ## What changed and why
 
@@ -44,7 +44,7 @@ CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python s
 
 1 GPU, H200, 73 minutes. Training data: `gshost1/phoneref-ios-sft` (v2); generator and eval runner: `gshost1/phoneref`.
 
-Shipping checkpoint (Hugging Face, private until the final push): `gshost1/phoneref-inkling-2-mini-v2-lora`, with the merged `gshost1/phoneref-inkling-2-mini-v2-nvfp4` and the IQ4_XS `gshost1/phoneref-inkling-2-mini-v2-gguf`. The Qwen3.5-4B companion v2 ships as merged BF16 `gshost1/phoneref-qwen35-4b-sft-bf16` and GGUF `gshost1/phoneref-qwen35-4b-sft-gguf`; its LoRA adapter and local MLX 4-bit build exist only on the author's MacBook Air and are pending upload.
+Shipping checkpoint (Hugging Face, public): `gshost1/phoneref-inkling-2-mini-v2-lora`, with the merged `gshost1/phoneref-inkling-2-mini-v2-nvfp4` and the IQ4_XS `gshost1/phoneref-inkling-2-mini-v2-gguf`. The Qwen3.5-4B companion v2 ships as merged BF16 `gshost1/phoneref-qwen35-4b-sft-bf16` and GGUF `gshost1/phoneref-qwen35-4b-sft-gguf`; the 4-bit MLX build `gshost1/phoneref-qwen35-4b-sft-mlx` is now public on Hugging Face; only the Qwen LoRA adapter stays local on the author's MacBook Air.
 
 ## What it builds on
 
@@ -64,4 +64,4 @@ tested but no model was trained on their scores.
 
 <!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
-- Rules read and accepted by: <!-- @gshost1, YYYY-MM-DD -->
+- Rules read and accepted by: @gshost1, 2026-12-13
